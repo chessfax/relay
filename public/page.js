@@ -22,12 +22,15 @@ export const dayLabel = (day) => {
 const utcDay = (date) => date.toISOString().slice(0, 10);
 const addDays = (day, n) => utcDay(new Date(Date.parse(day + "T00:00:00Z") + n * 86400000));
 
+/** Where the log starts: its first day, or, before the Relay's first heartbeat (PV31), not yet. */
+const logStart = (log) => (log.first ? `The log starts on ${dayLabel(log.first)}.` : "The log starts with the Relay's first heartbeat, within 5 minutes of its first deploy.");
+
 /** The heading and note for the latest sealed day, or for a log with none sealed yet. */
 export function latestHeading(log, now = new Date()) {
   if (!log.days.length) {
     return {
       title: "Yesterday",
-      note: `No day has been sealed yet. The log starts on ${dayLabel(log.first)}. The Relay seals each UTC day at 00:05 UTC the next day, and it appears here then.`,
+      note: `No day has been sealed yet. ${logStart(log)} The Relay seals each UTC day at 00:05 UTC the next day, and it appears here then.`,
     };
   }
   const latest = log.days[log.days.length - 1].day;
@@ -144,7 +147,7 @@ function showCalendar() {
   const { log } = state;
   const cal = $("cal");
   if (!log.days.length) {
-    $("calNote").textContent = `The log starts on ${dayLabel(log.first)}. No day has been sealed yet.`;
+    $("calNote").textContent = `${logStart(log)} No day has been sealed yet.`;
     return;
   }
   const counts = new Map(log.days.map((d) => [d.day, d.count]));
