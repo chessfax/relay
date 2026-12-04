@@ -1,0 +1,233 @@
+// The page's own chess rules: the Relay knows no chess (ADR 0002), so the page replays each Log
+// Entry's UCI Moves itself. A square is rank * 8 + file (a1 = 0, h8 = 63); a piece is one letter,
+// upper case for White ("PNBRQK"), lower case for Black.
+
+const KNIGHT = [[1, 2], [2, 1], [-1, 2], [-2, 1], [1, -2], [2, -1], [-1, -2], [-2, -1]];
+const KING = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+const DIAGONAL = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+const STRAIGHT = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+export const isWhite = (piece) => piece === piece.toUpperCase();
+export const kind = (piece) => piece.toUpperCase();
+export const squareName = (sq) => "abcdefgh"[sq % 8] + (Math.floor(sq / 8) + 1);
+export const squareOf = (name) => (name.charCodeAt(0) - 97) + (Number(name[1]) - 1) * 8;
+
+export function startPosition() {
+  const board = Array(64).fill("");
+  [..."RNBQKBNR"].forEach((p, f) => {
+    board[f] = p;
+    board[8 + f] = "P";
+    board[48 + f] = "p";
+    board[56 + f] = p.toLowerCase();
+  });
+  return { board, white: true, castling: "KQkq", ep: -1, halfmove: 0 };
+}
+
+const at = (board, file, rank) => (file >= 0 && file < 8 && rank >= 0 && rank < 8 ? board[rank * 8 + file] : null);
+
+/** Whether [sq] is attacked by White ([byWhite]) or Black. */
+export function attacked(board, sq, byWhite) {
+  const f = sq % 8, r = Math.floor(sq / 8);
+  const ours = (p) => p && isWhite(p) === byWhite;
+  for (const [df, dr] of KNIGHT) {
+    const p = at(board, f + df, r + dr);
+    if (ours(p) && kind(p) === "N") return true;
+  }
+  for (const df of [-1, 1]) {
+    const p = at(board, f + df, r + (byWhite ? -1 : 1));
+    if (ours(p) && kind(p) === "P") return true;
+  }
+  for (const [df, dr] of KING) {
+    const p = at(board, f + df, r + dr);
+    if (ours(p) && kind(p) === "K") return true;
+  }
+  for (const [dirs, sliders] of [[DIAGONAL, "BQ"], [STRAIGHT, "RQ"]]) {
+    for (const [df, dr] of dirs) {
+      for (let x = f + df, y = r + dr; x >= 0 && x < 8 && y >= 0 && y < 8; x += df, y += dr) {
+        const p = board[y * 8 + x];
+        if (!p) continue;
+        if (ours(p) && sliders.includes(kind(p))) return true;
+        break;
+      }
+    }
+  }
+  return false;
+}
+
+export function inCheck(pos, white = pos.white) {
+  const king = pos.board.indexOf(white ? "K" : "k");
+  return king >= 0 && attacked(pos.board, king, !white);
+}
+
+function pseudoMoves(pos) {
+  const { board, white } = pos;
+  const moves = [];
+  const mine = (p) => p && isWhite(p) === white;
+  for (let from = 0; from < 64; from++) {
+    const piece = board[from];
+    if (!mine(piece)) continue;
+    const f = from % 8, r = Math.floor(from / 8);
+    const add = (to) => moves.push({ from, to, promo: "" });
+    const type = kind(piece);
+    if (type === "P") {
+      const dir = white ? 1 : -1, last = white ? 7 : 0, home = white ? 1 : 6;
+      const push = (to) => {
+        if (Math.floor(to / 8) === last) for (const promo of "qrbn") moves.push({ from, to, promo });
+        else add(to);
+      };
+      const one = from + 8 * dir;
+      if (!board[one]) {
+        push(one);
+        if (r === home && !board[one + 8 * dir]) add(one + 8 * dir);
+      }
+      for (const df of [-1, 1]) {
+        if (f + df < 0 || f + df > 7) continue;
+        const to = one + df;
+        if ((board[to] && !mine(board[to])) || to === pos.ep) push(to);
+      }
+    } else if (type === "N" || type === "K") {
+      for (const [df, dr] of type === "N" ? KNIGHT : KING) {
+        const p = at(board, f + df, r + dr);
+        if (p !== null && !mine(p)) add((r + dr) * 8 + f + df);
+      }
+      if (type === "K") castles(pos, from, moves);
+    } else {
+      const dirs = type === "B" ? DIAGONAL : type === "R" ? STRAIGHT : [...DIAGONAL, ...STRAIGHT];
+      for (const [df, dr] of dirs) {
+        for (let x = f + df, y = r + dr; x >= 0 && x < 8 && y >= 0 && y < 8; x += df, y += dr) {
+          const p = board[y * 8 + x];
+          if (mine(p)) break;
+          add(y * 8 + x);
+          if (p) break;
+        }
+      }
+    }
+  }
+  return moves;
+}
+
+function castles(pos, from, moves) {
+  const { board, white, castling } = pos;
+  const home = white ? 4 : 60;
+  if (from !== home || attacked(board, home, !white)) return;
+  const sides = [
+    [white ? "K" : "k", home + 3, [home + 1, home + 2], [home + 1, home + 2]],
+    [white ? "Q" : "q", home - 4, [home - 1, home - 2, home - 3], [home - 1, home - 2]],
+  ];
+  for (const [right, rook, empty, safe] of sides) {
+    if (!castling.includes(right) || board[rook] !== (white ? "R" : "r")) continue;
+    if (empty.some((s) => board[s]) || safe.some((s) => attacked(board, s, !white))) continue;
+    moves.push({ from, to: safe[1], promo: "" });
+  }
+}
+
+/** [move] played on [pos] with no legality check; the new Position and the piece it captured. */
+export function playMove(pos, move) {
+  const board = pos.board.slice();
+  const piece = board[move.from];
+  let captured = board[move.to];
+  if (kind(piece) === "P" && move.to === pos.ep && !captured) {
+    const victim = move.to + (pos.white ? -8 : 8);
+    captured = board[victim];
+    board[victim] = "";
+  }
+  if (kind(piece) === "K" && Math.abs(move.to - move.from) === 2) {
+    const [rookFrom, rookTo] = move.to > move.from ? [move.from + 3, move.from + 1] : [move.from - 4, move.from - 1];
+    board[rookTo] = board[rookFrom];
+    board[rookFrom] = "";
+  }
+  board[move.to] = move.promo ? (pos.white ? move.promo.toUpperCase() : move.promo) : piece;
+  board[move.from] = "";
+  const lost = { 0: "Q", 4: "KQ", 7: "K", 56: "q", 60: "kq", 63: "k" };
+  let castling = pos.castling;
+  for (const sq of [move.from, move.to]) for (const right of lost[sq] ?? "") castling = castling.replace(right, "");
+  const ep = kind(piece) === "P" && Math.abs(move.to - move.from) === 16 ? (move.from + move.to) / 2 : -1;
+  const halfmove = kind(piece) === "P" || captured ? 0 : pos.halfmove + 1;
+  return { pos: { board, white: !pos.white, castling, ep, halfmove }, captured };
+}
+
+export function legalMoves(pos) {
+  return pseudoMoves(pos).filter((m) => !inCheck(playMove(pos, m).pos, pos.white));
+}
+
+function san(pos, move, legal, after) {
+  const piece = pos.board[move.from];
+  let text;
+  if (kind(piece) === "K" && Math.abs(move.to - move.from) === 2) {
+    text = move.to > move.from ? "O-O" : "O-O-O";
+  } else {
+    const capture = Boolean(pos.board[move.to]) || (kind(piece) === "P" && move.to === pos.ep);
+    if (kind(piece) === "P") {
+      text = (capture ? squareName(move.from)[0] + "x" : "") + squareName(move.to);
+      if (move.promo) text += "=" + move.promo.toUpperCase();
+    } else {
+      const rivals = legal.filter((m) => m.to === move.to && m.from !== move.from && pos.board[m.from] === piece);
+      let from = "";
+      if (rivals.length) {
+        const name = squareName(move.from);
+        if (!rivals.some((m) => m.from % 8 === move.from % 8)) from = name[0];
+        else if (!rivals.some((m) => Math.floor(m.from / 8) === Math.floor(move.from / 8))) from = name[1];
+        else from = name;
+      }
+      text = kind(piece) + from + (capture ? "x" : "") + squareName(move.to);
+    }
+  }
+  if (inCheck(after)) text += legalMoves(after).length ? "+" : "#";
+  return text;
+}
+
+/** The key that repeats when a Position repeats: pieces, side to move, castling rights, a playable en passant. */
+function repetitionKey(pos) {
+  const ep = pos.ep >= 0 && legalMoves(pos).some((m) => m.to === pos.ep && kind(pos.board[m.from]) === "P") ? pos.ep : -1;
+  return pos.board.map((p) => p || ".").join("") + (pos.white ? "w" : "b") + pos.castling + ep;
+}
+
+function insufficient(board) {
+  const rest = board.filter((p) => p && kind(p) !== "K");
+  if (rest.length === 0) return true;
+  if (rest.length === 1) return "BN".includes(kind(rest[0]));
+  if (rest.every((p) => kind(p) === "B")) {
+    const shades = new Set();
+    board.forEach((p, sq) => p && kind(p) === "B" && shades.add((sq % 8 + Math.floor(sq / 8)) % 2));
+    return shades.size === 1;
+  }
+  return false;
+}
+
+/**
+ * Replays [uci] Moves from the start Position. Each ply carries its Position after the Move, the Move's
+ * squares, its SAN and the piece it captured. The replay stops at the first Move that is not legal.
+ * `end` says how the last Position stands: "checkmate", "stalemate", "repetition", "fifty-move",
+ * "insufficient" or null.
+ */
+export function replay(uci) {
+  let pos = startPosition();
+  const plies = [{ pos, from: -1, to: -1, san: "", captured: "" }];
+  const seen = new Map([[repetitionKey(pos), 1]]);
+  let error = null;
+  let repeated = false;
+  for (const [i, text] of uci.entries()) {
+    const legal = legalMoves(pos);
+    const move = /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(text)
+      ? legal.find((m) => squareName(m.from) === text.slice(0, 2) && squareName(m.to) === text.slice(2, 4) && m.promo === (text[4] ?? ""))
+      : undefined;
+    if (!move) {
+      error = { ply: i + 1, move: text };
+      break;
+    }
+    const next = playMove(pos, move);
+    plies.push({ pos: next.pos, from: move.from, to: move.to, san: san(pos, move, legal, next.pos), captured: next.captured });
+    pos = next.pos;
+    const key = repetitionKey(pos);
+    seen.set(key, (seen.get(key) ?? 0) + 1);
+    repeated = seen.get(key) >= 3;
+  }
+  let end = null;
+  if (!error) {
+    if (!legalMoves(pos).length) end = inCheck(pos) ? "checkmate" : "stalemate";
+    else if (insufficient(pos.board)) end = "insufficient";
+    else if (repeated) end = "repetition";
+    else if (pos.halfmove >= 100) end = "fifty-move";
+  }
+  return { plies, error, end };
+}

@@ -39,7 +39,7 @@ describe("health and versions", () => {
 
   it("returns 404 for unknown endpoints and 405 for a wrong method", async () => {
     expect((await call("GET", "/v1/nope")).json.error.code).toBe("not_found");
-    expect((await call("GET", "/")).json.error.code).toBe("not_found");
+    expect((await call("GET", "/nope")).json.error.code).toBe("not_found");
     const res = await call("PUT", "/v1/games");
     expect(res.status).toBe(405);
     expect(res.json.error.code).toBe("method_not_allowed");
