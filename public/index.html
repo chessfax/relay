@@ -14,7 +14,7 @@
   <div class="top">
     <div>
       <h1>What the Chess Relay publishes</h1>
-      <p class="lede">Every online Game with at least one Move, played with Chess on the Light Phone III, goes into a public log the day after it ends. The log holds the Moves and the Result. It never holds a name or a time of day. Chess has no accounts and doesn't ask for your name, email or phone number.</p>
+      <p class="lede">Every online Game with at least one Move, played with Chess on the Light Phone III, goes into a public log after it ends. The log holds the Moves and the Result. It never holds a name or a time of day. Chess has no accounts and doesn't ask for your name, email or phone number.</p>
     </div>
     <div class="meta"><span>Deployed commit</span><b id="commit">reading</b><span>The Relay's source and this page are in the repository.</span></div>
   </div>
@@ -76,8 +76,8 @@
     <h2>Who sees a Game</h2>
     <div class="scroll"><table class="stack"><thead><tr><th>How you play</th><th>Who sees it</th></tr></thead><tbody>
       <tr><td data-l="Play">Puzzles, Play the computer</td><td data-l="Seen by">No one. It never leaves the phone.</td></tr>
-      <tr><td data-l="Play">Play online: Find an opponent</td><td data-l="Seen by">Anyone, in the public log, the day after it ends</td></tr>
-      <tr><td data-l="Play">Play online: Share or enter a code</td><td data-l="Seen by">Anyone, in the public log, the day after it ends</td></tr>
+      <tr><td data-l="Play">Play online: Find an opponent</td><td data-l="Seen by">Anyone, in the public log, after it ends</td></tr>
+      <tr><td data-l="Play">Play online: Share or enter a code</td><td data-l="Seen by">Anyone, in the public log, after it ends</td></tr>
     </tbody></table></div>
     <p class="note">"Friend" and "stranger" only describe how two players met. Both kinds of online Game are published. For a Game no one else sees, play a Puzzle, the computer, or a real board. Games played with protocol 1 (Chess 0.6.2 and older, including Games those versions start after this page went live) are never published.</p>
   </div>
@@ -87,7 +87,7 @@
       <div class="panel"><h3>Always</h3><ul><li>The Moves and the Result</li><li>How the Game ended</li><li>The time control</li><li>Day numbers, counted from the first Move</li><li>A hash of the Game's ID</li></ul></div>
       <div class="panel"><h3>Never</h3><ul><li>Names or accounts</li><li>A time of day, or anything finer than a day</li><li>Who played whom, or how they met</li><li>Which phone played which side</li><li>Rematches, contacts or draw offers</li><li>IP addresses</li></ul></div>
     </div>
-    <p class="note">Each entry's hash goes into the day's Fingerprint, and each Fingerprint into the next day's. If a Game is published by mistake, its Moves can be removed. To ask for that, use the repository's <a href="https://github.com/yarosz/light-chess/security/advisories/new">private vulnerability reporting</a>, not a public issue. The entry's hash stays, so the chain still verifies. This page checks every day it shows in your browser.</p>
+    <p class="note">Each entry's hash goes into the day's Fingerprint, and each Fingerprint into the next day's. This page checks every day it shows in your browser.</p>
   </div>
 </div></section>
 
