@@ -133,11 +133,14 @@ export function openingOf(sans) {
   return hit ? hit[1] : "Other first moves";
 }
 
-/** How a Game ended, in words: from the entry's `ending`, and for a final Move from the last Position. */
-function endingLabel(ending, game) {
+/**
+ * How a Game ended, in words: from the entry's `ending`, for time from its `result` (a draw when the
+ * side that still had time had only its king, V4), and for a final Move from the last Position.
+ */
+function endingLabel(ending, result, game) {
   if (ending === "resignation") return "Resignation";
   if (ending === "agreement") return "Draw agreed";
-  if (ending === "time") return "Lost on time";
+  if (ending === "time") return result === "1/2-1/2" ? "Draw: time ran out against a lone king" : "Lost on time";
   const last = game.plies[game.plies.length - 1];
   switch (game.end) {
     case "checkmate": {
@@ -167,7 +170,7 @@ export function readEntry(e) {
     result: RESULTS[e.result] ?? e.result,
     game,
     timeControl: tc.kind === "correspondence" ? `${tc.days} day${tc.days === 1 ? "" : "s"} per move` : `${tc.kind} (this page cannot show it)`,
-    endingText: game.error ? `Move ${game.error.ply} (${game.error.move}) is not legal here` : endingLabel(e.ending, game),
+    endingText: game.error ? `Move ${game.error.ply} (${game.error.move}) is not legal here` : endingLabel(e.ending, e.result, game),
     opening: openingOf(game.plies.slice(1).map((p) => p.san)),
     mated: game.end === "checkmate" && !game.error ? squareName(game.plies[game.plies.length - 1].to) : null,
   };

@@ -34,7 +34,7 @@ export type Result = "1-0" | "0-1" | "1/2-1/2";
 export const RESULTS: readonly Result[] = ["1-0", "0-1", "1/2-1/2"];
 export type EndReason = "final-move" | "resignation" | "agreement" | "time";
 
-/** How a v2 Game's log closed: `side` resigned or ran out of time; `result` is the final Move's. */
+/** How a v2 Game's log closed: `side` resigned or ran out of time; `result` is the final Move's, or the stored `timeResult`'s. */
 export interface Ended {
   reason: EndReason;
   side?: Side;
@@ -58,7 +58,7 @@ export const KINDS = [
   "rematchAccept",
   "rematchDecline",
 ] as const;
-/** Major 2 drops `claim` (the Relay decides time) and adds `contactOffer`. */
+/** Major 2 drops `claim` (the Relay decides time) and adds `contactOffer` and `timeResult`. */
 export const KINDS_V2 = [
   "move",
   "resign",
@@ -69,12 +69,15 @@ export const KINDS_V2 = [
   "rematchAccept",
   "rematchDecline",
   "contactOffer",
+  "timeResult",
 ] as const;
 export type Kind = (typeof KINDS)[number] | (typeof KINDS_V2)[number];
 export const TERMINAL_KINDS: ReadonlySet<Kind> = new Set(["resign", "drawAccept", "claim"]);
 export const REMATCH_KINDS: ReadonlySet<Kind> = new Set(["rematchOffer", "rematchAccept", "rematchDecline"]);
 /** The only kinds refused once the log holds MAX_ENTRIES; the others are bounded by the log closing (R4). */
 export const CAPPED_KINDS: ReadonlySet<Kind> = new Set(["move", "drawOffer", "drawDecline"]);
+/** How long a v2 Game closed by time waits for a `timeResult` before the Public Log gets the projected Result (PV37). */
+export const TIME_RESULT_WAIT_MS = 3 * DAY_MS;
 /** v2 kinds accepted at or after the Deadline, and on a closed log (contactOffer) or only there (rematch). */
 export const TIMELESS_KINDS: ReadonlySet<Kind> = new Set(["rematchOffer", "rematchAccept", "rematchDecline", "contactOffer"]);
 
@@ -95,7 +98,7 @@ export interface Entry {
   end?: true;
   hash: string;
   rematch?: RematchRef;
-  /** v2, only on a `move` with `end`: the mover's Result. */
+  /** v2: on a `move` with `end`, the mover's Result; on a `timeResult`, the Result of the loss on time. */
   result?: Result;
   /** v2, only on `contactOffer`: the sender's half, until both Seats have read past it. */
   contact?: string;
@@ -314,7 +317,10 @@ export function parseAppend(body: unknown, pathMajor: number): Append {
   return entry;
 }
 
-/** The v2 fields of an append: `result` on an ending Move, `contact` on a contactOffer. */
+/**
+ * The v2 fields of an append: `result` on an ending Move or a `timeResult`, `contact` on a
+ * contactOffer. Which Result a `timeResult` may carry depends on who ran out: the Game checks it.
+ */
 function parseV2Fields(o: Record<string, unknown>, entry: Append): void {
   if (entry.kind === "move" && entry.end) {
     const win: Result = sideOfPly(entry.ply) === "white" ? "1-0" : "0-1";
@@ -322,8 +328,11 @@ function parseV2Fields(o: Record<string, unknown>, entry: Append): void {
       bad(`A "move" with "end" carries "result": "${win}" (a win for the mover) or "1/2-1/2"`);
     }
     entry.result = o.result as Result;
+  } else if (entry.kind === "timeResult") {
+    if (!RESULTS.includes(o.result as Result)) bad('A "timeResult" carries "result": "1-0", "0-1" or "1/2-1/2"');
+    entry.result = o.result as Result;
   } else if (o.result !== undefined) {
-    bad('Only a "move" with "end" carries "result"');
+    bad('Only a "move" with "end" or a "timeResult" carries "result"');
   }
   if (entry.kind === "contactOffer") {
     if (typeof o.contact !== "string" || !TOKEN.test(o.contact)) bad('A "contactOffer" needs "contact": 43 base64url characters');

@@ -64,7 +64,7 @@ export async function play2(game: Game2, ucis: string[], last: Partial<Append2> 
   }
 }
 
-/** Moves the Game's clocks [ms] into the past: its start, its latest Move and its creation. */
+/** Moves the Game's clocks [ms] into the past: its start, its latest Move, its creation and its close. */
 export async function age(gameId: string, ms: number): Promise<void> {
   await runInDurableObject(stub(gameId), (_instance, state) => {
     const sql = state.storage.sql;
@@ -72,6 +72,7 @@ export async function age(gameId: string, ms: number): Promise<void> {
     meta.createdAt -= ms;
     meta.startedAt -= ms;
     if (meta.lastMoveAt !== null) meta.lastMoveAt -= ms;
+    for (const key of ["endedAt", "publishAt", "timeUpDeadline"]) if (typeof meta[key] === "number") meta[key] -= ms;
     sql.exec("UPDATE meta SET json = ? WHERE id = 1", JSON.stringify(meta));
     sql.exec("UPDATE entries SET server_time = server_time - ?", ms);
   });

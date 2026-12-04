@@ -23,6 +23,7 @@ import {
   RETENTION_MS,
   TERMINAL_KINDS,
   TIMELESS_KINDS,
+  TIME_RESULT_WAIT_MS,
   fail,
   majorOf,
   ok,
@@ -417,7 +418,10 @@ export class CorrespondenceGame extends DurableObject<Env> {
       if (stored && sameEvent(stored, e, side)) return ok({ entry: stored });
     }
     // v2 (PV16): a closed log refuses before seq is looked at, so a retry sees the same answer.
-    if (meta.ended && !TIMELESS_KINDS.has(e.kind)) {
+    if (e.kind === "timeResult") {
+      const refused = timeResultRefusal(meta, e);
+      if (refused) return refused;
+    } else if (meta.ended && !TIMELESS_KINDS.has(e.kind)) {
       if (meta.ended.reason === "time") {
         return fail("time_up", `${meta.ended.side}'s time ran out`, { deadline: meta.timeUpDeadline, side: meta.ended.side });
       }
@@ -455,6 +459,10 @@ export class CorrespondenceGame extends DurableObject<Env> {
     if (meta.timeControl) {
       if (e.kind === "move") meta.timeCheckAt = null;
       if (closes) this.end(meta, endedBy(entry), now);
+      if (e.kind === "timeResult") {
+        meta.ended = { ...meta.ended!, result: e.result! };
+        if (meta.published === false) meta.publishAt = now;
+      }
     }
     this.ctx.storage.transactionSync(() => {
       if (meta.timeControl) {
@@ -515,6 +523,8 @@ export class CorrespondenceGame extends DurableObject<Env> {
         if (sent) return fail("contact_already_offered", "Each Seat offers a contact once per Game");
         return null;
       }
+      case "timeResult":
+        return null;
       default: {
         if (meta.closed) return fail("game_closed", "The log is closed; only the rematch kinds are accepted");
         const toMove = sideOfPly(meta.latestPly + 1);
@@ -641,14 +651,15 @@ export class CorrespondenceGame extends DurableObject<Env> {
 
   /**
    * Marks a v2 Game ended; the caller writes [meta] and arms the alarm, which sends the Game to the
-   * Public Log. Only a Game with a Move goes there.
+   * Public Log. Only a Game with a Move goes there. A Game closed by time waits for a `timeResult`,
+   * or TIME_RESULT_WAIT_MS without one (PV37).
    */
   private end(meta: Meta, ended: Ended, now: number): void {
     meta.ended = ended;
     meta.endedAt = now;
     meta.timeCheckAt = null;
     meta.published = meta.latestPly === 0;
-    meta.publishAt = meta.published ? null : now;
+    meta.publishAt = meta.published ? null : ended.reason === "time" ? now + TIME_RESULT_WAIT_MS : now;
     recordEvent(this.env, `game_ended:${ended.reason}`);
   }
 
@@ -660,6 +671,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
   private async publish(): Promise<void> {
     const meta = this.readMeta();
     if (meta?.published !== false || !meta.ended || meta.endedAt == null) return;
+    if (awaitingTimeResult(meta.ended, meta.endedAt, Date.now())) return;
     let acknowledged = false;
     try {
       const moves = this.sql
@@ -831,11 +843,35 @@ function endedBy(entry: Entry): Ended {
   return { reason: "final-move", result: entry.result! };
 }
 
-/** The Result an ending implies: the side that resigned or ran out loses. */
+/**
+ * The Result of an ending: the one stored with it (the final Move's, or the `timeResult`'s), else a
+ * draw for an agreement, else the side that resigned or ran out loses (PV8).
+ */
 function resultOf(ended: Ended): Result {
-  if (ended.reason === "final-move") return ended.result!;
+  if (ended.result) return ended.result;
   if (ended.reason === "agreement") return "1/2-1/2";
   return ended.side === "white" ? "0-1" : "1-0";
+}
+
+/** Whether a Game closed by time at [endedAt] still waits, at [now], for a `timeResult` before it is published. */
+function awaitingTimeResult(ended: Ended, endedAt: number, now: number): boolean {
+  return ended.reason === "time" && !ended.result && now < endedAt + TIME_RESULT_WAIT_MS;
+}
+
+/**
+ * Why a `timeResult` may not be appended, or null if it may (V4, PV36): only once a Game is closed
+ * by time, once, with a win for the side that still had time or a draw.
+ */
+function timeResultRefusal(meta: Meta, e: Append): Reply | null {
+  if (!meta.closed) return fail("game_not_over", "A timeResult is accepted only once the Game is closed by time");
+  if (meta.ended?.reason !== "time" || meta.ended.result) {
+    return fail("game_closed", "The log is closed; this Game takes no timeResult");
+  }
+  const win: Result = meta.ended.side === "white" ? "0-1" : "1-0";
+  if (e.result !== win && e.result !== "1/2-1/2") {
+    return fail("bad_request", `${meta.ended.side} ran out of time: a "timeResult" carries "${win}" or "1/2-1/2"`);
+  }
+  return null;
 }
 
 function seqConflict(seq: number, latestSeq: number): Reply {

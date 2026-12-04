@@ -7,8 +7,10 @@ contract the Kotlin client implements, is [`docs/protocol.md`](../docs/protocol.
 
 It serves two majors. v1 is the protocol of Chess 0.6.x and stays exactly as it was. v2 adds a typed
 Time Control, losing on time without a claim (the Relay decides when a Deadline has passed, with
-Outage Grace from a Heartbeat), `result` and `ended`, Find an opponent, Contacts, and the Public Log
-of finished v2 Games. Each Game is pinned to the major it was created with.
+Outage Grace from a Heartbeat, and a phone then supplies the Result with `timeResult`), `result` and
+`ended`, Find an opponent, Contacts, and the Public Log of finished v2 Games. A Game closed by time
+enters the Public Log once a `timeResult` is stored, or 3 days after the close with the projected
+Result. Each Game is pinned to the major it was created with.
 
 | File | What it holds |
 |---|---|
