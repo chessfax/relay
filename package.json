@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit",
     "types": "wrangler types --include-runtime=false",
     "dev": "wrangler dev --local",
-    "check": "npm run typecheck && npm test && wrangler deploy --dry-run --outdir .wrangler/dry-run"
+    "check": "npm run typecheck && npm test && wrangler deploy --dry-run --env= --outdir .wrangler/dry-run && wrangler deploy --dry-run --env staging --outdir .wrangler/dry-run-staging"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.22.0",

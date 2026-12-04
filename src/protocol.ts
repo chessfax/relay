@@ -1,8 +1,11 @@
 // The wire protocol (docs/protocol.md): constants, shapes, validation and errors. No chess here.
+// Major 1 is frozen for the phones that speak it; major 2 adds typed Time Controls, losing on time,
+// the Public Log, matchmaking and contacts.
 
-export const PROTOCOL = "1.0";
+/** The highest version the Relay speaks. */
+export const PROTOCOL = "2.0";
 /** Every major the Relay serves; /health lists them (E9). */
-export const MAJORS: readonly number[] = [1];
+export const MAJORS: readonly number[] = [1, 2];
 
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 86_400_000;
@@ -17,6 +20,26 @@ export const MAX_BODY_BYTES = 4_096;
 /** WebSocket messages larger than this get an error (R5). */
 export const MAX_WS_MESSAGE_BYTES = 256;
 export const DAYS_PER_MOVE: readonly number[] = [1, 3, 7];
+/** A matchmaking Ticket waits this long, and a matched one is kept this long for the waiting phone. */
+export const TICKET_TTL_MS = 7 * DAY_MS;
+export const MAX_OPEN_TICKETS = 1_000;
+
+/** A Correspondence Time Control (C2). The `live` kind is reserved: the 2.0 Relay refuses it. */
+export interface TimeControl {
+  kind: "correspondence";
+  days: number;
+}
+
+export type Result = "1-0" | "0-1" | "1/2-1/2";
+export const RESULTS: readonly Result[] = ["1-0", "0-1", "1/2-1/2"];
+export type EndReason = "final-move" | "resignation" | "agreement" | "time";
+
+/** How a v2 Game's log closed: `side` resigned or ran out of time; `result` is the final Move's. */
+export interface Ended {
+  reason: EndReason;
+  side?: Side;
+  result?: Result;
+}
 
 export type Side = "white" | "black";
 export const SIDES: readonly Side[] = ["white", "black"];
@@ -35,11 +58,25 @@ export const KINDS = [
   "rematchAccept",
   "rematchDecline",
 ] as const;
-export type Kind = (typeof KINDS)[number];
+/** Major 2 drops `claim` (the Relay decides time) and adds `contactOffer`. */
+export const KINDS_V2 = [
+  "move",
+  "resign",
+  "drawOffer",
+  "drawAccept",
+  "drawDecline",
+  "rematchOffer",
+  "rematchAccept",
+  "rematchDecline",
+  "contactOffer",
+] as const;
+export type Kind = (typeof KINDS)[number] | (typeof KINDS_V2)[number];
 export const TERMINAL_KINDS: ReadonlySet<Kind> = new Set(["resign", "drawAccept", "claim"]);
 export const REMATCH_KINDS: ReadonlySet<Kind> = new Set(["rematchOffer", "rematchAccept", "rematchDecline"]);
 /** The only kinds refused once the log holds MAX_ENTRIES; the others are bounded by the log closing (R4). */
 export const CAPPED_KINDS: ReadonlySet<Kind> = new Set(["move", "drawOffer", "drawDecline"]);
+/** v2 kinds accepted at or after the Deadline, and on a closed log (contactOffer) or only there (rematch). */
+export const TIMELESS_KINDS: ReadonlySet<Kind> = new Set(["rematchOffer", "rematchAccept", "rematchDecline", "contactOffer"]);
 
 export interface RematchRef {
   gameId: string;
@@ -58,18 +95,26 @@ export interface Entry {
   end?: true;
   hash: string;
   rematch?: RematchRef;
+  /** v2, only on a `move` with `end`: the mover's Result. */
+  result?: Result;
+  /** v2, only on `contactOffer`: the sender's half, until both Seats have read past it. */
+  contact?: string;
+  /** v2: set once the Relay has forgotten this entry's `contact`. */
+  contactForgotten?: true;
   serverTime: number;
 }
 
 /** What a phone sends to append: an Entry without the fields the Relay stamps. */
 export type Append = Omit<Entry, "gameId" | "side" | "serverTime">;
 
-export type InviteKind = "code" | "token";
+export type InviteKind = "code" | "token" | "contact";
 
 export interface CreateRequest {
   v: string;
   side: Side;
   daysPerMove: number;
+  /** v2 only; v1 Games have none. */
+  timeControl?: TimeControl;
   invite: InviteKind;
 }
 
@@ -98,7 +143,13 @@ export type ErrorCode =
   | "log_full"
   | "body_too_large"
   | "upgrade_required"
-  | "rate_limited";
+  | "rate_limited"
+  | "unsupported_time_control"
+  | "time_up"
+  | "contact_already_offered"
+  | "ticket_not_found"
+  | "ticket_matched"
+  | "matchmaker_full";
 
 const STATUS: Record<ErrorCode, number> = {
   bad_request: 400,
@@ -126,6 +177,12 @@ const STATUS: Record<ErrorCode, number> = {
   body_too_large: 413,
   upgrade_required: 426,
   rate_limited: 429,
+  unsupported_time_control: 400,
+  time_up: 409,
+  contact_already_offered: 409,
+  ticket_not_found: 404,
+  ticket_matched: 409,
+  matchmaker_full: 429,
 };
 
 /** An HTTP status and a JSON body: what every Relay operation returns, over RPC or HTTP. */
@@ -193,18 +250,43 @@ export function parseCreate(body: unknown, pathMajor: number): CreateRequest {
   const o = asObject(body);
   const v = checkVersion(o.v, pathMajor);
   if (!SIDES.includes(o.side as Side)) bad('"side" must be "white" or "black"');
+  if (pathMajor >= 2) {
+    const timeControl = parseTimeControl(o.timeControl);
+    const invite = o.invite ?? "code";
+    if (invite !== "code" && invite !== "token") bad('"invite" must be "code" or "token"');
+    return { v, side: o.side as Side, daysPerMove: timeControl.days, timeControl, invite: invite as InviteKind };
+  }
   if (!DAYS_PER_MOVE.includes(o.daysPerMove as number)) bad(`"daysPerMove" must be one of ${DAYS_PER_MOVE.join(", ")}`);
   const invite = o.invite ?? "code";
   if (invite !== "code" && invite !== "token") bad('"invite" must be "code" or "token"');
   return { v, side: o.side as Side, daysPerMove: o.daysPerMove as number, invite: invite as InviteKind };
 }
 
+/**
+ * A v2 `timeControl`, rebuilt in canonical key order. A kind other than `correspondence` (the
+ * reserved `live` included) is `unsupported_time_control`, so a newer phone learns this Relay can't
+ * hold it; a malformed one is `bad_request`.
+ */
+export function parseTimeControl(x: unknown): TimeControl {
+  if (!isObject(x) || typeof x.kind !== "string") bad('"timeControl" must be { "kind": "correspondence", "days": 1, 3 or 7 }');
+  const o = x as Record<string, unknown>;
+  if (o.kind !== "correspondence") {
+    throw new ProtocolError(fail("unsupported_time_control", `This Relay holds only correspondence Games; got ${String(o.kind)}`));
+  }
+  if (!DAYS_PER_MOVE.includes(o.days as number)) bad(`"timeControl.days" must be one of ${DAYS_PER_MOVE.join(", ")}`);
+  return { kind: "correspondence", days: o.days as number };
+}
+
+/** The canonical JSON of a Time Control: `kind`, then its own fields. Matchmaking pairs on it. */
+export const timeControlKey = (tc: TimeControl): string => JSON.stringify({ kind: tc.kind, days: tc.days });
+
 export function parseAppend(body: unknown, pathMajor: number): Append {
   const o = asObject(body);
   const v = checkVersion(o.v, pathMajor);
   if (!isCount(o.seq) || o.seq < 1) bad('"seq" must be an integer >= 1');
   if (!isCount(o.ply)) bad('"ply" must be an integer >= 0');
-  if (!KINDS.includes(o.kind as Kind)) bad(`"kind" must be one of ${KINDS.join(", ")}`);
+  const kinds: readonly Kind[] = pathMajor >= 2 ? KINDS_V2 : KINDS;
+  if (!kinds.includes(o.kind as Kind)) bad(`"kind" must be one of ${kinds.join(", ")}`);
   const kind = o.kind as Kind;
   if (typeof o.hash !== "string" || !HASH.test(o.hash)) bad('"hash" must be 64 lowercase hex characters');
   const entry: Append = { v, seq: o.seq as number, ply: o.ply as number, kind, hash: o.hash as string };
@@ -228,7 +310,27 @@ export function parseAppend(body: unknown, pathMajor: number): Append {
   } else if (o.rematch !== undefined) {
     bad('Only a "rematchOffer" carries "rematch"');
   }
+  if (pathMajor >= 2) parseV2Fields(o, entry);
   return entry;
+}
+
+/** The v2 fields of an append: `result` on an ending Move, `contact` on a contactOffer. */
+function parseV2Fields(o: Record<string, unknown>, entry: Append): void {
+  if (entry.kind === "move" && entry.end) {
+    const win: Result = sideOfPly(entry.ply) === "white" ? "1-0" : "0-1";
+    if (o.result !== win && o.result !== "1/2-1/2") {
+      bad(`A "move" with "end" carries "result": "${win}" (a win for the mover) or "1/2-1/2"`);
+    }
+    entry.result = o.result as Result;
+  } else if (o.result !== undefined) {
+    bad('Only a "move" with "end" carries "result"');
+  }
+  if (entry.kind === "contactOffer") {
+    if (typeof o.contact !== "string" || !TOKEN.test(o.contact)) bad('A "contactOffer" needs "contact": 43 base64url characters');
+    entry.contact = o.contact as string;
+  } else if (o.contact !== undefined) {
+    bad('Only a "contactOffer" carries "contact"');
+  }
 }
 
 /**
@@ -277,3 +379,29 @@ export function parseSince(raw: string | null): number {
   if (!/^\d{1,9}$/.test(raw)) bad('"since" must be an integer >= 0');
   return Number(raw);
 }
+
+/** `POST /v2/match`: Find an opponent. */
+export function parseMatch(body: unknown, pathMajor: number): { v: string; timeControl: TimeControl; seatSecret: string } {
+  const o = asObject(body);
+  const v = checkVersion(o.v, pathMajor);
+  const timeControl = parseTimeControl(o.timeControl);
+  return { v, timeControl, seatSecret: parseSeatSecret(o.seatSecret) };
+}
+
+/** `PUT /v2/contact-invites/{id}`: the creator chooses its own seat secret, so a retry is idempotent. */
+export function parseContactInvite(body: unknown, pathMajor: number): CreateRequest & { seatSecret: string } {
+  const o = asObject(body);
+  const v = checkVersion(o.v, pathMajor);
+  if (!SIDES.includes(o.side as Side)) bad('"side" must be "white" or "black"');
+  const timeControl = parseTimeControl(o.timeControl);
+  const seatSecret = parseSeatSecret(o.seatSecret);
+  return { v, side: o.side as Side, daysPerMove: timeControl.days, timeControl, invite: "contact", seatSecret };
+}
+
+function parseSeatSecret(x: unknown): string {
+  if (typeof x !== "string" || !TOKEN.test(x)) bad('Send "seatSecret": 32 random bytes the phone chose, as 43 base64url characters');
+  return x as string;
+}
+
+/** A Contact Invite's id: 64 lowercase hex characters, derived by both phones from their contact secret. */
+export const CONTACT_INVITE_ID = /^[0-9a-f]{64}$/;

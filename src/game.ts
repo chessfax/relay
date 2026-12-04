@@ -4,8 +4,15 @@
 // single thread serialises them: an append races nothing, and a cancel and a redeem of the same
 // invite can't both win. Secrets arrive already hashed (the Worker hashes them), and live() is
 // synchronous, so no await splits a check from its write (a test in invite.test.ts holds this).
+//
+// A v2 Game (one with a timeControl) also decides time: once the side to move's Deadline has
+// passed, the next request or the alarm closes the log with `ended`. The one await that decision
+// needs (asking the Heartbeat) comes before an operation's own reads, which then start over.
 
 import { DurableObject } from "cloudflare:workers";
+import { recordEvent } from "./analytics";
+import { GAP_MS, type Grace } from "./heartbeat";
+import { dayNumbers, type LogEntry } from "./log";
 import {
   CAPPED_KINDS,
   DAY_MS,
@@ -15,6 +22,7 @@ import {
   PRESENCE_TIMEOUT_MS,
   RETENTION_MS,
   TERMINAL_KINDS,
+  TIMELESS_KINDS,
   fail,
   majorOf,
   ok,
@@ -22,13 +30,21 @@ import {
   sideOfPly,
   type Append,
   type CreateRequest,
+  type Ended,
   type Entry,
   type InviteKind,
   type Kind,
   type Reply,
+  type Result,
   type Side,
+  type TimeControl,
 } from "./protocol";
 import { sha256Hex } from "./secrets";
+
+/** How soon the alarm retries sending a finished Game to the Public Log after a failed send. */
+const PUBLISH_RETRY_MS = 60_000;
+/** How long the alarm waits for the Public Log to acknowledge an entry before counting the send as failed. */
+const PUBLISH_TIMEOUT_MS = 30_000;
 
 interface Meta {
   v: string;
@@ -52,6 +68,20 @@ interface Meta {
   /** The Seat whose draw offer is open, from kinds alone (R1). */
   openDrawBy: Side | null;
   rematch: { offeredBy: Side; gameId: string; answer: "accept" | "decline" | null } | null;
+  // The fields below exist on v2 Games only.
+  timeControl?: TimeControl;
+  ended?: Ended | null;
+  endedAt?: number | null;
+  /** The Deadline that ran out, for the time_up answers after a close by time. */
+  timeUpDeadline?: number | null;
+  /** When the alarm next decides the side to move's time; null means at the unextended Deadline. */
+  timeCheckAt?: number | null;
+  /** The highest seq each Seat has received in a read, for forgetting contacts. */
+  readSeq?: Record<Side, number>;
+  /** False while a finished Game with Moves is still to be sent to the Public Log. */
+  published?: boolean;
+  /** When the alarm next sends the unpublished Game to the Public Log. */
+  publishAt?: number | null;
 }
 
 interface EntryRow {
@@ -66,6 +96,10 @@ interface EntryRow {
   rematch_game: string | null;
   rematch_token: string | null;
   server_time: number;
+  // Undefined at runtime in the tables of Games created before major 2.
+  result: Result | null;
+  contact: string | null;
+  contact_forgotten: number | null;
   [key: string]: SqlStorageValue;
 }
 
@@ -140,31 +174,8 @@ export class CorrespondenceGame extends DurableObject<Env> {
     return null;
   }
 
-  // ---- RPC, called by the Worker ----------------------------------------------------------
-
-  /** Creates the Game. Returns null if this Durable Object already holds one (an Invite Code collision). */
-  async create(req: CreateRequest, seatHash: string, inviteHash: string): Promise<Reply | null> {
-    if (this.exists()) return null;
-    const now = Date.now();
-    const meta: Meta = {
-      v: req.v,
-      gameId: this.ctx.id.toString(),
-      createdAt: now,
-      daysPerMove: req.daysPerMove,
-      creatorSide: req.side,
-      seats: { white: null, black: null },
-      invite: { kind: req.invite, hash: inviteHash, expiresAt: now + INVITE_TTL_MS },
-      startedAt: null,
-      deleteAt: now + INVITE_TTL_MS,
-      latestSeq: 0,
-      latestPly: 0,
-      lastMoveAt: null,
-      closed: false,
-      openDrawBy: null,
-      rematch: null,
-      usedInviteHash: null,
-    };
-    meta.seats[req.side] = seatHash;
+  /** Creates the tables and stores [meta]. The v2 columns are there in every Game created since major 2. */
+  private store(meta: Meta): void {
     this.ctx.storage.transactionSync(() => {
       this.sql.exec("CREATE TABLE meta (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL)");
       this.sql.exec(`CREATE TABLE entries (
@@ -178,22 +189,115 @@ export class CorrespondenceGame extends DurableObject<Env> {
         v TEXT NOT NULL,
         rematch_game TEXT,
         rematch_token TEXT,
-        server_time INTEGER NOT NULL
+        server_time INTEGER NOT NULL,
+        result TEXT,
+        contact TEXT,
+        contact_forgotten INTEGER
       )`);
       this.writeMeta(meta);
     });
+  }
+
+  private newMeta(v: string, daysPerMove: number, timeControl: TimeControl | undefined, creatorSide: Side, now: number): Meta {
+    const meta: Meta = {
+      v,
+      gameId: this.ctx.id.toString(),
+      createdAt: now,
+      daysPerMove,
+      creatorSide,
+      seats: { white: null, black: null },
+      invite: null,
+      startedAt: null,
+      deleteAt: now + INVITE_TTL_MS,
+      latestSeq: 0,
+      latestPly: 0,
+      lastMoveAt: null,
+      closed: false,
+      openDrawBy: null,
+      rematch: null,
+      usedInviteHash: null,
+    };
+    if (timeControl) {
+      Object.assign(meta, {
+        timeControl,
+        ended: null,
+        endedAt: null,
+        timeUpDeadline: null,
+        timeCheckAt: null,
+        readSeq: { white: 0, black: 0 },
+        published: true,
+      } satisfies Partial<Meta>);
+    }
+    return meta;
+  }
+
+  /** `daysPerMove` on a v1 Game, `timeControl` on a v2 one, where a response carries the timing. */
+  private timing(meta: Meta): { daysPerMove: number } | { timeControl: TimeControl } {
+    return meta.timeControl ? { timeControl: meta.timeControl } : { daysPerMove: meta.daysPerMove };
+  }
+
+  // ---- RPC, called by the Worker ----------------------------------------------------------
+
+  /** Creates the Game. Returns null if this Durable Object already holds one (an Invite Code collision). */
+  async create(req: CreateRequest, seatHash: string, inviteHash: string): Promise<Reply | null> {
+    if (this.exists()) return null;
+    const now = Date.now();
+    const meta = this.newMeta(req.v, req.daysPerMove, req.timeControl, req.side, now);
+    meta.invite = { kind: req.invite, hash: inviteHash, expiresAt: now + INVITE_TTL_MS };
+    meta.seats[req.side] = seatHash;
+    this.store(meta);
     await this.ctx.storage.setAlarm(meta.deleteAt);
-    return ok(
-      {
-        v: meta.v,
-        gameId: meta.gameId,
-        side: req.side,
-        daysPerMove: meta.daysPerMove,
-        inviteExpiresAt: meta.invite!.expiresAt,
-        serverTime: now,
-      },
-      201,
-    );
+    recordEvent(this.env, "game_created");
+    return ok(this.created(meta, now), 201);
+  }
+
+  private created(meta: Meta, now: number) {
+    return {
+      v: meta.v,
+      gameId: meta.gameId,
+      side: meta.creatorSide,
+      ...this.timing(meta),
+      // A Contact Invite retry after the redeem answers the same body (PV22): the expiry it was opened with.
+      inviteExpiresAt: meta.invite?.expiresAt ?? meta.createdAt + INVITE_TTL_MS,
+      serverTime: now,
+    };
+  }
+
+  /**
+   * Creates the Game behind a Contact Invite, whose creator chose its own seat secret: a retry with
+   * that secret answers the same Game (`200`), and another secret gets `invite_used` while the
+   * Game lasts. An expired invite's Game is gone, so its id can be used again.
+   */
+  async createContact(req: CreateRequest, seatHash: string, inviteHash: string): Promise<Reply> {
+    const now = Date.now();
+    const expired = this.readMeta();
+    // Wiped in full before the id is used again: live() leaves the rest of a wipe running.
+    if (expired?.invite && now >= expired.invite.expiresAt) await this.ctx.blockConcurrencyWhile(() => this.wipe());
+    const meta = this.live(now);
+    if (!meta) return (await this.create(req, seatHash, inviteHash))!;
+    if (meta.seats[meta.creatorSide] === seatHash) return ok(this.created(meta, now));
+    return fail("invite_used", "This Contact Invite is already in use");
+  }
+
+  /** What a phone needs before redeeming an open Contact Invite: the Time Control and its own side. */
+  async inviteInfo(inviteHash: string): Promise<Reply> {
+    const meta = this.live(Date.now());
+    if (!meta?.invite || meta.invite.hash !== inviteHash || !meta.timeControl) {
+      return fail("invite_not_found", "No such invite, or it expired or was cancelled");
+    }
+    return ok({ timeControl: meta.timeControl, side: opponentOf(meta.creatorSide), inviteExpiresAt: meta.invite.expiresAt });
+  }
+
+  /** Creates a Game the Matchmaker paired, already started. Idempotent: the Matchmaker retries it. */
+  async createMatched(v: string, timeControl: TimeControl, seats: Record<Side, string>, startedAt: number): Promise<void> {
+    if (this.exists()) return;
+    const meta = this.newMeta(v, timeControl.days, timeControl, "white", startedAt);
+    meta.seats = { ...seats };
+    meta.startedAt = startedAt;
+    meta.deleteAt = startedAt + RETENTION_MS;
+    this.store(meta);
+    await this.arm(meta);
+    recordEvent(this.env, "game_created");
   }
 
   /**
@@ -208,7 +312,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
     const notFound = fail("invite_not_found", "No such invite, or it expired or was cancelled");
     const side = opponentOf(meta.creatorSide);
     const seated = () =>
-      ok({ v: meta.v, gameId: meta.gameId, side, daysPerMove: meta.daysPerMove, startedAt: meta.startedAt, serverTime: now });
+      ok({ v: meta.v, gameId: meta.gameId, side, ...this.timing(meta), startedAt: meta.startedAt, serverTime: now });
     if (!meta.invite) {
       if (meta.usedInviteHash !== inviteHash) return notFound;
       return meta.seats[side] === seatHash ? seated() : fail("invite_used", "This invite was already used");
@@ -225,53 +329,78 @@ export class CorrespondenceGame extends DurableObject<Env> {
     meta.startedAt = now;
     meta.deleteAt = now + RETENTION_MS;
     this.writeMeta(meta);
-    await this.ctx.storage.setAlarm(meta.deleteAt);
+    await this.arm(meta);
+    recordEvent(this.env, "invite_redeemed");
     return seated();
   }
 
   /** Cancels the open invite and deletes the Game (G2). Only the creator's Seat can. */
-  async cancel(secretHash: string): Promise<Reply> {
+  async cancel(secretHash: string, major?: number): Promise<Reply> {
     const meta = this.live(Date.now());
     if (!meta) return fail("game_not_found", "No such Game");
     if (meta.seats[meta.creatorSide] !== secretHash) return fail("bad_seat_secret", "Only the creator can cancel");
+    if (major !== undefined && majorOf(meta.v) !== major) {
+      return fail("version_mismatch", `This Game uses protocol ${meta.v}`, { gameV: meta.v });
+    }
     if (!meta.invite) return fail("invite_redeemed", "The invite was already redeemed; the Game has started");
     await this.wipe();
     return ok({ cancelled: true, gameId: meta.gameId });
   }
 
   /** The Game as its Seat [secretHash] sees it, with the entries after [since]. */
-  async read(secretHash: string, since: number): Promise<Reply> {
+  async read(secretHash: string, since: number, major: number): Promise<Reply> {
     const now = Date.now();
+    const deadline = await this.settleTime(now);
     const meta = this.live(now);
     if (!meta) return fail("game_not_found", "No such Game");
     const side = this.seatOf(meta, secretHash);
     if (!side) return fail("bad_seat_secret", "This seat secret belongs to neither Seat of this Game");
+    if (majorOf(meta.v) !== major) return fail("version_mismatch", `This Game uses protocol ${meta.v}`, { gameV: meta.v });
     const entries = this.sql
       .exec<EntryRow>("SELECT * FROM entries WHERE seq > ? ORDER BY seq", since)
       .toArray()
       .map((row) => this.toEntry(meta, row));
+    // A read with `since = s` says the phone holds every entry up to s, its own appends included (PV20).
+    if (meta.timeControl) this.received(meta, side, entries.at(-1)?.seq ?? Math.min(since, meta.latestSeq));
     return ok({
       v: meta.v,
       gameId: meta.gameId,
       status: meta.invite ? "waiting" : meta.closed ? "closed" : "active",
       side,
-      daysPerMove: meta.daysPerMove,
+      ...this.timing(meta),
       createdAt: meta.createdAt,
       startedAt: meta.startedAt,
       inviteExpiresAt: meta.invite?.expiresAt ?? null,
       latestSeq: meta.latestSeq,
       latestPly: meta.latestPly,
       openDrawBy: meta.openDrawBy ?? null,
-      deadline: meta.invite || meta.closed ? null : deadlineOf(meta),
+      deadline: meta.invite || meta.closed ? null : (deadline ?? deadlineOf(meta)),
+      ...(meta.timeControl ? { ended: meta.ended ?? null } : {}),
       rematch: meta.rematch,
       serverTime: now,
       entries,
     });
   }
 
+  /**
+   * Records that [side] has received the log up to [seq], and forgets every contact half both Seats
+   * have now received: from then on the Relay holds neither half, and reads say `contactForgotten`.
+   */
+  private received(meta: Meta, side: Side, seq: number): void {
+    const readSeq = meta.readSeq!;
+    if (seq <= readSeq[side]) return;
+    readSeq[side] = seq;
+    this.writeMeta(meta);
+    this.sql.exec(
+      "UPDATE entries SET contact = NULL, contact_forgotten = 1 WHERE contact IS NOT NULL AND seq <= ?",
+      Math.min(readSeq.white, readSeq.black),
+    );
+  }
+
   /** Appends one Game Event (docs/protocol.md "Appending"). */
   async append(secretHash: string, e: Append): Promise<Reply> {
     const now = Date.now();
+    await this.settleTime(now);
     const meta = this.live(now);
     if (!meta) return fail("game_not_found", "No such Game");
     const side = this.seatOf(meta, secretHash);
@@ -286,8 +415,15 @@ export class CorrespondenceGame extends DurableObject<Env> {
       const row = this.sql.exec<EntryRow>("SELECT * FROM entries WHERE seq = ?", e.seq).toArray()[0];
       const stored = row && this.toEntry(meta, row);
       if (stored && sameEvent(stored, e, side)) return ok({ entry: stored });
-      return seqConflict(e.seq, meta.latestSeq);
     }
+    // v2 (PV16): a closed log refuses before seq is looked at, so a retry sees the same answer.
+    if (meta.ended && !TIMELESS_KINDS.has(e.kind)) {
+      if (meta.ended.reason === "time") {
+        return fail("time_up", `${meta.ended.side}'s time ran out`, { deadline: meta.timeUpDeadline, side: meta.ended.side });
+      }
+      return fail("game_closed", "The log is closed; only the rematch kinds and contactOffer are accepted");
+    }
+    if (e.seq <= meta.latestSeq) return seqConflict(e.seq, meta.latestSeq);
     if (e.seq !== meta.latestSeq + 1) return seqConflict(e.seq, meta.latestSeq);
     if (meta.latestSeq >= MAX_ENTRIES && CAPPED_KINDS.has(e.kind)) {
       return fail("log_full", `A Game holds at most ${MAX_ENTRIES} entries before it ends`);
@@ -307,32 +443,56 @@ export class CorrespondenceGame extends DurableObject<Env> {
     if (e.kind === "move") meta.lastMoveAt = now;
     if (e.kind === "drawOffer") meta.openDrawBy = side;
     if (e.kind === "move" || e.kind === "drawDecline") meta.openDrawBy = null;
-    if (TERMINAL_KINDS.has(e.kind) || e.end) {
+    const closes = TERMINAL_KINDS.has(e.kind) || e.end === true;
+    if (closes) {
       meta.closed = true;
       meta.openDrawBy = null;
     }
     if (e.kind === "rematchOffer") meta.rematch = { offeredBy: side, gameId: e.rematch!.gameId, answer: null };
     if (e.kind === "rematchAccept") meta.rematch!.answer = "accept";
     if (e.kind === "rematchDecline") meta.rematch!.answer = "decline";
-    meta.deleteAt = now + RETENTION_MS;
+    meta.deleteAt = Math.max(meta.deleteAt, now + RETENTION_MS);
+    if (meta.timeControl) {
+      if (e.kind === "move") meta.timeCheckAt = null;
+      if (closes) this.end(meta, endedBy(entry), now);
+    }
     this.ctx.storage.transactionSync(() => {
-      this.sql.exec(
-        "INSERT INTO entries (seq, ply, side, kind, uci, end_game, hash, v, rematch_game, rematch_token, server_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        entry.seq,
-        entry.ply,
-        entry.side,
-        entry.kind,
-        entry.uci ?? null,
-        entry.end ? 1 : null,
-        entry.hash,
-        entry.v,
-        entry.rematch?.gameId ?? null,
-        entry.rematch?.joinToken ?? null,
-        entry.serverTime,
-      );
+      if (meta.timeControl) {
+        this.sql.exec(
+          "INSERT INTO entries (seq, ply, side, kind, uci, end_game, hash, v, rematch_game, rematch_token, server_time, result, contact) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          entry.seq,
+          entry.ply,
+          entry.side,
+          entry.kind,
+          entry.uci ?? null,
+          entry.end ? 1 : null,
+          entry.hash,
+          entry.v,
+          entry.rematch?.gameId ?? null,
+          entry.rematch?.joinToken ?? null,
+          entry.serverTime,
+          entry.result ?? null,
+          entry.contact ?? null,
+        );
+      } else {
+        this.sql.exec(
+          "INSERT INTO entries (seq, ply, side, kind, uci, end_game, hash, v, rematch_game, rematch_token, server_time) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          entry.seq,
+          entry.ply,
+          entry.side,
+          entry.kind,
+          entry.uci ?? null,
+          entry.end ? 1 : null,
+          entry.hash,
+          entry.v,
+          entry.rematch?.gameId ?? null,
+          entry.rematch?.joinToken ?? null,
+          entry.serverTime,
+        );
+      }
       this.writeMeta(meta);
     });
-    await this.ctx.storage.setAlarm(meta.deleteAt);
+    await this.arm(meta);
     this.broadcast({ type: "entry", entry });
     return ok({ entry }, 201);
   }
@@ -350,6 +510,11 @@ export class CorrespondenceGame extends DurableObject<Env> {
         if (meta.rematch.answer) return fail("rematch_answered", "The rematch offer was already answered");
         if (meta.rematch.offeredBy === side) return fail("not_your_turn", "Only the other Seat can answer a rematch offer");
         return null;
+      case "contactOffer": {
+        const sent = this.sql.exec("SELECT 1 FROM entries WHERE kind = 'contactOffer' AND side = ?", side).toArray().length > 0;
+        if (sent) return fail("contact_already_offered", "Each Seat offers a contact once per Game");
+        return null;
+      }
       default: {
         if (meta.closed) return fail("game_closed", "The log is closed; only the rematch kinds are accepted");
         const toMove = sideOfPly(meta.latestPly + 1);
@@ -397,16 +562,133 @@ export class CorrespondenceGame extends DurableObject<Env> {
     if (row.uci !== null) entry.uci = row.uci;
     if (row.end_game) entry.end = true;
     if (row.rematch_game !== null) entry.rematch = { gameId: row.rematch_game, joinToken: row.rematch_token! };
+    if (row.result) entry.result = row.result;
+    if (row.contact) entry.contact = row.contact;
+    if (row.contact_forgotten) entry.contactForgotten = true;
     return entry;
   }
 
   // ---- Retention ---------------------------------------------------------------------------
 
+  /**
+   * Deletes the Game when its time is up; on a v2 Game it also decides time and sends the finished
+   * Game to the Public Log. A Game not yet sent is kept until the log acknowledges it (PV24).
+   */
   async alarm(): Promise<void> {
+    if (!this.readMeta()) return;
+    const now = Date.now();
+    await this.settleTime(now);
+    await this.publish();
     const meta = this.readMeta();
     if (!meta) return;
-    if (Date.now() >= meta.deleteAt) await this.wipe();
-    else await this.ctx.storage.setAlarm(meta.deleteAt);
+    if (now >= meta.deleteAt && meta.published !== false) {
+      await this.wipe();
+      return;
+    }
+    if (now >= meta.deleteAt) {
+      meta.deleteAt = meta.publishAt ?? now + PUBLISH_RETRY_MS;
+      this.writeMeta(meta);
+    }
+    await this.arm(meta);
+  }
+
+  /** The one alarm serves retention, the v2 time decision and a pending publish: the soonest of them. */
+  private async arm(meta: Meta): Promise<void> {
+    let at = meta.deleteAt;
+    if (meta.timeControl && meta.startedAt !== null && !meta.closed) at = Math.min(at, meta.timeCheckAt ?? deadlineOf(meta));
+    if (meta.published === false) at = Math.min(at, meta.publishAt ?? Date.now());
+    await this.ctx.storage.setAlarm(at);
+  }
+
+  // ---- Time and the end of a v2 Game -------------------------------------------------------
+
+  /**
+   * Closes a started v2 Game by time if the side to move's Deadline has passed by [now], the moment
+   * the request arrived. Returns the Deadline (extended by Outage Grace once [now] is past the
+   * unextended one), or null when there is none to show. A stale Heartbeat never closes a Game:
+   * the alarm tries again 15 minutes later.
+   */
+  private async settleTime(now: number): Promise<number | null> {
+    const before = this.readMeta();
+    if (!before?.timeControl || before.startedAt === null || before.closed) return null;
+    const base = deadlineOf(before);
+    if (now < base) return base;
+    const turnStart = before.lastMoveAt ?? before.startedAt;
+    let grace: Grace;
+    try {
+      grace = await this.env.HEARTBEAT.getByName("heartbeat").grace(turnStart, base, now);
+    } catch {
+      grace = { deadline: base, stale: true };
+    }
+    const meta = this.readMeta();
+    // A Move or a close that landed during the await has already moved on from this turn.
+    if (!meta || meta.closed || (meta.lastMoveAt ?? meta.startedAt) !== turnStart) return meta && !meta.closed ? deadlineOf(meta) : null;
+    if (now < grace.deadline || grace.stale) {
+      meta.timeCheckAt = now < grace.deadline ? grace.deadline : now + GAP_MS;
+      this.writeMeta(meta);
+      await this.arm(meta);
+      return grace.deadline;
+    }
+    meta.closed = true;
+    meta.openDrawBy = null;
+    meta.timeUpDeadline = grace.deadline;
+    meta.deleteAt = Math.max(meta.deleteAt, now + RETENTION_MS);
+    this.end(meta, { reason: "time", side: sideOfPly(meta.latestPly + 1) }, now);
+    this.writeMeta(meta);
+    await this.arm(meta);
+    return null;
+  }
+
+  /**
+   * Marks a v2 Game ended; the caller writes [meta] and arms the alarm, which sends the Game to the
+   * Public Log. Only a Game with a Move goes there.
+   */
+  private end(meta: Meta, ended: Ended, now: number): void {
+    meta.ended = ended;
+    meta.endedAt = now;
+    meta.timeCheckAt = null;
+    meta.published = meta.latestPly === 0;
+    meta.publishAt = meta.published ? null : now;
+    recordEvent(this.env, `game_ended:${ended.reason}`);
+  }
+
+  /**
+   * Sends a finished v2 Game to the Public Log if it is still to be sent. Called from the alarm only,
+   * so no answer to a phone waits on the log. Idempotent at the log, so a retry after a lost answer
+   * adds nothing; any failure, a hang included, leaves the alarm to try again.
+   */
+  private async publish(): Promise<void> {
+    const meta = this.readMeta();
+    if (meta?.published !== false || !meta.ended || meta.endedAt == null) return;
+    let acknowledged = false;
+    try {
+      const moves = this.sql
+        .exec<{ uci: string; server_time: number }>("SELECT uci, server_time FROM entries WHERE kind = 'move' ORDER BY seq")
+        .toArray();
+      const entry: LogEntry = {
+        game: await sha256Hex(meta.gameId),
+        timeControl: meta.timeControl!,
+        moves: moves.map((m) => m.uci),
+        ...dayNumbers(
+          moves.map((m) => m.server_time),
+          meta.endedAt,
+        ),
+        ending: meta.ended.reason,
+        result: resultOf(meta.ended),
+      };
+      acknowledged = await withTimeout(this.env.PUBLIC_LOG.getByName("log").add(entry, meta.endedAt), PUBLISH_TIMEOUT_MS);
+    } catch {
+      // Not acknowledged: retried from the alarm.
+    }
+    const fresh = this.readMeta();
+    if (!fresh) return;
+    if (acknowledged) {
+      fresh.published = true;
+      fresh.publishAt = null;
+    } else {
+      fresh.publishAt = Date.now() + PUBLISH_RETRY_MS;
+    }
+    this.writeMeta(fresh);
   }
 
   // ---- Presence over WebSocket Hibernation (G3) --------------------------------------------
@@ -415,10 +697,14 @@ export class CorrespondenceGame extends DurableObject<Env> {
     const secret = /^Bearer (\S+)$/.exec(request.headers.get("Authorization") ?? "")?.[1];
     const secretHash = secret ? await sha256Hex(secret) : null;
     const now = Date.now();
+    await this.settleTime(now);
     const meta = this.live(now);
     if (!meta) return respond(fail("game_not_found", "No such Game"));
     const side = secretHash ? this.seatOf(meta, secretHash) : null;
     if (!side) return respond(fail("bad_seat_secret", "This seat secret belongs to neither Seat of this Game"));
+    if (majorOf(meta.v) !== Number(request.headers.get(MAJOR_HEADER))) {
+      return respond(fail("version_mismatch", `This Game uses protocol ${meta.v}`, { gameV: meta.v }));
+    }
     if (meta.invite) return respond(fail("game_not_started", "Nobody has redeemed the invite yet"));
 
     for (const old of this.ctx.getWebSockets(side)) {
@@ -501,8 +787,14 @@ export class CorrespondenceGame extends DurableObject<Env> {
   }
 }
 
+/** The header the Worker sets on a /live request it forwards: the path's major. */
+export const MAJOR_HEADER = "X-Relay-Major";
+
 function sameEvent(stored: Entry, e: Append, side: Side): boolean {
   return (
+    stored.result === e.result &&
+    // A forgotten contact can't be compared; the rest of the entry still must match.
+    (stored.contactForgotten === true || stored.contact === e.contact) &&
     stored.side === side &&
     stored.kind === e.kind &&
     stored.ply === e.ply &&
@@ -514,9 +806,36 @@ function sameEvent(stored: Entry, e: Append, side: Side): boolean {
   );
 }
 
+/** [promise]'s value, or false once [ms] pass without one. */
+async function withTimeout(promise: Promise<boolean>, ms: number): Promise<boolean> {
+  let timer: number | null = null;
+  const timeout = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
 /** When the side to move's time runs out: daysPerMove after the latest Move, or after the start (C2). */
 function deadlineOf(meta: Meta): number {
   return (meta.lastMoveAt ?? meta.startedAt!) + meta.daysPerMove * DAY_MS;
+}
+
+/** How a closing entry ended a v2 Game. */
+function endedBy(entry: Entry): Ended {
+  if (entry.kind === "resign") return { reason: "resignation", side: entry.side };
+  if (entry.kind === "drawAccept") return { reason: "agreement" };
+  return { reason: "final-move", result: entry.result! };
+}
+
+/** The Result an ending implies: the side that resigned or ran out loses. */
+function resultOf(ended: Ended): Result {
+  if (ended.reason === "final-move") return ended.result!;
+  if (ended.reason === "agreement") return "1/2-1/2";
+  return ended.side === "white" ? "0-1" : "1-0";
 }
 
 function seqConflict(seq: number, latestSeq: number): Reply {

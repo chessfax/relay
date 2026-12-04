@@ -8,13 +8,13 @@ describe("health and versions", () => {
   it("lists the served majors", async () => {
     const res = await call("GET", "/health");
     expect(res.status).toBe(200);
-    expect(res.json).toEqual({ status: "ok", protocol: "1.0", majors: [1] });
+    expect(res.json).toEqual({ status: "ok", protocol: "2.0", majors: [1, 2], commit: "unknown" });
   });
 
   it("refuses an unsupported major in the path", async () => {
-    const res = await call("POST", "/v2/games", { body: { v: "2.0", side: "white", daysPerMove: 3 } });
+    const res = await call("POST", "/v3/games", { body: { v: "3.0", side: "white", daysPerMove: 3 } });
     expect(res.status).toBe(400);
-    expect(res.json.error).toMatchObject({ code: "unsupported_version", majors: [1] });
+    expect(res.json.error).toMatchObject({ code: "unsupported_version", majors: [1, 2] });
   });
 
   it("refuses a body version whose major is not served", async () => {
