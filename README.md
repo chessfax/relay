@@ -91,22 +91,15 @@ everything else, and every release build, must be HTTPS.
   write yesterday's summary and delete that day's per-source counts and salt. Each runs even when the
   other fails, and the cron then reports the failure.
 
-The Workers Free plan allows 5 Cron Triggers per account; production and staging use 4.
+The Workers Free plan allows 5 Cron Triggers per account; production and staging use 4, and on
+2026-12-05 the account's fifth was in use by another Worker, so a new cron here needs one freed first.
 
 ## Analytics Engine
 
-Production and staging run without the Analytics Engine binding until the owner enables Analytics
-Engine on the Cloudflare account (an account setting, parked in LEDGER.md). `ANALYTICS` is optional
-in `src/env.d.ts`, and `src/analytics.ts` writes nothing while it is absent; no dataset exists yet.
-The tests bind a test dataset of their own in `vitest.config.ts`.
-
-To turn it on once the account allows it, add one line back to the top level and one to
-`env.staging` in `wrangler.jsonc`, then deploy both:
-
-```jsonc
-"analytics_engine_datasets": [{ "binding": "ANALYTICS", "dataset": "chess_relay" }],
-"analytics_engine_datasets": [{ "binding": "ANALYTICS", "dataset": "chess_relay_staging" }],
-```
+Analytics Engine is enabled on the account (2026-12-05), and `wrangler.jsonc` binds `ANALYTICS` to
+the dataset `chess_relay` (top level) and `chess_relay_staging` (`env.staging`). `ANALYTICS` stays
+optional in `src/env.d.ts`: `src/analytics.ts` writes nothing when it is absent. The tests bind a
+test dataset of their own in `vitest.config.ts`.
 
 Each dataset is created by its first write. A request's status class is
 `${Math.floor(status / 100)}xx`, so a `/live` upgrade (101) is counted as `1xx`; the other routes
@@ -164,8 +157,9 @@ public address, the one the Tool ships.
   answers `"unknown"` without it.
 - The rate limiters' `namespace_id`s (`"1001"` to `"1006"`, and `"2001"` to `"2006"` for staging)
   must be unique among the rate limiters in the account; change one if another Worker already uses it.
-- Not yet: Workers Analytics Engine enabled on the account. Until then the Relay deploys without
-  the binding and counts nothing ("Analytics Engine" above).
+- Workers Analytics Engine enabled on the account (it is, since 2026-12-05). Without it a deploy
+  that binds a dataset is refused; the code itself runs without the binding ("Analytics Engine"
+  above).
 
 ### Commands
 

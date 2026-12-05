@@ -2,7 +2,7 @@
 // types` does not see it; /health answers "unknown" without it.
 interface Env {
   RELAY_COMMIT?: string;
-  /** Absent until Analytics Engine is enabled on the account and declared in wrangler.jsonc again. */
+  /** Bound in wrangler.jsonc (chess_relay, chess_relay_staging); optional so the Worker runs without it. */
   ANALYTICS?: AnalyticsEngineDataset;
 }
 

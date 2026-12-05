@@ -33,8 +33,10 @@
   // The Heartbeat every 5 minutes (Outage Grace), and at 00:05 UTC the Public Log's sealing and the
   // Matchmaker's daily summary.
   "triggers": { "crons": ["*/5 * * * *", "5 0 * * *"] },
-  // Analytics Engine (binding ANALYTICS, datasets chess_relay and chess_relay_staging) waits for the
-  // owner to enable Analytics Engine on the account (LEDGER.md); the code writes nothing without it.
+  // Counts in Workers Analytics Engine (src/analytics.ts): fixed words, route names, status classes
+  // and the Matchmaker's daily totals; never an address, a Seat or a Game. Kept 3 months by Analytics
+  // Engine (docs/privacy.md). The code still runs, writing nothing, if a binding is absent.
+  "analytics_engine_datasets": [{ "binding": "ANALYTICS", "dataset": "chess_relay" }],
   // Invite redemptions (F11), Games created (L2) and matchmaking Tickets, each counted twice, and a
   // request must pass both: per client, keyed by src/limits.ts clientKey (an IPv4 address, or an
   // IPv6 /64; L1), and per IPv6 /48, keyed by wideClientKey (L5). namespace_id is any integer unique
@@ -69,6 +71,7 @@
         { "tag": "v2", "new_sqlite_classes": ["Heartbeat", "PublicLog", "Matchmaker"] }
       ],
       "triggers": { "crons": ["*/5 * * * *", "5 0 * * *"] },
+      "analytics_engine_datasets": [{ "binding": "ANALYTICS", "dataset": "chess_relay_staging" }],
       "ratelimits": [
         { "name": "REDEEM_LIMITER", "namespace_id": "2001", "simple": { "limit": 10, "period": 60 } },
         { "name": "CREATE_LIMITER", "namespace_id": "2002", "simple": { "limit": 10, "period": 60 } },
