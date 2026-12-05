@@ -60,12 +60,18 @@ export function readHash(hash) {
   return { day: isDay(day) ? day : null, game: /^[0-9a-f]{4,64}$/.test(game ?? "") ? game : null };
 }
 
+/** Said with every error that may be an outage (PV41): a Game in progress waits on the phones, not on this page. */
+export const GAMES_SAFE = "Games in progress are safe; they continue when ChessFax is back.";
+
 /** What the page says when `/v2/log` cannot be read. A fetch that never answers throws a TypeError. */
 export function logFailure(err) {
   if (err.status === 404) return "The log is not published yet.";
-  if (err instanceof TypeError) return "The log could not be reached.";
-  return `The log could not be read: ${err.message}.`;
+  if (err instanceof TypeError) return `The log could not be reached. ${GAMES_SAFE}`;
+  return `The log could not be read: ${err.message}. ${GAMES_SAFE}`;
 }
+
+/** What a day's list says when its log cannot be read. */
+export const dayFailure = (err) => `could not be read: ${err.message}. ${GAMES_SAFE}`;
 
 /** "1. e4 e5 2. Nf3" as ["e4", "e5", "Nf3"]: move numbers, check marks and annotations dropped. */
 export const parseSan = (text) =>
@@ -187,7 +193,7 @@ async function showDay(day, gameHash = null) {
   try {
     loaded = await loadDay(day);
   } catch (err) {
-    $("dayCount").innerHTML = `<span class="bad-c">could not be read: ${esc(err.message)}</span>`;
+    $("dayCount").innerHTML = `<span class="bad-c">${esc(dayFailure(err))}</span>`;
     return;
   }
   if (state.day !== day) return;
@@ -206,7 +212,7 @@ async function across(title, find, stale, opts = {}) {
   try {
     await loadAll((done, total) => !stale() && ($("dayCount").textContent = `reading the log, ${done} of ${total} days`));
   } catch (err) {
-    if (!stale()) $("dayCount").innerHTML = `<span class="bad-c">${esc(err.message)}</span>`;
+    if (!stale()) $("dayCount").innerHTML = `<span class="bad-c">${esc(`${err.message}. ${GAMES_SAFE}`)}</span>`;
     return;
   }
   if (stale()) return;
