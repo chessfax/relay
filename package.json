@@ -1,5 +1,5 @@
 {
-  "name": "chess-relay",
+  "name": "chessfax",
   "version": "1.0.0",
   "description": "The Chess Tool's Relay: a Cloudflare Worker with one Durable Object per Correspondence Game",
   "private": true,
@@ -12,7 +12,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "types": "wrangler types --include-runtime=false",
-    "dev": "wrangler dev --local",
+    "dev": "node scripts/dev-config.mjs && wrangler dev --local --config .wrangler/wrangler.dev.json --persist-to .wrangler/state",
     "check": "npm run typecheck && npm test && wrangler deploy --dry-run --env= --outdir .wrangler/dry-run && wrangler deploy --dry-run --env staging --outdir .wrangler/dry-run-staging"
   },
   "devDependencies": {

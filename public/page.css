@@ -155,6 +155,8 @@ body.open .about { transform: none; visibility: visible; }
 .about p { margin: 0 0 10px; color: #d0d0d0; }
 .about .x { position: absolute; top: 14px; right: 14px; width: 36px; height: 36px; border: 1px solid var(--faint); border-radius: 50%; background: none; cursor: pointer; font-size: 18px; line-height: 1; }
 .about .foot { font-size: 13px; color: var(--soft); margin-top: 26px; }
+.pagefoot { border-top: 1px solid var(--rule); padding: 18px max(4vw, 16px) 28px; max-width: 1320px; margin: 0 auto; }
+.pagefoot p { margin: 0; font-size: 13px; color: var(--soft); max-width: 68ch; }
 .about .foot b { font: 400 13px var(--mono); color: var(--ink); }
 
 /* The diagram: two phones over the Relay, the Public Log under it. */

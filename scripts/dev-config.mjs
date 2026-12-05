@@ -1,0 +1,31 @@
+#!/usr/bin/env node
+// Writes .wrangler/wrangler.dev.json, the config `npm run dev` runs: wrangler.jsonc's top level with
+// its one migration, v3 (the transfer from the old script, README.md "Renaming the Worker"), replaced
+// by one that creates the same four classes as SQLite-backed. A local wrangler dev has no old script
+// to transfer from, and doesn't read transferred classes as SQLite-backed, so without this every
+// Durable Object would fail on its first SQL statement. Nothing here is ever deployed.
+
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+
+const relay = join(dirname(fileURLToPath(import.meta.url)), "..");
+const text = readFileSync(join(relay, "wrangler.jsonc"), "utf8");
+const { config, error } = ts.parseConfigFileTextToJson("wrangler.jsonc", text);
+if (error) throw new Error(`wrangler.jsonc: ${ts.flattenDiagnosticMessageText(error.messageText, "\n")}`);
+
+const classes = config.migrations.flatMap((m) => (m.transferred_classes ?? []).map((t) => t.to));
+const bound = config.durable_objects.bindings.map((b) => b.class_name);
+if (classes.sort().join() !== [...bound].sort().join()) {
+  throw new Error(`the migrations' classes (${classes}) are not the bound ones (${bound}): update scripts/dev-config.mjs`);
+}
+
+delete config.$schema;
+delete config.env;
+config.main = join("..", config.main);
+config.assets = { ...config.assets, directory: join("..", config.assets.directory) };
+config.migrations = [{ tag: "v3", new_sqlite_classes: bound }];
+
+mkdirSync(join(relay, ".wrangler"), { recursive: true });
+writeFileSync(join(relay, ".wrangler", "wrangler.dev.json"), JSON.stringify(config, null, 2) + "\n");

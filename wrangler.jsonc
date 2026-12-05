@@ -2,13 +2,15 @@
 // account you are logged in to, or CLOUDFLARE_ACCOUNT_ID. Read README.md before deploying.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "chess-relay",
+  "name": "chessfax",
   "main": "src/index.ts",
   "compatibility_date": "2026-08-01",
-  // The Worker's only public address is https://chess-relay.yarosz.com, the one the Tool ships
-  // (RelayConfig.URL, decision log W11). That custom domain is bound outside this repo, by the
-  // maintainer's infrastructure code, so wrangler never creates DNS: no `routes` here. workers_dev is
-  // off so the Worker isn't also reachable at a second, account-named workers.dev address.
+  // ChessFax (decision log PV40). The Worker's public addresses are custom domains bound outside this
+  // repo, so wrangler never creates DNS: no `routes` here. https://chessfax.com is the one the Tool
+  // ships from 0.7.0 (RelayConfig.URL), bound through the Cloudflare API on 2026-12-05;
+  // https://chess-relay.yarosz.com (W11) is kept for 0.6.x phones and old links, bound by the
+  // maintainer's infrastructure code. workers_dev is off so the Worker has no third, account-named
+  // workers.dev address.
   "workers_dev": false,
   // Wrangler's own usage telemetry, off for everyone who runs it in this directory.
   "send_metrics": false,
@@ -29,9 +31,20 @@
     ]
   },
   // Append-only: never edit or remove a tag (README.md, "Changing the Durable Object later").
+  // v1 and v2 created the four classes in the Worker's old script, chess-relay (v1 CorrespondenceGame;
+  // v2 Heartbeat, PublicLog, Matchmaker). This script starts at v3, which moved those classes and all
+  // their state here (README.md, "Renaming the Worker"). Listing v1 or v2 again would create empty
+  // classes of the same names, and a transfer into an existing class is refused.
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["CorrespondenceGame"] },
-    { "tag": "v2", "new_sqlite_classes": ["Heartbeat", "PublicLog", "Matchmaker"] }
+    {
+      "tag": "v3",
+      "transferred_classes": [
+        { "from": "CorrespondenceGame", "from_script": "chess-relay", "to": "CorrespondenceGame" },
+        { "from": "Heartbeat", "from_script": "chess-relay", "to": "Heartbeat" },
+        { "from": "PublicLog", "from_script": "chess-relay", "to": "PublicLog" },
+        { "from": "Matchmaker", "from_script": "chess-relay", "to": "Matchmaker" }
+      ]
+    }
   ],
   // The Heartbeat every 5 minutes (Outage Grace), and at 00:05 UTC the Public Log's sealing and the
   // Matchmaker's daily summary.
@@ -39,11 +52,12 @@
   // Counts in Workers Analytics Engine (src/analytics.ts): fixed words, route names, status classes
   // and the Matchmaker's daily totals; never an address, a Seat or a Game. Kept 3 months by Analytics
   // Engine (docs/privacy.md). The code still runs, writing nothing, if a binding is absent.
-  "analytics_engine_datasets": [{ "binding": "ANALYTICS", "dataset": "chess_relay" }],
+  "analytics_engine_datasets": [{ "binding": "ANALYTICS", "dataset": "chessfax" }],
   // Invite redemptions (F11), Games created (L2) and matchmaking Tickets, each counted twice, and a
   // request must pass both: per client, keyed by src/limits.ts clientKey (an IPv4 address, or an
-  // IPv6 /64; L1), and per IPv6 /48, keyed by wideClientKey (L5). namespace_id is any integer unique
-  // within the account.
+  // IPv6 /64; L1), and per IPv6 /48, keyed by wideClientKey (L5). namespace_id is an integer of our
+  // choosing; two bindings with the same id share counts, even across Workers, so no other Worker in
+  // the account may use these. They are the old script's ids, so its counts carried over in the rename.
   "ratelimits": [
     { "name": "REDEEM_LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
     { "name": "CREATE_LIMITER", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
@@ -53,11 +67,11 @@
     { "name": "MATCH_WIDE_LIMITER", "namespace_id": "1006", "simple": { "limit": 100, "period": 60 } }
   ],
   "env": {
-    // `wrangler deploy --env staging`: a second Worker, chess-relay-staging, at its workers.dev
+    // `wrangler deploy --env staging`: a second Worker, chessfax-staging, at its workers.dev
     // address only, with its own Durable Objects and limiter counts. Bindings are not
     // inherited by an environment, so every one is repeated here.
     "staging": {
-      "name": "chess-relay-staging",
+      "name": "chessfax-staging",
       "workers_dev": true,
       "observability": { "enabled": false },
       "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/health", "/v*"] },
@@ -69,12 +83,20 @@
           { "name": "MATCHMAKER", "class_name": "Matchmaker" }
         ]
       },
+      // As at the top level, from the old staging script, chess-relay-staging.
       "migrations": [
-        { "tag": "v1", "new_sqlite_classes": ["CorrespondenceGame"] },
-        { "tag": "v2", "new_sqlite_classes": ["Heartbeat", "PublicLog", "Matchmaker"] }
+        {
+          "tag": "v3",
+          "transferred_classes": [
+            { "from": "CorrespondenceGame", "from_script": "chess-relay-staging", "to": "CorrespondenceGame" },
+            { "from": "Heartbeat", "from_script": "chess-relay-staging", "to": "Heartbeat" },
+            { "from": "PublicLog", "from_script": "chess-relay-staging", "to": "PublicLog" },
+            { "from": "Matchmaker", "from_script": "chess-relay-staging", "to": "Matchmaker" }
+          ]
+        }
       ],
       "triggers": { "crons": ["*/5 * * * *", "5 0 * * *"] },
-      "analytics_engine_datasets": [{ "binding": "ANALYTICS", "dataset": "chess_relay_staging" }],
+      "analytics_engine_datasets": [{ "binding": "ANALYTICS", "dataset": "chessfax_staging" }],
       "ratelimits": [
         { "name": "REDEEM_LIMITER", "namespace_id": "2001", "simple": { "limit": 10, "period": 60 } },
         { "name": "CREATE_LIMITER", "namespace_id": "2002", "simple": { "limit": 10, "period": 60 } },

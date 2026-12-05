@@ -3,7 +3,7 @@
 //
 //   node scripts/play-games.mjs <base-url> [count]
 //   node scripts/play-games.mjs http://127.0.0.1:8787 4                     # npm run dev
-//   node scripts/play-games.mjs https://chess-relay-staging.<sub>.workers.dev 8
+//   node scripts/play-games.mjs https://chessfax-staging.<sub>.workers.dev 8
 //
 // Each Game is a fixed short game: Fool's mate and Scholar's mate (ended by the mating Move, with
 // `end` and `result`), a resignation, and a draw by agreement. Games alternate between Share or
@@ -19,7 +19,8 @@
 
 import { createHash, randomBytes } from "node:crypto";
 
-const PRODUCTION_HOST = "chess-relay.yarosz.com";
+// ChessFax's addresses: chessfax.com, and chess-relay.yarosz.com, kept for 0.6.x phones (PV40).
+const PRODUCTION_HOSTS = ["chessfax.com", "chess-relay.yarosz.com"];
 
 const GAMES = [
   { name: "Fool's mate", moves: ["f2f3", "e7e5", "g2g4", "d8h4"], end: { result: "0-1" } },
@@ -34,7 +35,8 @@ if (!baseArg) {
   process.exit(2);
 }
 const base = new URL(baseArg);
-if (base.hostname === PRODUCTION_HOST || base.hostname.endsWith(`.${PRODUCTION_HOST}`)) {
+const host = base.hostname.replace(/\.$/, "").toLowerCase();
+if (PRODUCTION_HOSTS.some((p) => host === p || host.endsWith(`.${p}`))) {
   console.error(`refusing ${base.hostname}: never play test Games on the production Relay`);
   process.exit(2);
 }

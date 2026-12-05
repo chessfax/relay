@@ -7,7 +7,17 @@ export default defineConfig({
   plugins: [
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
-      miniflare: { analyticsEngineDatasets: { ANALYTICS: { dataset: "chess_relay_test" } } },
+      miniflare: {
+        analyticsEngineDatasets: { ANALYTICS: { dataset: "chessfax_test" } },
+        // wrangler.jsonc's only migration is v3, the transfer from the old script, which local runs
+        // don't read as SQLite-backed: the classes are, since v1 and v2 (README.md "Renaming the Worker").
+        durableObjects: {
+          GAME: { className: "CorrespondenceGame", useSQLite: true },
+          HEARTBEAT: { className: "Heartbeat", useSQLite: true },
+          PUBLIC_LOG: { className: "PublicLog", useSQLite: true },
+          MATCHMAKER: { className: "Matchmaker", useSQLite: true },
+        },
+      },
     }),
   ],
   // A rate-limit test may first wait up to 10 s for a fresh limiter window (oneWindow in test/helpers.ts).
