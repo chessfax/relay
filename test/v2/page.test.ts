@@ -1,8 +1,12 @@
-// v2 section 8 and /health: the page from static assets behind the plain-HTTP refusal, API routes
-// first, and /health's shape (a 0.6.x phone reads it too, ignoring the keys it doesn't know).
+// v2 section 8 and /health: the page from static assets with its headers, API routes first, and
+// /health's shape (a 0.6.x phone reads it too, ignoring the keys it doesn't know). SELF here always
+// runs the Worker: the deployed assets-first routing is checked by scripts/relay-smoke.mjs.
 import { SELF, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import headersFile from "../../public/_headers?raw";
+import wranglerFile from "../../wrangler.jsonc?raw";
 import worker from "../../src/index";
+import { PAGE_HEADERS } from "../../src/page";
 import { ORIGIN, call } from "../helpers";
 
 const withEnv = (extra: Partial<Env>) => ({ ...env, ...extra }) as Env;
@@ -46,9 +50,43 @@ describe("the page", () => {
     expect(posted.status).toBe(404);
   });
 
-  it("is refused over plain HTTP before any file is read", async () => {
-    const res = await SELF.fetch("http://chess-relay.example/", { redirect: "manual" });
-    expect(res.status).toBe(426);
-    await res.arrayBuffer();
+  // Assets-first: a file is served without the Worker, plain HTTP included; the API refuses it.
+  it("keeps the plain-HTTP refusal for every path that runs the Worker", async () => {
+    for (const path of ["/health", "/v2/log", "/no-such-file.html"]) {
+      const res = await SELF.fetch(`http://chess-relay.example${path}`, { redirect: "manual" });
+      expect(res.status, path).toBe(426);
+      await res.arrayBuffer();
+    }
   });
 });
+
+describe("assets-first routing", () => {
+  it("gives every file in public/_headers exactly the headers page() sets", () => {
+    const rules = parseHeaders(headersFile);
+    expect([...rules.keys()]).toEqual(["/*"]);
+    expect(rules.get("/*")).toEqual(PAGE_HEADERS);
+  });
+
+  it("runs the Worker first for /health and /v<n>/ in both environments", () => {
+    const patterns = [...wranglerFile.matchAll(/"run_worker_first":\s*([^}]*?)\s*}/g)].map((m) => m[1]);
+    expect(patterns).toEqual(['["/health", "/v*"]', '["/health", "/v*"]']);
+  });
+});
+
+/** public/_headers as path pattern to headers; a comment or blank line is skipped. */
+function parseHeaders(text: string): Map<string, Record<string, string>> {
+  const rules = new Map<string, Record<string, string>>();
+  let current: Record<string, string> | null = null;
+  for (const line of text.split("\n")) {
+    if (line.trim() === "" || line.trimStart().startsWith("#")) continue;
+    if (!/^\s/.test(line)) {
+      current = {};
+      rules.set(line.trim(), current);
+      continue;
+    }
+    const at = line.indexOf(":");
+    if (!current || at < 0) throw new Error(`not a header line: ${line}`);
+    current[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+  }
+  return rules;
+}

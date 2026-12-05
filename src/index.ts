@@ -11,6 +11,7 @@ import { CorrespondenceGame, MAJOR_HEADER, respond } from "./game";
 import { Heartbeat } from "./heartbeat";
 import { PublicLog, utcDay } from "./log";
 import { Matchmaker } from "./matchmaker";
+import { PAGE_HEADERS } from "./page";
 import {
   CONTACT_INVITE_ID,
   DAY_MS,
@@ -184,23 +185,22 @@ async function route(request: Request, env: Env, counted: Counted): Promise<Resp
   return respond(fail("not_found", `No endpoint ${pathname}`));
 }
 
-/** The public page and its files, from Workers static assets; anything else outside the API is not_found JSON. */
+/**
+ * A file of the public page for a request that reaches the Worker, from Workers static assets, with
+ * PAGE_HEADERS; anything else outside the API is not_found JSON. A GET or HEAD of an existing file
+ * mostly never gets here: assets-first routing (wrangler.jsonc run_worker_first) serves it without
+ * running the Worker, and public/_headers gives it the same headers.
+ */
 async function page(request: Request, env: Env, counted: Counted): Promise<Response> {
   const notFound = () => respond(fail("not_found", `No endpoint ${new URL(request.url).pathname}`));
   if (request.method !== "GET" && request.method !== "HEAD") return notFound();
   const asset = await env.ASSETS.fetch(request);
   if (asset.status === 404) return notFound();
   counted.route = "page";
-  // The page's whole policy, plus frame-ancestors, which a meta tag can't set.
   const served = new Response(asset.body, asset);
-  served.headers.set("Content-Security-Policy", PAGE_CSP);
-  served.headers.set("X-Frame-Options", "DENY");
-  served.headers.set("Referrer-Policy", "no-referrer");
+  for (const [name, value] of Object.entries(PAGE_HEADERS)) served.headers.set(name, value);
   return served;
 }
-
-const PAGE_CSP =
-  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /**
  * The JSON body, at most MAX_BODY_BYTES (R5). Content-Length is checked first, and the bytes are

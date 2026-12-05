@@ -1,0 +1,6 @@
+# Workers Static Assets reads this file and never serves it. Every file gets the page's headers
+# (src/page.ts PAGE_HEADERS; test/v2/page.test.ts checks that the two match).
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer

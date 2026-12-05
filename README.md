@@ -23,7 +23,8 @@ Result. Each Game is pinned to the major it was created with.
 | `src/analytics.ts` | The Analytics Engine data points. |
 | `src/protocol.ts` | Constants, shapes, validation and error codes from the protocol. |
 | `src/secrets.ts` | Seat secrets, join tokens and Invite Codes. |
-| `public/` | The public page, served as Workers static assets (`GET /`). |
+| `src/page.ts` | The page's response headers (`PAGE_HEADERS`). |
+| `public/` | The public page, served as Workers static assets (`GET /`), and `_headers`, which gives every file the page's headers. |
 | `scripts/play-games.mjs` | Plays real v2 Games end to end against a Relay (see below). |
 | `test/` | Vitest suites that run inside workerd through `@cloudflare/vitest-pool-workers`: the v1 suites at the top, one v2 suite per section in `test/v2/`. |
 | `wrangler.jsonc` | The Worker, its Durable Objects and migrations, crons, rate limits, and `env.staging`. |
@@ -36,7 +37,7 @@ Needs Node 22 or later (wrangler 4 refuses older versions) and npm. No Cloudflar
 ```sh
 cd relay
 npm ci
-npm test            # 217 tests in workerd, fully local (123 v1, 94 v2)
+npm test            # 237 tests in workerd, fully local (123 v1, 114 v2)
 npm run typecheck
 npm run dev         # http://localhost:8787, local Durable Objects under .wrangler/
 ```
@@ -58,11 +59,39 @@ Tests move clocks by rewriting a Game's stored metadata (`patchMeta` in `test/he
 `scheduledTime`, and fire alarms with `runDurableObjectAlarm`, so nothing waits for real time.
 Analytics Engine writes are asserted by spying on the binding. What they can't show: real cron
 timing, a real Analytics Engine dataset (Miniflare accepts and drops writes), and the
-`run_worker_first` routing of the deployed assets (the page tests stand in a fake `ASSETS`). Local Miniflare emulates
+`run_worker_first` routing of the deployed assets (`SELF` always runs the Worker, and the page tests
+stand in a fake `ASSETS`; `scripts/relay-smoke.mjs` checks the deployed routing). The page test does
+check that `public/_headers` matches `src/page.ts` and that both environments keep the same
+`run_worker_first` patterns. Local Miniflare emulates
 the rate-limiting binding, so the per-address limits are tested too. What the tests can't show: the
 production limiter is per Cloudflare location and eventually consistent, so its real limit is
 approximate, and hibernation eviction of an idle Durable Object with open sockets is not exercised
 (attachments are, since presence reads them).
+
+## The page's files: assets first
+
+`wrangler.jsonc` sets `assets.run_worker_first` to `["/health", "/v*"]` (`*` matches across `/`),
+in both environments. A request for a file in `public/` is served by Workers Static Assets without
+running the Worker: it costs nothing and does not count toward the Workers Free plan's 100,000
+requests a day, so one page view costs only the Worker requests of the page's own API calls (it
+reads `/health` and `/v2/log`, and a day's `/v2/log/<day>`) and the browser's `/favicon.ico`, not
+one per file. `/health` and every
+`/v<n>/` path run the Worker first, so no file can shadow the API, and a path with no file falls
+through to the Worker, which answers `not_found` JSON.
+
+Because a file never reaches the Worker:
+
+- Its headers come from `public/_headers` (the page's `Content-Security-Policy`, `X-Frame-Options:
+  DENY`, `Referrer-Policy: no-referrer`), which Workers reads and never serves. `page()` in
+  `src/index.ts` still sets the same headers (`src/page.ts`) on a file request that does reach the
+  Worker, and a test keeps the two equal.
+- Plain HTTP to a file is served, not refused: the 426 (L3) holds for every path that runs the
+  Worker, which is every API path and any path with no file. A file carries no secret.
+- Analytics Engine counts almost no `page` requests: the route only counts a file the Worker serves.
+- A request other than GET or HEAD to a file (`POST /`, `POST /page.js`) is answered by the assets
+  with `405` and an empty body (with the page's headers), not by the Worker's `404 not_found` JSON.
+  To a path with no file it is still the Worker's `not_found`.
+- The browser's `/favicon.ico` has no file, so it still runs the Worker (`404 not_found`).
 
 ## End-to-end test with the Kotlin client
 

@@ -14,9 +14,12 @@
   "send_metrics": false,
   // No request logs and no traces (decision log C6).
   "observability": { "enabled": false },
-  // The public page. The Worker runs first so the plain-HTTP refusal and the API routes come before
-  // any file; it hands every other GET to ASSETS.
-  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
+  // The public page. Its files are served without running the Worker, which keeps them off the
+  // Workers Free plan's daily request count; public/_headers gives them the page's headers. The
+  // Worker runs first for /health and every /v<n>/ path (`*` matches across `/`), so no file can
+  // shadow the API and plain HTTP to it is refused. A path with no file also falls through to the
+  // Worker, which answers not_found JSON. Keep env.staging's copy the same.
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/health", "/v*"] },
   "durable_objects": {
     "bindings": [
       { "name": "GAME", "class_name": "CorrespondenceGame" },
@@ -57,7 +60,7 @@
       "name": "chess-relay-staging",
       "workers_dev": true,
       "observability": { "enabled": false },
-      "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
+      "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/health", "/v*"] },
       "durable_objects": {
         "bindings": [
           { "name": "GAME", "class_name": "CorrespondenceGame" },
