@@ -48,8 +48,8 @@ async function entryMatches(e) {
  * Checks one served day as scripts/verify-log.mjs does. [listed] is the day's row in `/v2/log`
  * ({day, count, fingerprint}), [before] the Fingerprint of the day before (ZERO for the first day),
  * [expected] the date this day must have so that no sealed day is missing (expectedDay).
- * Each entry is "verified", "does not match" or "moves removed" (a Redaction keeps only the Entry
- * Hash, which the Fingerprint still covers). An entry whose hash is not above the one before it, a
+ * Each entry is "verified", "does not match" or "moves not shown" (a redacted entry keeps only its
+ * Entry Hash, which the Fingerprint still covers). An entry whose hash is not above the one before it, a
  * repeat included, does not match.
  */
 export const nextDay = (day) => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
@@ -62,7 +62,7 @@ export async function verifyDay(record, listed, before, expected = record.day) {
   const inOrder = hashes.map((h, i) => i === 0 || h > hashes[i - 1]);
   const entries = await Promise.all(
     record.entries.map(async (e, i) =>
-      !inOrder[i] ? "does not match" : e.redacted ? "moves removed" : (await entryMatches(e)) ? "verified" : "does not match",
+      !inOrder[i] ? "does not match" : e.redacted ? "moves not shown" : (await entryMatches(e)) ? "verified" : "does not match",
     ),
   );
   const computed = await sha256hex(canonicalDay(record.day, record.prev, hashes));
@@ -155,6 +155,15 @@ function endingLabel(ending, result, game) {
   }
 }
 
+const minutes = (s) => (s % 60 ? `${s} s` : `${s / 60} min`);
+
+/** A Time Control in words. Only correspondence Games carry day numbers worth showing (see dayFigures). */
+export function timeControlText(tc) {
+  if (tc.kind === "correspondence") return `${tc.days} day${tc.days === 1 ? "" : "s"} per move`;
+  if (tc.kind === "live") return `Live, ${minutes(tc.base)} + ${tc.increment} s per move`;
+  return String(tc.kind);
+}
+
 /** A served entry made ready to show: its Game replayed, its ending and opening named. */
 export function readEntry(e) {
   if (e.redacted) return { h: e.h, redacted: true };
@@ -163,23 +172,19 @@ export function readEntry(e) {
   return {
     h: e.h,
     redacted: false,
+    gameHash: e.game,
     moves: e.moves,
     days: e.days,
     endDay: e.endDay,
     ending: e.ending,
     result: RESULTS[e.result] ?? e.result,
     game,
-    timeControl: tc.kind === "correspondence" ? `${tc.days} day${tc.days === 1 ? "" : "s"} per move` : `${tc.kind} (this page cannot show it)`,
+    kind: tc.kind,
+    timeControl: timeControlText(tc),
     endingText: game.error ? `Move ${game.error.ply} (${game.error.move}) is not legal here` : endingLabel(e.ending, e.result, game),
     opening: openingOf(game.plies.slice(1).map((p) => p.san)),
     mated: game.end === "checkmate" && !game.error ? squareName(game.plies[game.plies.length - 1].to) : null,
   };
-}
-
-function median(values) {
-  if (!values.length) return null;
-  const s = [...values].sort((a, b) => a - b), mid = Math.floor(s.length / 2);
-  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
 }
 
 function tally(values) {
@@ -191,8 +196,10 @@ function tally(values) {
 const CAPTURE_ORDER = "PNBRQ";
 
 /**
- * One Log Day's figures from its read entries. A redacted entry counts as a Game; its Moves, length
- * and ending are gone, so the other figures leave it out and say how many they cover.
+ * Figures from read entries (one Log Day, or more). A redacted entry counts as a Game; its Moves,
+ * length and ending are not shown, so the other figures leave it out and say how many they cover.
+ * Games are counted per Time Control kind. Days per Game is the mean of `endDay` over correspondence
+ * Games only: the log has no timing inside a day, so no other kind has a length to show.
  */
 export function dayFigures(entries) {
   const shown = entries.filter((e) => !e.redacted);
@@ -200,11 +207,15 @@ export function dayFigures(entries) {
   for (const e of shown) for (const p of e.game.plies) if (p.captured) captured[p.captured === p.captured.toUpperCase() ? "white" : "black"].push(p.captured);
   for (const side of Object.values(captured)) side.sort((a, b) => CAPTURE_ORDER.indexOf(kind(a)) - CAPTURE_ORDER.indexOf(kind(b)));
   const mates = shown.filter((e) => e.game.end === "checkmate" && e.ending === "final-move").length;
+  const kinds = {};
+  for (const e of shown) kinds[e.kind] = (kinds[e.kind] ?? 0) + 1;
+  const corr = shown.filter((e) => e.kind === "correspondence");
   return {
     games: entries.length,
     covered: shown.length,
     moves: shown.reduce((sum, e) => sum + e.moves.length, 0),
-    medianDays: median(shown.map((e) => e.endDay)),
+    kinds,
+    daysPerGame: corr.length ? Math.round((10 * corr.reduce((sum, e) => sum + e.endDay, 0)) / corr.length) / 10 : null,
     mateShare: shown.length ? Math.round((100 * mates) / shown.length) : null,
     captured,
     endings: tally(shown.map((e) => e.endingText)),

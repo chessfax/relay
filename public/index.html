@@ -5,94 +5,107 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
-<title>What the Chess Relay publishes</title>
+<title>Chess Relay: Public Log</title>
 <link rel="stylesheet" href="page.css">
 <script type="module" src="page.js"></script>
 </head>
 <body>
-<section class="band"><div class="wrap">
-  <div class="top">
-    <div>
-      <h1>What the Chess Relay publishes</h1>
-      <p class="lede">Every online Game with at least one Move, played with Chess on the Light Phone III, goes into a public log after it ends. The log holds the Moves and the Result. It never holds a name or a time of day. Chess has no accounts and doesn't ask for your name, email or phone number.</p>
-    </div>
-    <div class="meta"><span>Deployed commit</span><b id="commit">reading</b><span>The Relay's source and this page are in the repository.</span></div>
-  </div>
-</div></section>
+<!-- The page is built from parts (parts.js), each in its own element here: the strip, the calendar,
+     the two finders, a day's Games, the replay, the Fingerprints row and the panel. Removing or
+     moving one element removes or moves its part. -->
+<header class="bar">
+  <h1><svg class="mark" viewBox="0 0 2 2" aria-hidden="true"><rect width="2" height="2" fill="#8c8c8c"/><rect width="1" height="1" fill="#d8d8d8"/><rect x="1" y="1" width="1" height="1" fill="#d8d8d8"/></svg>Chess Relay <small>Public Log</small></h1>
+  <button type="button" class="what" id="what" aria-expanded="false" aria-controls="about">What is this?</button>
+</header>
 
-<section class="band rule" aria-labelledby="yTitle"><div class="wrap">
-  <h2 id="yTitle">Yesterday</h2>
-  <p class="note" id="yNote">Reading the log.</p>
-  <div id="yBody" hidden>
-    <div class="figs" id="figs"></div>
-    <div class="yest">
-      <div>
-        <h3 id="capTitle">Pieces captured</h3>
-        <div class="captured" id="captured"></div>
-        <p class="note" id="capNote"></p>
-      </div>
-      <div>
-        <h3>How the Games ended</h3>
-        <div class="bars" id="ends"></div>
-        <h3>Openings</h3>
-        <div class="scroll"><table id="opens"><thead><tr><th>Opening</th><th>First moves</th><th class="num">Games</th></tr></thead><tbody></tbody></table></div>
-        <p class="note">The page names each opening from a list of 35 common openings in its own code, matched on the first moves. The Relay sends no names.</p>
-      </div>
-    </div>
-  </div>
-</div></section>
-
-<section class="band rule" aria-labelledby="calTitle"><div class="wrap">
-  <h2 id="calTitle">Games in the log, by day</h2>
-  <p class="note" id="calNote"></p>
-  <div class="cal" id="cal" role="group" aria-label="Sealed days" hidden></div>
-  <div class="key" id="key" hidden><span><i class="none"></i>No Games</span><span id="ramp"></span><span>Each day's Fingerprint covers the day before. A workflow copies each day's Fingerprint to the repository's <a href="https://github.com/yarosz/light-chess/tree/log-witness">log-witness branch</a>, so a changed past day would no longer match its copy.</span></div>
-  <div class="explore">
+<main>
+  <p class="note" id="note" aria-live="polite">Reading the log.</p>
+  <div class="strip" id="strip" hidden></div>
+  <div class="layout">
     <div>
-      <h2 id="dayTitle">Day</h2>
-      <div class="chain" id="chain"></div>
+      <div class="calwrap" id="cal" hidden></div>
+      <div id="finders" hidden><div class="finds">
+        <label class="find"><svg viewBox="0 0 16 16" fill="none" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="M11 11l4 4"/></svg><input id="q" placeholder="Find by first Moves" autocomplete="off" spellcheck="false" aria-label="Find Games by their first Moves" data-tip="Runs in your browser. The Relay does not see what you type."></label>
+        <label class="find"><svg viewBox="0 0 16 16" fill="none" stroke-width="1.6" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h8"/></svg><input id="code" placeholder="Log code: three words" autocomplete="off" spellcheck="false" aria-label="Find Games by their Log code" aria-describedby="sugg wlnote" data-tip="Runs in your browser. The Relay does not see what you type."></label>
+        <div class="sugg" id="sugg" aria-label="Words from the list"></div>
+      </div>
+      <p class="fcap bad-c" id="wlnote" role="status" hidden>The word list could not be read.</p></div>
+      <div class="dayhead"><b id="dayName"></b><span id="dayCount" aria-live="polite"></span></div>
       <div class="games" id="games"></div>
     </div>
-    <div>
-      <h2 id="gameTitle">Replay</h2>
-      <div class="viewer">
-        <div>
-          <div class="frame" id="board" tabindex="0" role="group" aria-label="Board. Left and right arrows step through the Moves."></div>
-          <div class="scrub">
-            <button type="button" id="prev" aria-label="Previous Move" disabled>&lsaquo;</button>
-            <input type="range" id="slider" min="0" max="0" value="0" aria-label="Move" disabled>
-            <button type="button" id="next" aria-label="Next Move" disabled>&rsaquo;</button>
-          </div>
-          <div class="status" id="status" aria-live="polite">Pick a Game from the day to replay it.</div>
+    <div class="viewer" id="viewer">
+      <div>
+        <div class="frame" id="board" tabindex="0" role="group" aria-label="Board. Left and right arrows step through the Moves."></div>
+        <div class="scrub">
+          <button type="button" id="prev" aria-label="Previous Move" disabled>&lsaquo;</button>
+          <input type="range" id="slider" min="0" max="0" value="0" aria-label="Move" disabled>
+          <button type="button" id="next" aria-label="Next Move" disabled>&rsaquo;</button>
         </div>
-        <div class="moves" id="moves" aria-label="Moves"></div>
+        <div class="vstatus" id="status" aria-live="polite"></div>
       </div>
+      <div class="moves" id="moves" aria-label="Moves"></div>
     </div>
   </div>
-</div></section>
-
-<section class="band rule"><div class="wrap two">
-  <div>
-    <h2>Who sees a Game</h2>
-    <div class="scroll"><table class="stack"><thead><tr><th>How you play</th><th>Who sees it</th></tr></thead><tbody>
-      <tr><td data-l="Play">Puzzles, Play the computer</td><td data-l="Seen by">No one. It never leaves the phone.</td></tr>
-      <tr><td data-l="Play">Play online: Find an opponent</td><td data-l="Seen by">Anyone, in the public log, after it ends</td></tr>
-      <tr><td data-l="Play">Play online: Share or enter a code</td><td data-l="Seen by">Anyone, in the public log, after it ends</td></tr>
-    </tbody></table></div>
-    <p class="note">"Friend" and "stranger" only describe how two players met. Both kinds of online Game are published. For a Game no one else sees, play a Puzzle, the computer, or a real board. Games played with protocol 1 (Chess 0.6.2 and older, including Games those versions start after this page went live) are never published.</p>
+  <div class="chainrow" id="chainrow" hidden>
+    <p class="lbl" tabindex="0" data-tip="Each day's Fingerprint covers its entries and the day before's Fingerprint. Each is copied to the repository's log-witness branch.">Fingerprints</p>
+    <div class="mini" id="mini" role="group" aria-label="Fingerprints by day. Arrow keys move between days."></div>
+    <span class="res" id="cres" aria-live="polite"></span>
+    <button type="button" class="btn ghost" id="check">Check</button>
   </div>
-  <div>
-    <h2>What a log entry holds</h2>
-    <div class="two inner">
-      <div class="panel"><h3>Always</h3><ul><li>The Moves and the Result</li><li>How the Game ended</li><li>The time control</li><li>Day numbers, counted from the first Move</li><li>A hash of the Game's ID</li></ul></div>
-      <div class="panel"><h3>Never</h3><ul><li>Names or accounts</li><li>A time of day, or anything finer than a day</li><li>Who played whom, or how they met</li><li>Which phone played which side</li><li>Rematches, contacts or draw offers</li><li>IP addresses</li></ul></div>
+</main>
+
+<div class="scrim" id="scrim"></div>
+<aside class="about" id="about" role="dialog" aria-modal="true" aria-label="What is this?" inert>
+  <button type="button" class="x" id="close" aria-label="Close">&times;</button>
+  <h2>What is this?</h2>
+  <p>This is the public log of the Chess Relay. Chess is a Tool for the Light Phone III. When two phones play a Game online, the Relay passes each Move from one phone to the other.</p>
+  <p>After a Game ends, the Relay adds it to this log: its Moves, how it ended, its Result and its time control. Each Move carries a day number, counted from the first Move. The log has no names, no times of day and no accounts. Each Game ID is replaced by its SHA-256 hash.</p>
+  <p>Every online Game with at least one Move goes into the log, whether the players met through Find an opponent or a shared code. Puzzles and Games against the computer never leave the phone. Games played with protocol 1 (Chess 0.6.2 and older) are not published.</p>
+
+  <h3>The phones and the Relay</h3>
+  <div class="dia">
+    <div class="node phone"><b>Phone A <small>White</small></b>
+      <span class="chip" tabindex="0" data-tip="Every Move from either side is checked on the phone.">Chess rules: checks every Move</span>
+      <span class="chip" tabindex="0" data-tip="Checkmate, stalemate and draws are found on the phone, which sends the Result.">Result: decides it</span>
+      <span class="chip" tabindex="0" data-tip="The phone's own name for the other player.">Opponent's name: never sent</span>
+      <span class="chip" tabindex="0" data-tip="32 random bytes. The phone sends it to the Relay to act for its seat. The Relay keeps only its SHA-256; the other phone never sees it.">Seat secret: the Relay stores only a hash</span>
     </div>
-    <p class="note">Each entry's hash goes into the day's Fingerprint, and each Fingerprint into the next day's. This page checks every day it shows in your browser.</p>
+    <div class="node phone"><b>Phone B <small>Black</small></b>
+      <span class="chip" tabindex="0" data-tip="Every Move from either side is checked on the phone.">Chess rules: checks every Move</span>
+      <span class="chip" tabindex="0" data-tip="Checkmate, stalemate and draws are found on the phone, which sends the Result.">Result: decides it</span>
+      <span class="chip" tabindex="0" data-tip="The phone's own name for the other player.">Opponent's name: never sent</span>
+      <span class="chip" tabindex="0" data-tip="32 random bytes. The phone sends it to the Relay to act for its seat. The Relay keeps only its SHA-256; the other phone never sees it.">Seat secret: the Relay stores only a hash</span>
+    </div>
+    <div class="wire"><i></i><span>Move + digest</span></div>
+    <div class="wire"><i></i><span>Move + digest</span></div>
+    <div class="node relay"><b>Relay</b>
+      <span class="chip" tabindex="0" data-tip="Each entry gets the next sequence number.">Order of entries</span>
+      <span class="chip" tabindex="0" data-tip="Every entry is stamped with the Relay's time. Time limits use these stamps, not a phone's clock.">Clock</span>
+      <span class="chip" tabindex="0" data-tip="The Relay stores the Result a phone sends.">Result sent by a phone, not checked</span>
+      <span class="chip" tabindex="0" data-tip="Just after midnight UTC, the day's entries are hashed and chained to the day before, then published.">Daily seal and the log</span>
+      <span class="chip no" tabindex="0" data-tip="The Relay never checks a Move or reads a Position.">No chess rules</span>
+    </div>
+    <div class="stem"></div>
+    <div class="node logn"><b>Public Log</b>after the Game ends</div>
   </div>
-</div></section>
 
-<footer class="band rule"><div class="wrap">
-  <p>Chess is a Tool for the Light Phone III. Source: <a href="https://github.com/yarosz/light-chess">github.com/yarosz/light-chess</a>. This page loads nothing from any other site: no fonts, no scripts, no analytics. Days are UTC days.</p>
-</div></footer>
+  <h3>The Relay's record <span class="sample">sample values</span></h3>
+  <dl class="kv"><dt>Game ID</dt><dd id="sGameId"></dd><dt>Seat W</dt><dd>sha256 3f9a0c71e2&hellip;</dd><dt>Seat B</dt><dd>sha256 c41e88b05d&hellip;</dd><dt>Time control</dt><dd>3 days per move</dd><dt>Result</dt><dd>1-0, as Seat W sent it</dd></dl>
+  <div class="scroll"><table class="sample-t"><thead><tr><th>seq</th><th>received (UTC)</th><th>seat</th><th>move</th></tr></thead><tbody id="sRelay"></tbody></table></div>
+
+  <h3>The log entry <span class="sample">same sample Game</span></h3>
+  <dl class="kv"><dt>game</dt><dd id="sGame"></dd><dt>log day</dt><dd>2026-12-01</dd><dt>result</dt><dd>1-0, final move</dd><dt>Log code</dt><dd id="sCode"></dd></dl>
+  <div class="scroll"><table class="sample-t"><thead><tr><th>Move</th><th>SAN</th><th>day</th><th></th></tr></thead><tbody id="sLog"></tbody></table></div>
+  <p class="json" id="sJson"></p>
+
+  <h3>Fingerprints</h3>
+  <p>Just after midnight UTC the Relay seals the day before. A day's Fingerprint is the SHA-256 of its entries' hashes and the day before's Fingerprint. A workflow copies each Fingerprint to the repository's <a href="https://github.com/yarosz/light-chess/tree/log-witness">log-witness branch</a>, so a changed past day would no longer match its copy. Check reads every day and recomputes its Fingerprint in your browser.</p>
+
+  <h3>Log codes</h3>
+  <p>Chess 0.7.0 and later show a Log code on a finished online Game: three words from the EFF short word list. The words come from the first 40 bits of the entry's game hash, so more than one entry can have the same code; the page lists every match. Each Game's code shows under the board when it is replayed. The word list is served with this page, and finding a Game by its code or its Moves runs in your browser: the Relay does not see what you type.</p>
+
+  <p class="foot">This page loads nothing from other sites: no fonts, no scripts, no analytics. Days are UTC days. Deployed commit <b id="commit">reading</b>. Source: <a href="https://github.com/yarosz/light-chess">github.com/yarosz/light-chess</a></p>
+</aside>
+<div class="tip" id="tip" role="tooltip" hidden></div>
 </body>
 </html>

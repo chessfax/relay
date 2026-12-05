@@ -106,13 +106,16 @@ describe("sealing", () => {
   });
 
   it("starts from the first heartbeat's day (PV31), with a genesis prev", async () => {
-    expect(await publicLog().seal(utc("2026-12-04T23:00:00Z"))).toEqual([]);
-    await cron("*/5 * * * *", utc("2026-12-04T10:00:00Z"));
+    // A heartbeat names its day by the clock, not by the trigger's time, so the days here are today's.
+    const today = new Date().toISOString().slice(0, 10);
+    const tomorrow = new Date(utc(`${today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    expect(await publicLog().seal(utc(`${today}T23:00:00Z`))).toEqual([]);
+    await cron("*/5 * * * *", utc(`${today}T10:00:00Z`));
     // Later heartbeats leave the first day as it is.
-    await publicLog().open(utc("2026-12-04T22:00:00Z") + 86_400_000);
-    expect(await publicLog().seal(utc("2026-12-04T23:00:00Z"))).toEqual([]);
-    expect(await publicLog().seal(utc("2026-12-05T00:05:00Z"))).toEqual(["2026-12-04"]);
-    expect((await call("GET", "/v2/log/2026-12-04")).json).toMatchObject({ prev: GENESIS, entries: [] });
+    await publicLog().open(utc(`${today}T22:00:00Z`) + 86_400_000);
+    expect(await publicLog().seal(utc(`${today}T23:00:00Z`))).toEqual([]);
+    expect(await publicLog().seal(utc(`${tomorrow}T00:05:00Z`))).toEqual([today]);
+    expect((await call("GET", `/v2/log/${today}`)).json).toMatchObject({ prev: GENESIS, entries: [] });
   });
 
   it("files an entry whose day is already sealed under the earliest unsealed day (PV17)", async () => {

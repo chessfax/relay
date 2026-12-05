@@ -1,31 +1,23 @@
 // The public page: reads /health and the Public Log from the Relay it is served by, verifies each
-// day it shows, and replays its Games on the Tool's board. Same origin only.
+// day it reads, and shows the log through the parts in parts.js. Same origin only.
+//
+// The layout (index.html) is variant F of the mock-ups: the strip, the calendar with a day's Games,
+// the replay, the two finders and the Fingerprints row, with all explanation in the panel. Each part
+// is wired here only if its element is in the page.
 
-import { inCheck, kind, startPosition } from "./chess.js";
-import { boardSvg, PIECE_SET } from "./board.js";
-import { ZERO, verifyDay, expectedDay, readEntry, dayFigures } from "./log.js";
+import { replay } from "./chess.js";
+import { ZERO, verifyDay, expectedDay, readEntry, dayFigures, sha256hex } from "./log.js";
+import { WORDLIST_FILE, WORDLIST_SHA256, parseWordList, logCode, codeNumber, readCode, suggest } from "./logcode.js";
+import { esc, plural, dayLabel, utcDay, addDays, tips, panel, strip, calendar, gameList, pickFirst, viewer, chainRow } from "./parts.js";
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const NAMES = { P: ["pawn", "pawns"], N: ["knight", "knights"], B: ["bishop", "bishops"], R: ["rook", "rooks"], Q: ["queen", "queens"] };
+export { dayLabel };
 const REPO = "https://github.com/yarosz/light-chess";
-
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const isDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
-
-/** "2026-12-04" as "4 Dec 2026". */
-export const dayLabel = (day) => {
-  const [y, m, d] = day.split("-").map(Number);
-  return `${d} ${MONTHS[m - 1]} ${y}`;
-};
-
-const utcDay = (date) => date.toISOString().slice(0, 10);
-const addDays = (day, n) => utcDay(new Date(Date.parse(day + "T00:00:00Z") + n * 86400000));
 
 /** Where the log starts: its first day, or, before the Relay's first heartbeat (PV31), not yet. */
 const logStart = (log) => (log.first ? `The log starts on ${dayLabel(log.first)}.` : "The log starts with the Relay's first heartbeat, within 5 minutes of its first deploy.");
 
-/** The heading and note for the latest sealed day, or for a log with none sealed yet. */
+/** How the strip names the latest sealed day, and the note for a log with none sealed yet. */
 export function latestHeading(log, now = new Date()) {
   if (!log.days.length) {
     return {
@@ -38,20 +30,22 @@ export function latestHeading(log, now = new Date()) {
   return { title, note: null };
 }
 
-/** The figures row: label and value, for a day that may hold no Games. */
-export function figureList(f) {
-  return [
-    [String(f.games), f.games === 1 ? "Game entered the log" : "Games entered the log"],
-    [String(f.moves), f.moves === 1 ? "Move played in them" : "Moves played in them"],
-    [f.medianDays === null ? "none" : plural(f.medianDays, "day"), "median Game length"],
-    [f.mateShare === null ? "none" : `${f.mateShare}%`, "ended in checkmate"],
+/**
+ * The strip's figures for one day ([when]: "yesterday" or "on 3 Dec"), as [value, label, tip].
+ * Days per Game covers correspondence Games only; any other kind of Game is counted, never timed.
+ */
+export function figureList(f, when = "yesterday") {
+  const hidden = f.games - f.covered;
+  const rows = [
+    [String(f.games), `${f.games === 1 ? "Game" : "Games"} ${when}`, hidden ? `Moves not shown for ${plural(hidden, "entry", "entries")}. The other figures cover ${plural(f.covered, "Game")}.` : "Games that entered the log"],
+    [String(f.moves), `${f.moves === 1 ? "Move" : "Moves"} ${when}`, "Both sides"],
+    [f.daysPerGame === null ? "none" : String(f.daysPerGame), "days per Game", "Correspondence Games: the mean of their length in days, first Move to the end"],
+    [f.mateShare === null ? "none" : `${f.mateShare}%`, "by checkmate", "Share of the Games with Moves shown"],
   ];
-}
-
-async function getJson(path) {
-  const r = await fetch(path, { headers: { accept: "application/json" } });
-  if (!r.ok) throw Object.assign(new Error(`${path} answered ${r.status}`), { status: r.status });
-  return r.json();
+  for (const [kind, n] of Object.entries(f.kinds ?? {}).sort()) {
+    if (kind !== "correspondence") rows.push([String(n), `${kind} ${n === 1 ? "Game" : "Games"}`, `Counted, not timed: the log has no timing for ${kind} Games`]);
+  }
+  return rows;
 }
 
 /** The day and Game a link like #2026-12-05/f7b3d7728729 names, or nulls for any other hash. */
@@ -73,31 +67,29 @@ export function logFailure(err) {
   return `The log could not be read: ${err.message}.`;
 }
 
+/** "1. e4 e5 2. Nf3" as ["e4", "e5", "Nf3"]: move numbers, check marks and annotations dropped. */
+export const parseSan = (text) =>
+  text.replace(/\d+\.(\.\.)?/g, " ").split(/\s+/).map((s) => s.replace(/[+#!?]+$/, "")).filter(Boolean);
+
+const sansOf = (e) => e.game.plies.slice(1).map((p) => p.san.replace(/[+#]$/, ""));
+
+/** The items (of {entry, ...}) whose Game starts with the Moves [prefix]. */
+export const findByMoves = (items, prefix) =>
+  items.filter(({ entry: e }) => !e.redacted && prefix.length <= e.moves.length && sansOf(e).slice(0, prefix.length).every((s, i) => s === prefix[i]));
+
+/** The items whose entry's `game` gives the Log code number [n]; a redacted entry has none. */
+export const findByCode = (items, n) => items.filter(({ entry: e }) => !e.redacted && codeNumber(e.gameHash) === n);
+
+async function getJson(path) {
+  const r = await fetch(path, { headers: { accept: "application/json" } });
+  if (!r.ok) throw Object.assign(new Error(`${path} answered ${r.status}`), { status: r.status });
+  return r.json();
+}
+
 const canVerify = () => Boolean(globalThis.crypto?.subtle);
-
-/** The captured pieces of one side, fanned as the Tool's captured-pieces row: same kind overlaps, kinds apart. */
-function capturedSvg(pieces, black) {
-  const size = 30, same = (size * 5) / 15, apart = (size * 14.5) / 15;
-  let x = 0, prev = null;
-  const uses = [];
-  for (const p of pieces) {
-    if (prev !== null) x += kind(p) === kind(prev) ? same : apart;
-    const id = `${PIECE_SET}-${black ? "captured-b" : "w"}${kind(p)}`;
-    uses.push(`<use href="pieces.svg#${id}" x="${x}" y="0" width="${size}" height="${size}"/>`);
-    prev = p;
-  }
-  const width = pieces.length ? x + size : 1;
-  return `<svg viewBox="0 0 ${width} ${size}" width="${width}" height="${size}" aria-hidden="true">${uses.join("")}</svg>`;
-}
-
-function captureWords(pieces) {
-  const counts = {};
-  for (const p of pieces) counts[kind(p)] = (counts[kind(p)] ?? 0) + 1;
-  return Object.entries(counts).map(([k, n]) => `${n} ${NAMES[k][n === 1 ? 0 : 1]}`).join(", ");
-}
-
 const $ = (id) => document.getElementById(id);
-const state = { log: null, days: new Map(), day: null, game: -1, ply: 0 };
+const state = { log: null, days: new Map(), words: null, day: null, all: null, allRead: false };
+const ui = {};
 
 async function loadDay(day) {
   if (state.days.has(day)) return state.days.get(day);
@@ -105,285 +97,297 @@ async function loadDay(day) {
   const i = listing.findIndex((d) => d.day === day);
   const record = await getJson(`/v2/log/${day}`);
   const check = canVerify() ? await verifyDay(record, listing[i], i === 0 ? ZERO : listing[i - 1].fingerprint, expectedDay(state.log, i)) : null;
-  const loaded = { record, check, entries: record.entries.map(readEntry) };
+  const loaded = { day, record, check, entries: record.entries.map(readEntry) };
   state.days.set(day, loaded);
   return loaded;
 }
 
-function showLatest(loaded) {
-  const f = dayFigures(loaded.entries);
-  $("figs").innerHTML = figureList(f).map(([b, s]) => `<div><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join("");
-  $("yBody").hidden = false;
-  if (!f.games) {
-    $("yNote").textContent = "No Games ended on this day. The day is sealed with no entries, and the chain goes on through it.";
-    $("yNote").hidden = false;
-  } else if (f.covered < f.games) {
-    $("yNote").textContent = `Moves removed from ${plural(f.games - f.covered, "entry", "entries")}. The other figures cover the remaining ${plural(f.covered, "Game")}.`;
-    $("yNote").hidden = false;
-  } else {
-    $("yNote").hidden = true;
+/**
+ * Every sealed day, a few at a time. Runs once; each caller's [progress] hears how many are read, so
+ * Check and a search started while the other is reading both count along.
+ */
+const listeners = new Set();
+function loadAll(progress = null) {
+  if (state.allRead) return state.all;
+  if (progress) listeners.add(progress);
+  if (!state.all) {
+    const days = state.log.days.map((d) => d.day);
+    let done = 0, next = 0;
+    const worker = async () => {
+      while (next < days.length) {
+        await loadDay(days[next++]);
+        done++;
+        for (const hear of listeners) hear(done, days.length);
+      }
+    };
+    state.all = Promise.all(Array.from({ length: Math.min(6, days.length) }, worker)).then(
+      () => {
+        state.allRead = true;
+        listeners.clear();
+      },
+      (err) => {
+        state.all = null;
+        listeners.clear();
+        throw err;
+      },
+    );
   }
-  const lost = f.captured.white.length + f.captured.black.length;
-  $("capTitle").textContent = lost ? `${plural(lost, "piece")} captured` : "Pieces captured";
-  $("captured").innerHTML = [["White lost", f.captured.white, false], ["Black lost", f.captured.black, true]]
-    .map(([label, pieces, black]) => `<div class="side"><span>${label}</span>${pieces.length ? capturedSvg(pieces, black) : "<span>none</span>"}</div>`)
-    .join("");
-  $("capNote").textContent = lost
-    ? `White lost ${captureWords(f.captured.white) || "nothing"}. Black lost ${captureWords(f.captured.black) || "nothing"}.`
-    : "No piece was captured on this day.";
-  const top = Math.max(1, ...f.endings.map((r) => r[1]));
-  const ends = $("ends");
-  ends.innerHTML = f.endings.length
-    ? f.endings.map(([k, v]) => `<span>${esc(k)}</span><div class="bar"></div><span>${v}</span>`).join("")
-    : `<span class="note">No Games.</span>`;
-  ends.querySelectorAll(".bar").forEach((bar, i) => (bar.style.width = `${(100 * f.endings[i][1]) / top}%`));
-  const firstMoves = new Map(loaded.entries.filter((e) => !e.redacted).map((e) => [e.opening, e.game.plies.slice(1, 5).map((p) => p.san).join(" ")]));
-  $("opens").querySelector("tbody").innerHTML = f.openings.length
-    ? f.openings.map(([name, n]) => `<tr><td>${esc(name)}</td><td>${esc(firstMoves.get(name))}</td><td class="num">${n}</td></tr>`).join("")
-    : `<tr><td colspan="3" class="note">No Games.</td></tr>`;
+  return state.all;
 }
 
-function showCalendar() {
-  const { log } = state;
-  const cal = $("cal");
-  if (!log.days.length) {
-    $("calNote").textContent = `${logStart(log)} No day has been sealed yet.`;
-    return;
+/** The word list, or null if it cannot be read or its SHA-256 is not the list's (where it can be computed). */
+async function loadWords() {
+  try {
+    const r = await fetch(WORDLIST_FILE);
+    if (!r.ok) return null;
+    const bytes = await r.arrayBuffer();
+    if (canVerify()) {
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      if (hex !== WORDLIST_SHA256) return null;
+    }
+    return parseWordList(new TextDecoder().decode(bytes));
+  } catch {
+    return null;
   }
-  const counts = new Map(log.days.map((d) => [d.day, d.count]));
-  const max = Math.max(1, ...log.days.map((d) => d.count));
-  const shade = (n) => (n ? `color-mix(in srgb, var(--ink) ${Math.round(28 + (72 * n) / max)}%, var(--bg))` : "");
-  const lastDay = log.days[log.days.length - 1].day;
-  const firstShown = log.days.length > 182 ? addDays(lastDay, -181) : log.days[0].day;
-  const lead = (new Date(firstShown + "T00:00:00Z").getUTCDay() + 6) % 7;
-  const cells = Array.from({ length: lead }, () => `<span></span>`);
-  for (let d = firstShown; d <= lastDay; d = addDays(d, 1)) {
-    const n = counts.get(d) ?? 0;
-    cells.push(`<button type="button" data-day="${d}" tabindex="-1" aria-pressed="false" title="${dayLabel(d)}: ${plural(n, "Game")}" aria-label="${dayLabel(d)}: ${plural(n, "Game")}"></button>`);
-  }
-  cal.innerHTML = cells.join("");
-  cal.hidden = false;
-  cal.querySelectorAll("button").forEach((b) => {
-    const s = shade(counts.get(b.dataset.day) ?? 0);
-    if (s) b.style.background = s;
-  });
-  const total = log.days.reduce((s, d) => s + d.count, 0);
-  $("calNote").textContent = `The log starts on ${dayLabel(log.first)}. ${plural(log.days.length, "day")} sealed, ${plural(total, "Game")} in all. Weeks run Monday to Sunday, top to bottom. Arrow keys move between days, and Enter opens one.`;
-  $("key").hidden = false;
-  const ramp = $("ramp");
-  ramp.textContent = "Fewer";
-  for (const n of [1, Math.ceil(max / 2), max]) {
-    const i = document.createElement("i");
-    i.style.background = shade(n);
-    ramp.append(i);
-  }
-  ramp.append("more");
+}
+
+const codeOf = (e) => (state.words && !e.redacted ? logCode(e.gameHash, state.words) : null);
+const itemsOf = (loaded) =>
+  loaded.entries.map((entry, j) => ({ entry, day: loaded.day, status: loaded.check ? loaded.check.entries[j] : entry.redacted ? "moves not shown" : null, code: codeOf(entry) }));
+const allItems = () => state.log.days.flatMap((d) => itemsOf(state.days.get(d.day)));
+
+function showList(title, count, items, opts = {}) {
+  $("dayName").textContent = title;
+  $("dayCount").innerHTML = count;
+  gameList($("games"), items, ({ entry, day, code }) => {
+    ui.viewer.show(entry, opts.at ?? null, code);
+    history.replaceState(null, "", `#${day}/${entry.h.slice(0, 12)}`);
+  }, opts);
+}
+
+/** The verdict on a day's Fingerprint, short, with the details as its hover text. */
+function dayVerdict(loaded) {
+  const { record, check } = loaded;
+  const games = plural(record.entries.length, "Game");
+  if (!check) return `${games} &middot; <span tabindex="0" data-tip="Verification needs HTTPS">not checked</span>`;
+  const tip = `Fingerprint <code>${esc(record.fingerprint)}</code><br>Day before <code>${esc(record.prev)}</code>`;
+  if (check.ok) return `${games} &middot; <span class="ok-c" tabindex="0" data-tip="${esc(tip + "<br>Recomputed in this browser")}">verified</span>`;
+  const why = !check.sequence ? `a sealed day is missing: this should be ${esc(check.expected)}` : !check.fingerprint || !check.listed ? "the Fingerprint does not match" : !check.prev ? "it does not match the day before" : !check.order ? "entries are out of order" : !check.count ? "the count does not match" : "an entry does not match";
+  return `${games} &middot; <span class="bad-c" tabindex="0" data-tip="${esc(tip + "<br>" + why)}">does not match</span>`;
 }
 
 async function showDay(day, gameHash = null) {
   state.day = day;
-  $("cal").querySelectorAll("button").forEach((b) => {
-    b.setAttribute("aria-pressed", String(b.dataset.day === day));
-    b.tabIndex = b.dataset.day === day ? 0 : -1;
-  });
-  const shown = $("cal").querySelectorAll("button");
-  if (shown.length && ![...shown].some((b) => b.tabIndex === 0)) shown[shown.length - 1].tabIndex = 0;
-  $("dayTitle").textContent = dayLabel(day);
-  $("chain").innerHTML = "<span>Fingerprint</span><span>checking</span>";
-  $("games").innerHTML = "";
+  ui.cal?.select(day);
+  $("q").value = $("code").value = "";
+  $("sugg").innerHTML = "";
+  showList(dayLabel(day, { weekday: true }), "reading", [], { empty: "" });
   let loaded;
   try {
     loaded = await loadDay(day);
   } catch (err) {
-    $("chain").innerHTML = `<span>Day</span><span class="bad">could not be read: ${esc(err.message)}</span>`;
+    $("dayCount").innerHTML = `<span class="bad-c">could not be read: ${esc(err.message)}</span>`;
     return;
   }
   if (state.day !== day) return;
-  const { record, check, entries } = loaded;
-  $("dayTitle").textContent = `${dayLabel(day)}, ${plural(entries.length, "Game")}`;
-  $("chain").innerHTML = chainRows(record, check);
-  $("games").innerHTML = entries.length
-    ? entries.map((e, j) => entryButton(e, j, check ? check.entries[j] : e.redacted ? "moves removed" : "not checked")).join("")
-    : `<p class="note">No Games entered the log this day.</p>`;
-  const pick = gameHash ? entries.findIndex((e) => e.h.startsWith(gameHash)) : -1;
-  const first = entries.findIndex((e) => !e.redacted);
-  if (pick >= 0 && !entries[pick].redacted) showGame(pick);
-  else if (first >= 0) showGame(first);
-  else clearReplay();
+  const items = itemsOf(loaded);
+  showList(dayLabel(day, { weekday: true }), dayVerdict(loaded), items, { empty: "No Games entered the log this day." });
+  const pick = gameHash ? items.findIndex((it) => it.entry.h.startsWith(gameHash) && !it.entry.redacted) : -1;
+  if (pick >= 0) $("games").querySelector(`[data-i="${pick}"]`).click();
+  else if (!pickFirst($("games"))) ui.viewer.clear();
 }
 
-/** The day's Fingerprint and the day before's, with what this browser found; [check] is null when it cannot hash. */
-function chainRows(record, check) {
-  const verdict = (ok, yes, no) => `<span class="${ok ? "ok" : "bad"}">${ok ? yes : no}</span>`;
-  const row = (label, value) => `<span>${label}</span>${value}`;
-  if (!check) {
-    const note = `<span class="bad">not checked: verification needs HTTPS</span>`;
-    return row("Fingerprint", `<code>${esc(record.fingerprint)}</code>`) + row("", note) + row("Day before", `<code>${esc(record.prev)}</code>`);
+/** Runs [find] over every entry once all days are read; [stale] says when the input has moved on. */
+async function across(title, find, stale, opts = {}) {
+  ui.cal?.select(null);
+  state.day = null;
+  showList(title, "reading the log", [], { empty: "" });
+  try {
+    await loadAll((done, total) => !stale() && ($("dayCount").textContent = `reading the log, ${done} of ${total} days`));
+  } catch (err) {
+    if (!stale()) $("dayCount").innerHTML = `<span class="bad-c">${esc(err.message)}</span>`;
+    return;
   }
-  const fingerprint = !check.fingerprint
-    ? `does not match: this browser computes ${esc(check.computed)}`
-    : "does not match the Fingerprint the log lists for this day";
-  let rows =
-    row("Fingerprint", `<code>${esc(record.fingerprint)}</code>`) +
-    row("", verdict(check.fingerprint && check.listed, "verified in this browser", fingerprint)) +
-    row("Day before", `<code>${esc(record.prev)}</code>`) +
-    row("", verdict(check.prev, record.prev === ZERO ? "none: this is the first day of the log" : "matches the day before", "does not match the day before"));
-  if (!check.sequence) rows += row("Days", verdict(false, "", `a sealed day is missing: this should be ${esc(check.expected)}`));
-  if (!check.order) rows += row("Entries", verdict(false, "", "not in strictly ascending order of hash"));
-  if (!check.count) rows += row("Count", verdict(false, "", `the log lists ${state.log.days.find((d) => d.day === state.day).count}, the day holds ${record.entries.length}`));
-  return rows;
+  if (stale()) return;
+  const found = find(allItems()).reverse();
+  const shown = found.slice(0, 100);
+  const count = plural(found.length, "Game") + (found.length > shown.length ? `, the latest ${shown.length} shown` : "");
+  showList(title, count, shown, { showDay: true, empty: opts.empty ?? "No Games.", at: opts.at });
+  if (!pickFirst($("games"))) ui.viewer.clear();
 }
 
-function entryButton(e, j, status) {
-  const hash = `Entry ${esc(e.h.slice(0, 12))}`;
-  const mark = status === "does not match" ? `<span class="bad">does not match</span>` : status;
-  if (e.redacted) {
-    return `<button type="button" disabled data-j="${j}"><span>Moves removed</span><small></small><small class="wide">${hash}, ${mark}. Its hash is still in the Fingerprint.</small></button>`;
+function wireFinders() {
+  const q = $("q"), code = $("code"), sugg = $("sugg");
+  const back = () => state.log.days.length && showDay(state.day ?? state.log.days[state.log.days.length - 1].day);
+  q.addEventListener("input", () => {
+    code.value = "";
+    sugg.innerHTML = "";
+    const text = q.value;
+    const sans = parseSan(text);
+    if (!sans.length) return back();
+    across(sans.join(" "), (items) => findByMoves(items, sans), () => q.value !== text, { empty: "No Game starts with these Moves.", at: sans.length });
+  });
+  const suggestFor = (text) => {
+    const last = /[a-z-]$/i.test(text) ? text.split(/[^a-z-]+/i).pop() : "";
+    const words = state.words ? suggest(last, state.words, 6) : [];
+    sugg.innerHTML = words.map((w) => `<button type="button" data-w="${esc(w)}">${esc(w)}</button>`).join("");
+  };
+  code.addEventListener("input", () => {
+    q.value = "";
+    const text = code.value;
+    suggestFor(text);
+    if (!state.words) return;
+    const read = readCode(text, state.words);
+    let typedWhole = /[\s\p{P}]$/u.test(text) ? read.words : read.words.slice(0, -1);
+    // A last "yo" may be waiting for its pair: "yo yo" and "yo-yo" read as the list's word yo-yo.
+    if (/(^|[^a-z])yo[\s-]+$/i.test(text)) typedWhole = typedWhole.slice(0, -1);
+    code.classList.toggle("bad", typedWhole.some((w) => read.unknown.includes(w)) || read.words.length > 3);
+    if (!text.trim()) return back();
+    if (read.n === null) {
+      ui.cal?.select(null);
+      ui.viewer.clear();
+      showList(read.words.join(" ") || "Log code", read.words.length > 3 ? "three words only" : "three words from the list", [], { empty: "" });
+      return;
+    }
+    const n = read.n;
+    across(read.words.join(" "), (items) => findByCode(items, n), () => code.value !== text, { empty: "No entry has this Log code." });
+  });
+  sugg.addEventListener("click", (ev) => {
+    const b = ev.target.closest("button[data-w]");
+    if (!b) return;
+    code.value = code.value.replace(/[a-z-]*$/i, "") + b.dataset.w + (readCode(code.value, state.words).words.length < 3 ? " " : "");
+    code.focus();
+    code.dispatchEvent(new Event("input"));
+  });
+}
+
+function wireCheck() {
+  const run = async () => {
+    const button = $("check"), res = $("cres");
+    button.disabled = true;
+    ui.chain.clear();
+    try {
+      await loadAll((done, total) => (res.textContent = `reading, ${done} of ${total} days`));
+    } catch (err) {
+      res.innerHTML = `<span class="bad-c">${esc(err.message)}</span>`;
+      button.disabled = false;
+      return;
+    }
+    if (!canVerify()) {
+      res.textContent = "not checked: verification needs HTTPS";
+      button.disabled = false;
+      return;
+    }
+    let good = 0;
+    const total = state.log.days.length;
+    for (const d of state.log.days) {
+      const ok = state.days.get(d.day).check.ok;
+      if (ok) good++;
+      ui.chain.mark(d.day, ok);
+      ui.cal?.mark(d.day, ok);
+    }
+    res.innerHTML = `<span class="${good === total ? "ok-c" : "bad-c"}">${good}/${total} days match</span>`;
+    $("mini").scrollLeft = $("mini").scrollWidth;
+    button.disabled = false;
+  };
+  $("check").addEventListener("click", run);
+  return run;
+}
+
+/** The panel's sample Game: the Relay's record next to the log entry, computed here (sample values). */
+const SAMPLE_ID = "Vq3kR8wLx2NfT6yHc0PzaJ";
+const SAMPLE = [
+  ["e2e4", "2026-11-28 19:42:07.311", "W"], ["e7e5", "2026-11-28 21:03:55.902", "B"],
+  ["f1c4", "2026-11-29 08:15:40.118", "W"], ["b8c6", "2026-11-29 12:31:02.775", "B"],
+  ["d1h5", "2026-11-30 07:58:19.640", "W"], ["g8f6", "2026-11-30 22:10:44.051", "B"],
+  ["h5f7", "2026-12-01 06:44:30.287", "W"],
+];
+async function sample() {
+  const day0 = Date.parse(SAMPLE[0][1].slice(0, 10));
+  const days = SAMPLE.map((r) => (Date.parse(r[1].slice(0, 10)) - day0) / 86400000 + 1);
+  const sans = replay(SAMPLE.map((r) => r[0])).plies.slice(1).map((p) => p.san);
+  $("sGameId").textContent = SAMPLE_ID;
+  $("sRelay").innerHTML = SAMPLE.map((r, i) => `<tr data-k="${i}"><td class="dim">${i + 1}</td><td>${r[1]}</td><td>${r[2]}</td><td>${r[0]}</td></tr>`).join("");
+  $("sLog").innerHTML = SAMPLE.map((r, i) => `<tr data-k="${i}"><td class="dim">${i + 1}</td><td>${sans[i]}</td><td>${days[i]}</td><td class="dim">${r[0]}</td></tr>`).join("");
+  const hl = (k) => document.querySelectorAll(".sample-t tr[data-k]").forEach((t) => t.classList.toggle("hl", t.dataset.k === k));
+  for (const tb of [$("sRelay"), $("sLog")]) {
+    tb.addEventListener("pointerover", (e) => hl(e.target.closest("tr")?.dataset.k));
+    tb.addEventListener("pointerleave", () => hl("6"));
   }
-  const moves = plural(e.moves.length, "Move");
-  return (
-    `<button type="button" data-j="${j}" aria-pressed="false"><span>${esc(e.opening)}</span><small>${esc(e.result)}</small>` +
-    `<small>${esc(e.endingText)}, ${moves}</small><small>${plural(e.endDay, "day")} long</small>` +
-    `<small class="wide">${esc(e.timeControl)}. ${hash}, ${mark}.</small></button>`
-  );
-}
-
-function clearReplay() {
-  state.game = -1;
-  $("gameTitle").textContent = "Replay";
-  $("board").innerHTML = boardSvg({ board: startPosition().board, label: "The start Position" });
-  $("moves").innerHTML = "";
-  $("status").textContent = "Pick a Game from the day to replay it.";
-  for (const id of ["prev", "next", "slider"]) $(id).disabled = true;
-}
-
-function current() {
-  return state.days.get(state.day).entries[state.game];
-}
-
-function showGame(j) {
-  state.game = j;
-  const e = current();
-  $("games").querySelectorAll("button").forEach((b) => b.getAttribute("aria-pressed") !== null && b.setAttribute("aria-pressed", String(Number(b.dataset.j) === j)));
-  $("gameTitle").textContent = `${e.opening}, ${e.result}`;
-  const n = e.game.plies.length - 1;
-  $("slider").max = String(n);
-  for (const id of ["prev", "next", "slider"]) $(id).disabled = false;
-  let rows = "";
-  for (let k = 1; k <= n; k += 2) {
-    const cell = (i) => (i <= n ? `<button type="button" data-k="${i}">${esc(e.game.plies[i].san)}<small>day ${e.days[i - 1]}</small></button>` : "<span></span>");
-    rows += `<div class="mrow"><span>${(k + 1) / 2}.</span>${cell(k)}${cell(k + 1)}</div>`;
-  }
-  $("moves").innerHTML = rows;
-  $("moves").scrollTop = 0;
-  history.replaceState(null, "", `#${state.day}/${e.h.slice(0, 12)}`);
-  setPly(n);
-}
-
-function setPly(k) {
-  const e = current();
-  const n = e.game.plies.length - 1;
-  k = Math.max(0, Math.min(n, k));
-  state.ply = k;
-  const ply = e.game.plies[k];
-  const check = inCheck(ply.pos) ? ply.pos.board.indexOf(ply.pos.white ? "K" : "k") : -1;
-  $("board").innerHTML = boardSvg({ board: ply.pos.board, lastMove: k ? ply : null, check, label: `Position after ${plural(k, "Move")}` });
-  $("slider").value = String(k);
-  $("slider").setAttribute("aria-valuetext", k === 0 ? "Start" : `Move ${Math.ceil(k / 2)}, ${k % 2 ? "White" : "Black"}: ${ply.san}`);
-  const tail = e.game.error ? ` The replay stops at Move ${e.game.error.ply}: ${e.game.error.move} is not legal here.` : "";
-  $("status").textContent =
-    k === 0
-      ? `Start. ${plural(n, "Move")} over ${plural(e.endDay, "day")}.${tail}`
-      : k === n
-        ? `${e.endingText}${e.mated ? " on " + e.mated : ""}. ${e.result}, day ${e.endDay}.${tail}`
-        : `Move ${Math.ceil(k / 2)}, ${k % 2 ? "White" : "Black"}: ${ply.san}, day ${e.days[k - 1]}.`;
-  const box = $("moves");
-  let on = null;
-  box.querySelectorAll("button").forEach((b) => {
-    const active = Number(b.dataset.k) === k;
-    b.setAttribute("aria-current", String(active));
-    if (active) on = b;
-  });
-  if (on) {
-    const top = on.offsetTop - box.offsetTop, bottom = top + on.offsetHeight;
-    if (top < box.scrollTop || bottom > box.scrollTop + box.clientHeight) box.scrollTop = top - box.clientHeight / 2;
-  }
-}
-
-function wire() {
-  $("cal").addEventListener("click", (ev) => {
-    const b = ev.target.closest("button");
-    if (b) showDay(b.dataset.day);
-  });
-  // One tab stop for the calendar: arrows move a day (up, down) or a week (left, right), Home and End to the ends.
-  $("cal").addEventListener("keydown", (ev) => {
-    const days = [...$("cal").querySelectorAll("button")];
-    const i = days.indexOf(ev.target);
-    const step = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -7, ArrowRight: 7 }[ev.key];
-    const to = ev.key === "Home" ? 0 : ev.key === "End" ? days.length - 1 : step === undefined ? -1 : i + step;
-    if (i < 0 || to < 0 || to >= days.length) return;
-    ev.preventDefault();
-    days[i].tabIndex = -1;
-    days[to].tabIndex = 0;
-    days[to].focus();
-  });
-  $("games").addEventListener("click", (ev) => {
-    const b = ev.target.closest("button");
-    if (b && !b.disabled) showGame(Number(b.dataset.j));
-  });
-  $("moves").addEventListener("click", (ev) => {
-    const b = ev.target.closest("button");
-    if (b) setPly(Number(b.dataset.k));
-  });
-  $("slider").addEventListener("input", (ev) => setPly(Number(ev.target.value)));
-  $("prev").addEventListener("click", () => setPly(state.ply - 1));
-  $("next").addEventListener("click", () => setPly(state.ply + 1));
-  $("board").addEventListener("keydown", (ev) => {
-    if (state.game < 0) return;
-    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[ev.key];
-    const jump = { Home: 0, End: Infinity }[ev.key];
-    if (step === undefined && jump === undefined) return;
-    ev.preventDefault();
-    setPly(step === undefined ? (jump === Infinity ? 1e6 : 0) : state.ply + step);
-  });
+  hl("6");
+  if (!canVerify()) return;
+  const game = await sha256hex(SAMPLE_ID);
+  $("sGame").textContent = game.slice(0, 16) + "…";
+  $("sGame").dataset.tip = `SHA-256 of the Game ID: <code>${game}</code>`;
+  $("sGame").tabIndex = 0;
+  if (state.words) $("sCode").textContent = logCode(game, state.words);
+  const entry = `{"game":"${game}","timeControl":{"kind":"correspondence","days":3},"moves":[${SAMPLE.map((r) => `"${r[0]}"`).join(",")}],"days":[${days.join(",")}],"endDay":${days.at(-1)},"ending":"final-move","result":"1-0"}`;
+  const h = await sha256hex(entry);
+  $("sJson").innerHTML = `${esc(entry)}<br><br>entry hash <b>${h.slice(0, 16)}…</b>`;
 }
 
 async function main() {
-  wire();
-  clearReplay();
+  tips($("tip"));
+  const about = panel({ button: $("what"), panel: $("about"), scrim: $("scrim"), close: $("close") });
+  ui.viewer = viewer({ board: $("board"), slider: $("slider"), prev: $("prev"), next: $("next"), status: $("status"), moves: $("moves") });
+  const params = new URLSearchParams(location.search);
+  if (params.get("about") === "1") about.set(true);
   getJson("/health")
     .then((h) => {
       const sha = typeof h.commit === "string" && /^[0-9a-f]{7,40}$/.test(h.commit) ? h.commit : null;
       $("commit").innerHTML = sha ? `<a href="${REPO}/commit/${sha}">${sha.slice(0, 7)}</a>` : esc(h.commit ?? "unknown");
     })
     .catch(() => ($("commit").textContent = "unavailable"));
+  state.words = await loadWords();
+  if (!state.words) {
+    $("wlnote").hidden = false;
+    $("code").disabled = true;
+  }
+  sample();
   try {
     state.log = await getJson("/v2/log");
   } catch (err) {
-    $("yTitle").textContent = "The latest day";
-    $("yNote").textContent = logFailure(err);
-    $("calNote").textContent = logFailure(err);
-    $("dayTitle").textContent = "No day to show";
+    $("note").textContent = logFailure(err);
     return;
   }
-  const head = latestHeading(state.log);
-  $("yTitle").textContent = head.title;
-  showCalendar();
-  if (!state.log.days.length) {
-    $("yNote").textContent = head.note;
-    $("dayTitle").textContent = "No sealed day yet";
-    $("games").innerHTML = `<p class="note">When the first day is sealed, its Games are listed here.</p>`;
+  const { log } = state;
+  if (!log.days.length) {
+    $("note").textContent = latestHeading(log).note;
     return;
   }
-  const latest = state.log.days[state.log.days.length - 1].day;
+  $("note").hidden = true;
+  wireFinders();
+  $("finders").hidden = false;
+  ui.cal = calendar($("cal"), log.days, { onPick: (d) => showDay(d) });
+  $("chainrow").hidden = false;
+  ui.chain = chainRow($("mini"), log.days);
+  const runCheck = wireCheck();
+  const latest = log.days[log.days.length - 1].day;
+  const total = log.days.reduce((s, d) => s + d.count, 0);
+  const allTime = [
+    [String(total), "Games, all time", logStart(log)],
+    [String(log.days.length), log.days.length === 1 ? "day sealed" : "days sealed", "Each UTC day is sealed at 00:05 UTC the next day"],
+  ];
+  strip($("strip"), [allTime], log.days);
   const link = readHash(location.hash);
-  const day = state.log.days.some((d) => d.day === link.day) ? link.day : latest;
+  showDay(log.days.some((d) => d.day === link.day) ? link.day : latest, link.game);
   try {
-    showLatest(await loadDay(latest));
-  } catch (err) {
-    $("yNote").textContent = `The latest day could not be read: ${err.message}.`;
+    const f = dayFigures((await loadDay(latest)).entries);
+    const head = latestHeading(log);
+    const when = head.title.startsWith("Yesterday") ? "yesterday" : `on ${dayLabel(latest, { short: true })}`;
+    strip($("strip"), [figureList(f, when), allTime], log.days);
+  } catch {
+    // The strip keeps the all-time figures; the day's list says why the day could not be read.
   }
-  showDay(day, link.game);
+  if (params.get("q")) {
+    $("q").value = params.get("q");
+    $("q").dispatchEvent(new Event("input"));
+  } else if (params.get("code")) {
+    $("code").value = params.get("code");
+    $("code").dispatchEvent(new Event("input"));
+  }
+  if (params.get("check") === "1") runCheck();
 }
 
 if (typeof document !== "undefined") main();
