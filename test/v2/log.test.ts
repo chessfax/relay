@@ -3,29 +3,29 @@
 // GET endpoints, and which Games enter it.
 import { createScheduledController, env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import vectorFile from "../../../protocol/vectors/log-entry.json?raw";
 import worker from "../../src/index";
 import { GENESIS, PublicLog, canonicalDay, canonicalEntry, dayNumbers, type LogEntry } from "../../src/log";
 import { sha256Hex } from "../../src/secrets";
 import { append, call, play, start, stub } from "../helpers";
 import { append2, events2, meta, play2, publicLog, publishNow, resetLog, start2, utc } from "./helpers";
 
-// The spec's test vector: gameId "a" x 64, three Moves on days 1, 1 and 2, Black resigns on day 3.
-const VECTOR_GAME = "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb";
-const VECTOR: LogEntry = {
-  game: VECTOR_GAME,
-  timeControl: { kind: "correspondence", days: 3 },
-  moves: ["e2e4", "e7e5", "d1h5"],
-  days: [1, 1, 2],
-  endDay: 3,
-  ending: "resignation",
-  result: "1-0",
+// The spec's test vector, from protocol/vectors/log-entry.json (PV42): gameId "a" x 64, three Moves on
+// days 1, 1 and 2, Black resigns on day 3; then the day that holds it and an empty day after it.
+const SPEC = JSON.parse(vectorFile) as {
+  gameId: string;
+  entry: LogEntry;
+  canonical: string;
+  h: string;
+  days: { day: string; prev: string; entries: string[]; canonical: string; fingerprint: string }[];
 };
-const VECTOR_JSON =
-  '{"game":"ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb","timeControl":{"kind":"correspondence","days":3},"moves":["e2e4","e7e5","d1h5"],"days":[1,1,2],"endDay":3,"ending":"resignation","result":"1-0"}';
-const VECTOR_H = "f7b3d7728729b22f8d8fa2ec956a5a47292e9bfd868a2c6dc449b8073841df14";
-const DAY_1_FINGERPRINT = "dc7696ad4439fdef27da087225cf1d75edd0e3996db986ff05ae687f59669ad6";
+const VECTOR_GAME = SPEC.entry.game;
+const VECTOR: LogEntry = SPEC.entry;
+const VECTOR_JSON = SPEC.canonical;
+const VECTOR_H = SPEC.h;
+const DAY_1_FINGERPRINT = SPEC.days[0]!.fingerprint;
 /** sha256 of {"day":"2026-12-06","prev":"dc76…9ad6","entries":[]}. */
-const DAY_2_FINGERPRINT = "e50652efefa24c781e9be7858ee183204c3126bf2309c72bc9b893d91237e4d5";
+const DAY_2_FINGERPRINT = SPEC.days[1]!.fingerprint;
 
 const setFirst = (day: string) =>
   runInDurableObject(publicLog(), (_i, state) => state.storage.sql.exec("INSERT OR REPLACE INTO log_meta (key, value) VALUES ('first', ?)", day));
@@ -45,12 +45,18 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("canonical JSON", () => {
   it("matches the spec's test vector, byte for byte and hash for hash", async () => {
-    expect(await sha256Hex("a".repeat(64))).toBe(VECTOR_GAME);
+    expect(SPEC.gameId).toBe("a".repeat(64));
+    expect(VECTOR_H).toBe("f7b3d7728729b22f8d8fa2ec956a5a47292e9bfd868a2c6dc449b8073841df14");
+    expect(await sha256Hex(SPEC.gameId)).toBe(VECTOR_GAME);
     expect(canonicalEntry(VECTOR)).toBe(VECTOR_JSON);
     expect(await sha256Hex(canonicalEntry(VECTOR))).toBe(VECTOR_H);
-    const record = canonicalDay({ day: "2026-12-05", prev: GENESIS, entries: [VECTOR_H] });
-    expect(record).toBe(`{"day":"2026-12-05","prev":"${"0".repeat(64)}","entries":["${VECTOR_H}"]}`);
-    expect(await sha256Hex(record)).toBe(DAY_1_FINGERPRINT);
+    expect(SPEC.days[0]!.prev).toBe(GENESIS);
+    for (const { day, prev, entries, canonical, fingerprint } of SPEC.days) {
+      const record = canonicalDay({ day, prev, entries });
+      expect(record, day).toBe(canonical);
+      expect(await sha256Hex(record), day).toBe(fingerprint);
+    }
+    expect(SPEC.days[1]!.prev).toBe(DAY_1_FINGERPRINT);
   });
 
   it("writes keys in the canonical order whatever order the fields arrive in", () => {

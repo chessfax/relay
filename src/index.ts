@@ -1,12 +1,13 @@
 // The Relay's Worker: routes docs/protocol.md onto one CorrespondenceGame Durable Object per Game,
-// and in v2 onto the singleton Matchmaker and PublicLog; its crons feed the Heartbeat and seal the
-// Public Log. It hashes every secret before handing it on, so a Durable Object never sees a seat
+// and in v2 onto the community's Matchmaker and PublicLog (src/community.ts: one community today, the
+// Commons); its crons feed the Heartbeat and seal the Public Log. It hashes every secret before handing it on, so a Durable Object never sees a seat
 // secret or an open invite in the clear. (A rematchOffer's join token is the exception: it is a Game
 // Event, kept in the old Game's log so the other Seat can read it.) The creator's seat secret is made
 // here, except for a Contact Invite; the joining Seat's is the phone's own, sent with the redeem or
 // join, so a retry is idempotent (W9).
 
 import { recordEvent, recordRequest, type RequestMajor, type RouteName } from "./analytics";
+import { COMMUNITIES, community, matchmakerOf, publicLogOf } from "./community";
 import { CorrespondenceGame, MAJOR_HEADER, respond } from "./game";
 import { Heartbeat } from "./heartbeat";
 import { PublicLog, utcDay } from "./log";
@@ -125,19 +126,27 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
-/** Every 5 minutes: a beat, and the Public Log's first day if it has none yet (PV31). */
+/**
+ * Every 5 minutes: a beat, and each community's Public Log's first day if it has none yet (PV31). The
+ * Heartbeat is one for every community.
+ */
 async function heartbeat(env: Env, now: number): Promise<void> {
-  await Promise.all([env.HEARTBEAT.getByName("heartbeat").beat(now), env.PUBLIC_LOG.getByName("log").open(now)]);
+  await Promise.all([env.HEARTBEAT.getByName("heartbeat").beat(now), ...COMMUNITIES.map((c) => publicLogOf(env, c).open(now))]);
 }
 
-/** 00:05 UTC: seal the Public Log up to yesterday, and write yesterday's Matchmaker summary. */
+/** 00:05 UTC: seal each community's Public Log up to yesterday, and write yesterday's Matchmaker summary. */
 async function daily(env: Env, now: number): Promise<void> {
-  const [sealed, summary] = await Promise.allSettled([
-    env.PUBLIC_LOG.getByName("log").seal(now),
-    env.MATCHMAKER.getByName("matchmaker").summarize(utcDay(now - DAY_MS)),
-  ]);
-  if (sealed.status === "fulfilled") for (const _ of sealed.value) recordEvent(env, "log_day_sealed");
-  for (const settled of [sealed, summary]) if (settled.status === "rejected") throw settled.reason;
+  const settled = await Promise.all(
+    COMMUNITIES.map(async (c) => {
+      const [sealed, summary] = await Promise.allSettled([
+        publicLogOf(env, c).seal(now),
+        matchmakerOf(env, c).summarize(utcDay(now - DAY_MS)),
+      ]);
+      if (sealed.status === "fulfilled") for (const _ of sealed.value) recordEvent(env, "log_day_sealed");
+      return [sealed, summary];
+    }),
+  );
+  for (const each of settled.flat()) if (each.status === "rejected") throw each.reason;
 }
 
 async function route(request: Request, env: Env, counted: Counted): Promise<Response> {
@@ -361,14 +370,14 @@ async function sync(request: Request, env: Env, major: number): Promise<Response
 
 // ---- v2: Find an opponent -------------------------------------------------------------------
 
-const matchmaker = (env: Env) => env.MATCHMAKER.getByName("matchmaker");
+const matchmaker = (env: Env, request: Request) => matchmakerOf(env, community(request.url));
 
 async function openTicket(request: Request, env: Env, major: number): Promise<Response> {
   const refused = await limited(request, env.MATCH_LIMITER, env.MATCH_WIDE_LIMITER, "matchmaking requests");
   if (refused) return refused;
   const req = parseMatch(await body(request), major);
   const key = clientKey(request.headers.get("CF-Connecting-IP"));
-  const reply: Reply = await matchmaker(env).enter(req.v, await sha256Hex(req.seatSecret), req.timeControl, key);
+  const reply: Reply = await matchmaker(env, request).enter(req.v, await sha256Hex(req.seatSecret), req.timeControl, key);
   return respond(reply, reply.status === 429 ? { "Retry-After": "60" } : {});
 }
 
@@ -382,11 +391,11 @@ async function ticketHash(request: Request): Promise<string> {
 }
 
 async function readTicket(request: Request, env: Env): Promise<Response> {
-  return respond(await matchmaker(env).status(await ticketHash(request)));
+  return respond(await matchmaker(env, request).status(await ticketHash(request)));
 }
 
 async function cancelTicket(request: Request, env: Env): Promise<Response> {
-  return respond(await matchmaker(env).cancel(await ticketHash(request)));
+  return respond(await matchmaker(env, request).cancel(await ticketHash(request)));
 }
 
 // ---- v2: Contact Invites ----------------------------------------------------------------------
@@ -423,12 +432,12 @@ async function cancelContactInvite(request: Request, env: Env, major: number, [i
 
 const CACHED = { "Cache-Control": "public, max-age=300" };
 
-async function logIndex(_request: Request, env: Env): Promise<Response> {
-  return respond(ok(await env.PUBLIC_LOG.getByName("log").index()), CACHED);
+async function logIndex(request: Request, env: Env): Promise<Response> {
+  return respond(ok(await publicLogOf(env, community(request.url)).index()), CACHED);
 }
 
-async function logDay(_request: Request, env: Env, _major: number, [day]: string[]): Promise<Response> {
-  const served = /^\d{4}-\d{2}-\d{2}$/.test(day!) ? await env.PUBLIC_LOG.getByName("log").day(day!) : null;
+async function logDay(request: Request, env: Env, _major: number, [day]: string[]): Promise<Response> {
+  const served = /^\d{4}-\d{2}-\d{2}$/.test(day!) ? await publicLogOf(env, community(request.url)).day(day!) : null;
   if (!served) return respond(fail("not_found", `No sealed log day ${day}`));
   return respond(ok(served), CACHED);
 }

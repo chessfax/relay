@@ -11,6 +11,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { recordEvent } from "./analytics";
+import { COMMONS, publicLogOf } from "./community";
 import { GAP_MS, type Grace } from "./heartbeat";
 import { dayNumbers, type LogEntry } from "./log";
 import {
@@ -688,7 +689,9 @@ export class CorrespondenceGame extends DurableObject<Env> {
         ending: meta.ended.reason,
         result: resultOf(meta.ended),
       };
-      acknowledged = await withTimeout(this.env.PUBLIC_LOG.getByName("log").add(entry, meta.endedAt), PUBLISH_TIMEOUT_MS);
+      // Every Game is in the Commons today (src/community.ts); a Game in a tenant would keep its
+      // community in its meta and publish to that community's log.
+      acknowledged = await withTimeout(publicLogOf(this.env, COMMONS).add(entry, meta.endedAt), PUBLISH_TIMEOUT_MS);
     } catch {
       // Not acknowledged: retried from the alarm.
     }
