@@ -98,7 +98,7 @@ export const meta = (gameId: string) =>
   );
 
 export const heartbeat = () => env.HEARTBEAT.getByName("heartbeat");
-export const publicLog = () => env.PUBLIC_LOG.getByName("log");
+export const publicLog = () => env.PUBLIC_LOG.getByName("log-2");
 export const matchmaker = () => env.MATCHMAKER.getByName("matchmaker");
 
 /** Replaces every beat with [beats]. */
@@ -119,7 +119,7 @@ export function steadyBeats(from: number, to: number): number[] {
 /** Empties the Public Log, its first day included. */
 export async function resetLog(): Promise<void> {
   await runInDurableObject(publicLog(), (_i, state) => {
-    for (const table of ["entries", "days", "log_meta"]) state.storage.sql.exec(`DELETE FROM ${table}`);
+    for (const table of ["entries", "days", "nodes", "log_meta"]) state.storage.sql.exec(`DELETE FROM ${table}`);
   });
 }
 

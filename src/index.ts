@@ -93,6 +93,7 @@ const ROUTES: Route[] = [
   },
   { pattern: /^\/log$/, majors: V2, methods: { GET: { name: "log_index", handler: logIndex } } },
   { pattern: /^\/log\/([^/]+)$/, majors: V2, methods: { GET: { name: "log_day", handler: logDay } } },
+  { pattern: /^\/log\/([^/]+)\/([^/]+)$/, majors: V2, methods: { GET: { name: "log_entry", handler: logEntry } } },
 ];
 
 /** What a request is counted as in Analytics Engine; route() fills it in as it routes. */
@@ -440,4 +441,12 @@ async function logDay(request: Request, env: Env, _major: number, [day]: string[
   const served = /^\d{4}-\d{2}-\d{2}$/.test(day!) ? await publicLogOf(env, community(request.url)).day(day!) : null;
   if (!served) return respond(fail("not_found", `No sealed log day ${day}`));
   return respond(ok(served), CACHED);
+}
+
+/** One entry of a sealed day with its inclusion proof (ADR 0007): a link to one Game that proves itself. */
+async function logEntry(request: Request, env: Env, _major: number, [day, h]: string[]): Promise<Response> {
+  const proved =
+    /^\d{4}-\d{2}-\d{2}$/.test(day!) && /^[0-9a-f]{64}$/.test(h!) ? await publicLogOf(env, community(request.url)).entry(day!, h!) : null;
+  if (!proved) return respond(fail("not_found", `No entry ${h} in a sealed log day ${day}`));
+  return respond(ok(proved), CACHED);
 }

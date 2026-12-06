@@ -1,8 +1,10 @@
 // The stress sample (`?sample=huge`): two years of sealed days, built in the browser from a fixed seed,
-// so nothing large ships as a file. Each entry is hashed, each day sorted and chained into Fingerprints
-// as the Relay seals them (log.js canonicalEntry and canonicalDay), so Check verifies it.
+// so nothing large ships as a file. Each entry is hashed, each day sorted, given its Merkle root and
+// chained into Fingerprints as the Relay seals them (log.js canonicalEntry and canonicalDay,
+// merkle.js), so Check verifies it.
 
 import { ZERO, sha256hex, canonicalEntry, canonicalDay, nextDay } from "./log.js";
+import { merkleRoot } from "./merkle.js";
 
 /** Short Games the sample is made of, as [UCI Moves, ending, result]; each is legal to its end. */
 const POOL = [
@@ -79,9 +81,10 @@ export async function hugeSample({ days = 730, last = "2026-12-04", seed = 20261
     for (let j = 0; j < n; j++) made.push(await makeEntry(`${seed}-${day}-${j}`, rnd));
     const entries = await Promise.all(made.map(async (e) => ({ h: await sha256hex(canonicalEntry(e)), ...e })));
     entries.sort((a, b) => (a.h < b.h ? -1 : 1));
-    const fingerprint = await sha256hex(canonicalDay(day, prev, entries.map((e) => e.h)));
-    records[day] = { day, prev, fingerprint, entries };
-    listing.push({ day, count: n, fingerprint });
+    const root = await merkleRoot(entries.map((e) => e.h));
+    const fingerprint = await sha256hex(canonicalDay(day, prev, n, root));
+    records[day] = { day, prev, count: n, root, fingerprint, entries };
+    listing.push({ day, prev, count: n, root, fingerprint });
     prev = fingerprint;
     if (progress && (i % 20 === 19 || i === days - 1)) {
       progress(i + 1, days);

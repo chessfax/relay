@@ -1,10 +1,12 @@
 // v2 section 4: the Public Log. Canonical entries and their hashes against the spec's test vector
-// (checked with `shasum -a 256`), sealing every day in order with empty days and the chain, the two
-// GET endpoints, and which Games enter it.
+// (checked with `shasum -a 256`), sealing every day in order with empty days, Merkle roots and the
+// chain, the three GET endpoints, and which Games enter it. The Merkle algorithm itself is checked
+// against RFC 6962's vectors in merkle.test.ts.
 import { createScheduledController, env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import vectorFile from "../../../protocol/vectors/log-entry.json?raw";
 import worker from "../../src/index";
+import { EMPTY_ROOT, merkleRoot, rootFromProof } from "../../public/merkle.js";
 import { GENESIS, PublicLog, canonicalDay, canonicalEntry, dayNumbers, type LogEntry } from "../../src/log";
 import { sha256Hex } from "../../src/secrets";
 import { append, call, play, start, stub } from "../helpers";
@@ -17,14 +19,14 @@ const SPEC = JSON.parse(vectorFile) as {
   entry: LogEntry;
   canonical: string;
   h: string;
-  days: { day: string; prev: string; entries: string[]; canonical: string; fingerprint: string }[];
+  days: { day: string; prev: string; entries: string[]; count: number; root: string; canonical: string; fingerprint: string }[];
 };
 const VECTOR_GAME = SPEC.entry.game;
 const VECTOR: LogEntry = SPEC.entry;
 const VECTOR_JSON = SPEC.canonical;
 const VECTOR_H = SPEC.h;
 const DAY_1_FINGERPRINT = SPEC.days[0]!.fingerprint;
-/** sha256 of {"day":"2026-12-06","prev":"dc76…9ad6","entries":[]}. */
+/** sha256 of {"day":"2026-12-06","prev":"b355…1307","count":0,"root":"e3b0…b855"}. */
 const DAY_2_FINGERPRINT = SPEC.days[1]!.fingerprint;
 
 const setFirst = (day: string) =>
@@ -51,12 +53,23 @@ describe("canonical JSON", () => {
     expect(canonicalEntry(VECTOR)).toBe(VECTOR_JSON);
     expect(await sha256Hex(canonicalEntry(VECTOR))).toBe(VECTOR_H);
     expect(SPEC.days[0]!.prev).toBe(GENESIS);
-    for (const { day, prev, entries, canonical, fingerprint } of SPEC.days) {
-      const record = canonicalDay({ day, prev, entries });
+    for (const { day, prev, entries, count, root, canonical, fingerprint } of SPEC.days) {
+      expect(count, day).toBe(entries.length);
+      expect(await merkleRoot(entries), day).toBe(root);
+      const record = canonicalDay({ day, prev, count, root });
       expect(record, day).toBe(canonical);
       expect(await sha256Hex(record), day).toBe(fingerprint);
     }
     expect(SPEC.days[1]!.prev).toBe(DAY_1_FINGERPRINT);
+    // One entry: the root is its leaf hash, SHA-256(0x00 || h). No entries: SHA-256 of no bytes.
+    expect(SPEC.days[0]!.root).toBe("a7e264f802a5ce5a54ea880590e79c8e9ae76ef015b8fa8d0a84f4ac58216577");
+    expect(SPEC.days[1]!.root).toBe(EMPTY_ROOT);
+    expect(DAY_1_FINGERPRINT).toBe("b355e4796ad451b7ab4219202db9f033da6069ce4d2d3d2b6e8a7eff4a801307");
+  });
+
+  it("writes a day record's keys in the canonical order", () => {
+    const shuffled = { root: EMPTY_ROOT, count: 0, prev: DAY_1_FINGERPRINT, day: "2026-12-06" };
+    expect(canonicalDay(shuffled)).toBe(SPEC.days[1]!.canonical);
   });
 
   it("writes keys in the canonical order whatever order the fields arrive in", () => {
@@ -84,15 +97,16 @@ describe("sealing", () => {
       first: "2026-12-05",
       latest: "2026-12-06",
       days: [
-        { day: "2026-12-05", count: 1, fingerprint: DAY_1_FINGERPRINT },
-        { day: "2026-12-06", count: 0, fingerprint: DAY_2_FINGERPRINT },
+        { day: "2026-12-05", prev: GENESIS, count: 1, root: SPEC.days[0]!.root, fingerprint: DAY_1_FINGERPRINT },
+        { day: "2026-12-06", prev: DAY_1_FINGERPRINT, count: 0, root: EMPTY_ROOT, fingerprint: DAY_2_FINGERPRINT },
       ],
     });
     const day1 = await call("GET", "/v2/log/2026-12-05");
     expect(day1.headers.get("Cache-Control")).toBe("public, max-age=300");
-    expect(day1.json).toEqual({ day: "2026-12-05", prev: GENESIS, fingerprint: DAY_1_FINGERPRINT, entries: [{ h: VECTOR_H, ...VECTOR }] });
+    expect(day1.json).toEqual({ day: "2026-12-05", prev: GENESIS, count: 1, root: SPEC.days[0]!.root, fingerprint: DAY_1_FINGERPRINT, entries: [{ h: VECTOR_H, ...VECTOR }] });
+    expect(Object.keys(day1.json)).toEqual(["day", "prev", "count", "root", "fingerprint", "entries"]);
     expect(Object.keys(day1.json.entries[0])).toEqual(["h", "game", "timeControl", "moves", "days", "endDay", "ending", "result"]);
-    expect((await call("GET", "/v2/log/2026-12-06")).json).toEqual({ day: "2026-12-06", prev: DAY_1_FINGERPRINT, fingerprint: DAY_2_FINGERPRINT, entries: [] });
+    expect((await call("GET", "/v2/log/2026-12-06")).json).toEqual({ day: "2026-12-06", prev: DAY_1_FINGERPRINT, count: 0, root: EMPTY_ROOT, fingerprint: DAY_2_FINGERPRINT, entries: [] });
 
     // A later non-empty day: two entries, sorted by hash, chained to the empty day.
     const second = { ...VECTOR, game: "b".repeat(64) };
@@ -103,9 +117,12 @@ describe("sealing", () => {
     expect(await publicLog().seal(utc("2026-12-07T00:06:00Z"))).toEqual([]);
     expect(await publicLog().seal(utc("2026-12-08T00:05:00Z"))).toEqual(["2026-12-07"]);
     const hashes = (await Promise.all([second, third].map((e) => sha256Hex(canonicalEntry(e))))).sort();
-    const record = canonicalDay({ day: "2026-12-07", prev: DAY_2_FINGERPRINT, entries: hashes });
+    const root = await merkleRoot(hashes);
+    const record = canonicalDay({ day: "2026-12-07", prev: DAY_2_FINGERPRINT, count: 2, root });
     const day3 = await call("GET", "/v2/log/2026-12-07");
     expect(day3.json.prev).toBe(DAY_2_FINGERPRINT);
+    expect(day3.json.root).toBe(root);
+    expect(day3.json.count).toBe(2);
     expect(day3.json.fingerprint).toBe(await sha256Hex(record));
     expect(day3.json.entries.map((e: any) => e.h)).toEqual(hashes);
     expect((await call("GET", "/v2/log")).json.latest).toBe("2026-12-07");
@@ -166,12 +183,79 @@ describe("the log endpoints", () => {
   it("are GET only", async () => {
     expect((await call("POST", "/v2/log", { body: {} })).json.error.code).toBe("method_not_allowed");
     expect((await call("DELETE", "/v2/log/2026-12-05")).json.error.code).toBe("method_not_allowed");
+    expect((await call("POST", `/v2/log/2026-12-05/${VECTOR_H}`, { body: {} })).json.error.code).toBe("method_not_allowed");
   });
 
   it("serve an empty log before the first seal, and first null before the first heartbeat", async () => {
     expect((await call("GET", "/v2/log")).json).toEqual({ first: null, latest: null, days: [] });
     await publicLog().open(utc("2026-12-04T10:00:00Z"));
     expect((await call("GET", "/v2/log")).json).toEqual({ first: "2026-12-04", latest: null, days: [] });
+  });
+});
+
+describe("one entry with its inclusion proof", () => {
+  // Five entries on 2026-12-07, so that proofs have more than one step and differ by position.
+  const five = ["b", "c", "d", "e", "f"].map((c) => ({ ...VECTOR, game: c.repeat(64) }));
+
+  async function sealFive(): Promise<string[]> {
+    await setFirst("2026-12-07");
+    for (const e of five) await publicLog().add(e, utc("2026-12-07T12:00:00Z"));
+    await publicLog().seal(utc("2026-12-08T00:05:00Z"));
+    return (await Promise.all(five.map((e) => sha256Hex(canonicalEntry(e))))).sort();
+  }
+
+  it("serves each entry of a sealed day with a proof that rebuilds the day's root and Fingerprint", async () => {
+    const hashes = await sealFive();
+    const day = (await call("GET", "/v2/log/2026-12-07")).json;
+    for (const [i, h] of hashes.entries()) {
+      const res = await call("GET", `/v2/log/2026-12-07/${h}`);
+      expect(res.status, h).toBe(200);
+      expect(res.headers.get("Cache-Control")).toBe("public, max-age=300");
+      expect(res.headers.get("Access-Control-Allow-Origin")).toBeNull();
+      const { entry, proof, ...rest } = res.json;
+      expect(Object.keys(res.json)).toEqual(["day", "prev", "count", "root", "fingerprint", "i", "proof", "entry"]);
+      expect(rest).toEqual({ day: "2026-12-07", prev: GENESIS, count: 5, root: day.root, fingerprint: day.fingerprint, i });
+      expect(entry).toEqual(day.entries[i]);
+      expect(proof.length).toBe(i === 4 ? 1 : 3);
+      expect(await rootFromProof(h, i, 5, proof)).toBe(day.root);
+      expect(await sha256Hex(canonicalDay({ day: "2026-12-07", prev: GENESIS, count: 5, root: await rootFromProof(h, i, 5, proof) as string }))).toBe(day.fingerprint);
+      expect(await rootFromProof(h, (i + 1) % 5, 5, proof)).not.toBe(day.root);
+    }
+  });
+
+  it("seals a day over rows a seal cut off earlier left in nodes, and serves proofs from the rewritten tree", async () => {
+    // A seal cut off between its writes cannot happen (one transaction), but a stray row must not
+    // stop every later seal if it ever does.
+    await runInDurableObject(publicLog(), (_i, state) => {
+      state.storage.sql.exec("INSERT INTO nodes (day, level, i, hash) VALUES ('2026-12-07', 0, 0, ?)", "f".repeat(64));
+    });
+    const hashes = await sealFive();
+    const day = (await call("GET", "/v2/log/2026-12-07")).json;
+    expect(day.root).toBe(await merkleRoot(hashes));
+    for (const [i, h] of hashes.entries()) {
+      const { proof } = (await call("GET", `/v2/log/2026-12-07/${h}`)).json;
+      expect(await rootFromProof(h, i, 5, proof), h).toBe(day.root);
+    }
+  });
+
+  it("answers 404 not_found with no Cache-Control for an unknown hash, an unsealed day or a malformed path", async () => {
+    const hashes = await sealFive();
+    await publicLog().add({ ...VECTOR, game: "9".repeat(64) }, utc("2026-12-08T12:00:00Z"));
+    const later = await sha256Hex(canonicalEntry({ ...VECTOR, game: "9".repeat(64) }));
+    for (const path of [
+      `/v2/log/2026-12-07/${"0".repeat(64)}`,
+      `/v2/log/2026-12-08/${later}`,
+      `/v2/log/2026-12-08/${hashes[0]}`,
+      `/v2/log/2026-12-06/${hashes[0]}`,
+      `/v2/log/2026-12-07/${hashes[0]!.toUpperCase()}`,
+      `/v2/log/2026-12-07/${hashes[0]!.slice(1)}`,
+      `/v2/log/2026-12-7/${hashes[0]}`,
+    ]) {
+      const res = await call("GET", path);
+      expect(res.status, path).toBe(404);
+      expect(res.json.error.code).toBe("not_found");
+      expect(res.headers.get("Cache-Control")).toBeNull();
+    }
   });
 });
 
@@ -183,8 +267,11 @@ describe("redaction", () => {
     expect(await publicLog().redact(VECTOR_H)).toBe(true);
     expect(await publicLog().redact("0".repeat(64))).toBe(false);
     const day = await call("GET", "/v2/log/2026-12-05");
-    expect(day.json).toEqual({ day: "2026-12-05", prev: GENESIS, fingerprint: DAY_1_FINGERPRINT, entries: [{ h: VECTOR_H, redacted: true }] });
-    expect((await call("GET", "/v2/log")).json.days[0]).toEqual({ day: "2026-12-05", count: 1, fingerprint: DAY_1_FINGERPRINT });
+    expect(day.json).toEqual({ day: "2026-12-05", prev: GENESIS, count: 1, root: SPEC.days[0]!.root, fingerprint: DAY_1_FINGERPRINT, entries: [{ h: VECTOR_H, redacted: true }] });
+    expect((await call("GET", "/v2/log")).json.days[0]).toEqual({ day: "2026-12-05", prev: GENESIS, count: 1, root: SPEC.days[0]!.root, fingerprint: DAY_1_FINGERPRINT });
+    // The entry with its proof still verifies: the proof covers h, which redaction keeps.
+    const one = await call("GET", `/v2/log/2026-12-05/${VECTOR_H}`);
+    expect(one.json).toEqual({ day: "2026-12-05", prev: GENESIS, count: 1, root: SPEC.days[0]!.root, fingerprint: DAY_1_FINGERPRINT, i: 0, proof: [], entry: { h: VECTOR_H, redacted: true } });
   });
 });
 

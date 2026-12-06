@@ -107,7 +107,7 @@
   <p class="json" id="sJson"></p>
 
   <h3>Fingerprints</h3>
-  <p>Just after midnight UTC the Relay seals the day before. A day's Fingerprint is the SHA-256 of its entries' hashes and the day before's Fingerprint. A workflow copies each Fingerprint to the repository's <a href="https://github.com/yarosz/light-chess/tree/log-witness">log-witness branch</a>, so a changed past day would no longer match its copy. Check reads every day and recomputes its Fingerprint in your browser.</p>
+  <p>Just after midnight UTC the Relay seals the day before. A day's Fingerprint is the SHA-256 of its date, the day before's Fingerprint, the number of its entries and the Merkle root of their Entry Hashes. A workflow copies each Fingerprint to the repository's <a href="https://github.com/yarosz/light-chess/tree/log-witness">log-witness branch</a>, so a changed past day would no longer match its copy. Check reads every day and recomputes its Fingerprint in your browser.</p>
 
   <h3>Log codes</h3>
   <p>Chess 0.7.0 and later show a Log code on a finished online Game: three words from the EFF short word list. The words come from the first 40 bits of the entry's game hash, so more than one entry can have the same code; the page lists every match. Each Game's code shows under the board when it is replayed. The word list is served with this page, and finding a Game by its code or its Moves runs in your browser: the Relay does not see what you type.</p>

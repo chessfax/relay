@@ -35,10 +35,11 @@ describe("community(url)", () => {
     expect(COMMUNITIES).toEqual(["commons"]);
   });
 
-  it("keeps the Commons' Durable Object names exactly \"log\" and \"matchmaker\", so no data moves", () => {
-    expect(logName(COMMONS)).toBe("log");
+  it("names the Commons' Public Log \"log-2\" (the log restarted, ADR 0007) and keeps \"matchmaker\", so its data stays", () => {
+    expect(logName(COMMONS)).toBe("log-2");
     expect(matchmakerName(COMMONS)).toBe("matchmaker");
-    expect(publicLogOf(env, COMMONS).id.equals(env.PUBLIC_LOG.idFromName("log"))).toBe(true);
+    expect(publicLogOf(env, COMMONS).id.equals(env.PUBLIC_LOG.idFromName("log-2"))).toBe(true);
+    expect(publicLogOf(env, COMMONS).id.equals(env.PUBLIC_LOG.idFromName("log"))).toBe(false);
     expect(matchmakerOf(env, COMMONS).id.equals(env.MATCHMAKER.idFromName("matchmaker"))).toBe(true);
   });
 });

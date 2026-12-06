@@ -1,8 +1,9 @@
-// The Public Log as the page reads it: canonical JSON, Entry Hashes and Fingerprints recomputed in
-// the browser (docs/protocol.md v2, the Public Log), each Log Entry replayed by the page's own rules,
-// and the figures for one Log Day.
+// The Public Log as the page reads it: canonical JSON, Entry Hashes, Merkle roots and Fingerprints
+// recomputed in the browser (docs/protocol.md v2, the Public Log), each Log Entry replayed by the
+// page's own rules, and the figures for one Log Day.
 
 import { replay, kind, squareName } from "./chess.js";
+import { merkleRoot } from "./merkle.js";
 
 export const ZERO = "0".repeat(64);
 
@@ -31,9 +32,12 @@ export function canonicalEntry(e) {
   });
 }
 
-/** The canonical JSON of a day record, the text its Fingerprint covers: the Entry Hashes in served order. */
-export function canonicalDay(day, prev, hashes) {
-  return JSON.stringify({ day, prev, entries: hashes });
+/**
+ * The canonical JSON of a day record, the text its Fingerprint covers: the day, the Fingerprint of
+ * the day before, the number of entries and the Merkle root of their Entry Hashes (ADR 0007).
+ */
+export function canonicalDay(day, prev, count, root) {
+  return JSON.stringify({ day, prev, count, root });
 }
 
 async function entryMatches(e) {
@@ -46,7 +50,7 @@ async function entryMatches(e) {
 
 /**
  * Checks one served day as scripts/verify-log.mjs does. [listed] is the day's row in `/v2/log`
- * ({day, count, fingerprint}), [before] the Fingerprint of the day before (ZERO for the first day),
+ * ({day, prev, count, root, fingerprint}), [before] the Fingerprint of the day before (ZERO for the first day),
  * [expected] the date this day must have so that no sealed day is missing (expectedDay).
  * Each entry is "verified", "does not match" or "moves not shown" (a redacted entry keeps only its
  * Entry Hash, which the Fingerprint still covers). An entry whose hash is not above the one before it, a
@@ -65,12 +69,21 @@ export async function verifyDay(record, listed, before, expected = record.day) {
       !inOrder[i] ? "does not match" : e.redacted ? "moves not shown" : (await entryMatches(e)) ? "verified" : "does not match",
     ),
   );
-  const computed = await sha256hex(canonicalDay(record.day, record.prev, hashes));
+  // The root and the Fingerprint are rebuilt from the entries served, so a day record whose count or
+  // root does not match its entries does not match. A malformed hash leaves no root.
+  const root = await merkleRoot(hashes).catch(() => null);
+  const computed = await sha256hex(canonicalDay(record.day, record.prev, hashes.length, root));
   const check = {
     entries,
     computed,
+    root: root !== null && root === record.root && record.count === hashes.length,
     fingerprint: computed === record.fingerprint,
-    listed: record.day === listed.day && record.fingerprint === listed.fingerprint,
+    listed:
+      record.day === listed.day &&
+      record.fingerprint === listed.fingerprint &&
+      record.prev === listed.prev &&
+      record.root === listed.root &&
+      record.count === listed.count,
     count: record.entries.length === listed.count,
     order: inOrder.every(Boolean),
     prev: record.prev === before,
@@ -78,7 +91,14 @@ export async function verifyDay(record, listed, before, expected = record.day) {
     expected,
   };
   check.ok =
-    check.fingerprint && check.listed && check.count && check.order && check.prev && check.sequence && !entries.includes("does not match");
+    check.root &&
+    check.fingerprint &&
+    check.listed &&
+    check.count &&
+    check.order &&
+    check.prev &&
+    check.sequence &&
+    !entries.includes("does not match");
   return check;
 }
 

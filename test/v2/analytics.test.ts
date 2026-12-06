@@ -169,8 +169,8 @@ describe("the daily Matchmaker summary", () => {
 
   it("records the sealed days when the summary fails, and writes the summary when sealing fails", async () => {
     const spy = record();
-    await runInDurableObject(env.PUBLIC_LOG.getByName("log"), (_i, state) => {
-      for (const table of ["entries", "days", "log_meta"]) state.storage.sql.exec(`DELETE FROM ${table}`);
+    await runInDurableObject(env.PUBLIC_LOG.getByName("log-2"), (_i, state) => {
+      for (const table of ["entries", "days", "nodes", "log_meta"]) state.storage.sql.exec(`DELETE FROM ${table}`);
       state.storage.sql.exec("INSERT INTO log_meta (key, value) VALUES ('first', '2026-12-05')");
     });
     const daily = (at: string) => worker.scheduled(createScheduledController({ cron: "5 0 * * *", scheduledTime: utc(at) }), env);
@@ -188,8 +188,8 @@ describe("the daily Matchmaker summary", () => {
 
   it("is written beside one log_day_sealed event per day sealed", async () => {
     const spy = record();
-    await runInDurableObject(env.PUBLIC_LOG.getByName("log"), (_i, state) => {
-      for (const table of ["entries", "days", "log_meta"]) state.storage.sql.exec(`DELETE FROM ${table}`);
+    await runInDurableObject(env.PUBLIC_LOG.getByName("log-2"), (_i, state) => {
+      for (const table of ["entries", "days", "nodes", "log_meta"]) state.storage.sql.exec(`DELETE FROM ${table}`);
       state.storage.sql.exec("INSERT INTO log_meta (key, value) VALUES ('first', '2026-12-05')");
     });
     await worker.scheduled(createScheduledController({ cron: "5 0 * * *", scheduledTime: utc("2026-12-08T00:05:00Z") }), env);

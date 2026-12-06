@@ -269,7 +269,7 @@ function dayVerdict(loaded) {
   if (!check) return `${games} &middot; not checked: verification needs HTTPS`;
   const to = (cls, text) => `<button type="button" class="link ${cls}" data-fp="${esc(loaded.day)}">${text}</button>`;
   if (check.ok) return `${games} &middot; ${to("ok-c", "verified")}`;
-  const why = !check.sequence ? `a sealed day is missing: this should be ${esc(check.expected)}` : !check.fingerprint || !check.listed ? "the Fingerprint does not match" : !check.prev ? "it does not match the day before" : !check.order ? "entries are out of order" : !check.count ? "the count does not match" : "an entry does not match";
+  const why = !check.sequence ? `a sealed day is missing: this should be ${esc(check.expected)}` : !check.root ? "the Merkle root does not match its entries" : !check.fingerprint || !check.listed ? "the Fingerprint does not match" : !check.prev ? "it does not match the day before" : !check.order ? "entries are out of order" : !check.count ? "the count does not match" : "an entry does not match";
   return `${games} &middot; ${to("bad-c", "does not match")}: ${why}`;
 }
 

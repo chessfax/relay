@@ -26,6 +26,7 @@ export type RouteName =
   | "contact_invite_cancel"
   | "log_index"
   | "log_day"
+  | "log_entry"
   | "unknown";
 
 export type AnalyticsEvent =

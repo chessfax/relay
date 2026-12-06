@@ -20,13 +20,14 @@ Result. Each Game is pinned to the major it was created with.
 | `src/limits.ts` | The rate-limit keys (an IPv4 address, or an IPv6 /64 and /48) and the plain-HTTP refusal. |
 | `src/game.ts` | `CorrespondenceGame`, one Durable Object per Game: Seats, invite, log, alarm, presence; on v2 the Deadline, `ended` and sending the finished Game to the Public Log. |
 | `src/heartbeat.ts` | `Heartbeat`, a singleton Durable Object: the beats and Outage Grace (`extensionOf`). |
-| `src/log.ts` | `PublicLog`, one Durable Object per community (the Commons' is named `log`): Log Entries, canonical JSON, sealing, the day chain. |
+| `src/log.ts` | `PublicLog`, one Durable Object per community (the Commons' is named `log-2`, ADR 0007): Log Entries, canonical JSON, sealing with a Merkle root per day, the day chain, one entry with its inclusion proof. |
 | `src/matchmaker.ts` | `Matchmaker`, one Durable Object per community (the Commons' is named `matchmaker`): Tickets, pairing, the per-source daily counts. |
 | `src/analytics.ts` | The Analytics Engine data points. |
 | `src/protocol.ts` | Constants, shapes, validation and error codes from the protocol. |
 | `src/secrets.ts` | Seat secrets, join tokens and Invite Codes. |
 | `src/page.ts` | The page's response headers (`PAGE_HEADERS`). |
 | `public/` | The public page, served as Workers static assets (`GET /`), and `_headers`, which gives every file the page's headers. |
+| `public/merkle.js` | A Log Day's Merkle root and inclusion proofs (RFC 6962), the one copy that the page, `src/log.ts` and `scripts/verify-log.mjs` import (`tsconfig.json` sets `allowJs` for it). |
 | `public/favicon.ico` | The page's icon, the header's mark at 32x32, written by `scripts/relay-favicon.py` (`--check` in CI). |
 | `scripts/play-games.mjs` | Plays real v2 Games end to end against a Relay (see below). |
 | `scripts/dev-config.mjs` | Writes the config `npm run dev` runs (see "Renaming the Worker"). |
@@ -54,8 +55,10 @@ history, then a commit in the new repository that moves the scripts and workflow
 A community has its own Public Log (its day chain) and its own Matchmaker pool. The Commons is the
 default community, at https://chessfax.com. A tenant would be a group with its own log, day chain
 and pool at `<name>.chessfax.com`. No tenant exists today: `community(url)` in `src/community.ts`
-returns the Commons for every host, and the Commons keeps the Durable Object names it has always
-had, `log` and `matchmaker`, so no stored data moves. The Heartbeat is one for all communities.
+returns the Commons for every host. The Commons keeps its Matchmaker's Durable Object name,
+`matchmaker`, so no stored data moves; its Public Log is `log-2`, since the log restarted with
+Merkle day records (ADR 0007). The first log, `log`, held no entries and is retired. The Heartbeat
+is one for all communities.
 Every Game is in the Commons; a Game in a tenant would keep its community with it and publish to
 that community's log.
 
@@ -386,7 +389,7 @@ which was not rehearsed.
 
 Redaction is not reachable over HTTP. `PublicLog.redact(h)` drops an entry's fields and keeps its
 Entry Hash, so every Fingerprint still verifies. To run it, the operator deploys a build with a
-one-off route that calls `env.PUBLIC_LOG.getByName("log").redact(h)` behind a Worker secret, calls
+one-off route that calls `env.PUBLIC_LOG.getByName("log-2").redact(h)` behind a Worker secret, calls
 it once, and redeploys without the route. A new protocol
 major must keep the old one served while any live Game is pinned to it (E9): add it to `MAJORS` in
 `src/protocol.ts`, never replace it.
