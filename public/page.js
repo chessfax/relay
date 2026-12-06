@@ -484,7 +484,10 @@ function sampleSwitch(current) {
   const link = (name, label) =>
     name === current ? `<b aria-current="page">${esc(label)}</b>` : `<a href="${esc(sampleHref(location.href, name))}">${esc(label)}</a>`;
   p.innerHTML = "Sample: " + [link(null, "Off"), ...SAMPLES.map((n) => link(n, SAMPLE_LABELS[n]))].join(" / ");
-  document.querySelector(".pagefoot").append(p);
+  const foot = document.querySelector(".pagefoot");
+  // The footer holds only this switch (the credits are in the panel), so it shows only with it.
+  foot.append(p);
+  foot.hidden = false;
 }
 
 async function main() {

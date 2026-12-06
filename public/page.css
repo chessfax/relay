@@ -67,7 +67,7 @@ main { padding: clamp(18px, 3vw, 36px) max(4vw, 16px) 48px; max-width: 1320px; m
 .samplebar a { color: #000; margin-left: 10px; font-weight: 400; }
 body.sample { padding-top: 34px; }
 body.sample .about { top: 34px; }
-.pagefoot .samples { margin-top: 12px; font-size: 12.5px; }
+.pagefoot .samples { font-size: 12.5px; }
 .pagefoot .samples b { color: var(--ink); font-weight: 600; }
 
 .callbl { margin-bottom: 2px; }
