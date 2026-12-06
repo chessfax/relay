@@ -55,7 +55,9 @@ async function makeEntry(id, rnd) {
   const timeControl = live ? { kind: "live", base: 300, increment: 3 } : { kind: "correspondence", days: per };
   let day = 1;
   const days = moves.map((_, k) => (k === 0 || live ? day : (day += rnd() < 0.45 ? Math.ceil(rnd() * Math.min(per, 2)) : 0)));
-  const endDay = live ? 1 : day + (rnd() < 0.5 ? 0 : 1);
+  // A Game that ends on its last Move (checkmate, stalemate) ends that day; others may end a day later.
+  // rnd() is drawn either way, so the sample's other numbers stay as they were.
+  const endDay = live ? 1 : day + (rnd() < 0.5 || ending === "final-move" ? 0 : 1);
   return { game: await sha256hex(`sample-huge-${id}`), timeControl, moves, days, endDay, ending, result };
 }
 

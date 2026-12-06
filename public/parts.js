@@ -6,7 +6,9 @@ import { inCheck, startPosition } from "./chess.js";
 import { boardSvg } from "./board.js";
 
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-export const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+/** [n] with a thousands separator: 25350 as "25,350". */
+export const num = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+export const plural = (n, one, many = one + "s") => `${num(n)} ${n === 1 ? one : many}`;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -19,7 +21,23 @@ export function dayLabel(day, { weekday = false, short = false } = {}) {
 export const utcDay = (date) => date.toISOString().slice(0, 10);
 export const addDays = (day, n) => utcDay(new Date(Date.parse(day + "T00:00:00Z") + n * 86400000));
 
-/* ---------- Hover, focus and tap text: any element with data-tip (our own markup only). ---------- */
+/** Fades a sideways-scrolling row at an edge with more beyond it (classes fl and fr, page.css). */
+export function edgeFade(el) {
+  const set = () => {
+    el.classList.toggle("fl", el.scrollLeft > 1);
+    el.classList.toggle("fr", el.scrollWidth - el.scrollLeft - el.clientWidth > 1);
+  };
+  el.addEventListener("scroll", set, { passive: true });
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(set).observe(el);
+  set();
+  return set;
+}
+
+/*
+ * ---------- Hover and focus text: any element with data-tip (our own markup only). ----------
+ * Mouse and keyboard only: on a touch screen a tooltip stays after the tap and covers what is around it,
+ * so nothing the page needs is said only in one. Rows, days and figures carry none.
+ */
 export function tips(tip) {
   const show = (t, x, y) => {
     tip.innerHTML = t.dataset.tip;
@@ -33,12 +51,14 @@ export function tips(tip) {
     if (t) show(t, e.clientX, e.clientY);
     else tip.hidden = true;
   };
-  document.addEventListener("pointerover", at);
+  document.addEventListener("pointerover", (e) => e.pointerType === "mouse" && at(e));
   document.addEventListener("pointermove", (e) => e.pointerType === "mouse" && at(e));
   document.addEventListener("pointerout", (e) => {
     if (!e.relatedTarget?.closest?.("[data-tip]")) tip.hidden = true;
   });
   document.addEventListener("focusin", (e) => {
+    // Keyboard focus only: a tap focuses too, and its tooltip would stay.
+    if (!e.target.matches?.(":focus-visible")) return;
     const t = e.target.closest?.("[data-tip]");
     if (!t) return;
     const r = t.getBoundingClientRect();
@@ -86,20 +106,20 @@ export function panel({ button, panel: el, scrim, close }) {
 }
 
 /* ---------- The strip: figures in groups, then Games per day. ---------- */
-/** [groups] is a list of lists of [value, label, tip]; [days] the log's listing. */
+/** [groups] is a list of lists of [value, label]; [days] the log's listing, drawn as Games per day. */
 export function strip(el, groups, days) {
-  const fig = ([value, label, tip]) => `<div class="sfig" tabindex="0" data-tip="${esc(tip)}"><b>${esc(value)}</b><span>${esc(label)}</span></div>`;
+  const fig = ([value, label]) => `<div class="sfig"><b>${esc(value)}</b><span>${esc(label)}</span></div>`;
   const max = Math.max(1, ...days.map((d) => d.count));
   // At least 60 slots, the latest day on the right, so a young log does not draw a few wide bars.
   const slots = Math.max(60, days.length), off = slots - days.length;
   const bars = days
     .map((d, i) => {
       const h = (32 * d.count) / max + 0.5;
-      return `<rect x="${(off + i) * 4}" y="${34 - h}" width="3" height="${h}" fill="${i === days.length - 1 ? "#f0f0f0" : "#4a4a4a"}" data-tip="${esc(`${dayLabel(d.day)}: ${plural(d.count, "Game")}`)}"/>`;
+      return `<rect x="${(off + i) * 4}" y="${34 - h}" width="3" height="${h}" fill="${i === days.length - 1 ? "#f0f0f0" : "#4a4a4a"}"/>`;
     })
     .join("");
   const spark = days.length
-    ? `<svg class="spark" viewBox="0 0 ${slots * 4} 34" preserveAspectRatio="none" role="img" aria-label="Games per day" data-tip="${esc(`Games per day, ${dayLabel(days[0].day)} to ${dayLabel(days[days.length - 1].day)}`)}">${bars}</svg>`
+    ? `<svg class="spark" viewBox="0 0 ${slots * 4} 34" preserveAspectRatio="none" role="img" aria-label="${esc(`Games per day, ${dayLabel(days[0].day)} to ${dayLabel(days[days.length - 1].day)}`)}">${bars}</svg>`
     : "";
   el.innerHTML = groups.map((g) => g.map(fig).join("")).join(`<i class="sep"></i>`) + spark;
   el.hidden = false;
@@ -122,8 +142,7 @@ export function calendar(el, days, { onPick, cell = 20 } = {}) {
     const n = counts.get(d) ?? 0;
     const col = Math.floor(i / 7);
     if (d.endsWith("-01") || (d === first && Number(d.slice(8)) < 18)) months[col] = MONTHS[Number(d.slice(5, 7)) - 1] + (d.slice(5, 7) === "01" ? ` ${d.slice(0, 4)}` : "");
-    const tip = `<b>${dayLabel(d, { weekday: true })}</b> &middot; ${plural(n, "Game")}`;
-    cells.push(`<button type="button" data-day="${d}" tabindex="-1" aria-pressed="false" aria-label="${dayLabel(d)}: ${plural(n, "Game")}" data-tip="${esc(tip)}"></button>`);
+    cells.push(`<button type="button" data-day="${d}" tabindex="-1" aria-pressed="false" aria-label="${dayLabel(d)}: ${plural(n, "Game")}"></button>`);
   }
   const cols = Math.ceil(i / 7);
   el.innerHTML =
@@ -150,6 +169,7 @@ export function calendar(el, days, { onPick, cell = 20 } = {}) {
     all[to].focus();
   });
   el.scrollLeft = el.scrollWidth;
+  edgeFade(el);
   return {
     /** Marks [day] as the one shown, or none for null. */
     select(day) {
@@ -178,7 +198,8 @@ const fadeFoot = (el) => el.classList.toggle("more", el.scrollHeight - el.scroll
 const watched = new WeakSet();
 /**
  * [items] are {entry, day, status, code}: a read entry, its Log Day, what this browser found
- * ("verified", "does not match", "moves not shown" or null) and its Log code (or null).
+ * ("verified", "does not match", "moves not shown" or null) and its Log code (or null). The code and
+ * the time control show under the board when a row is picked, not on the row.
  * With [showDay] each row names its day (a search across days).
  */
 export function gameList(el, items, onPick, { showDay = false, empty = "No Games." } = {}) {
@@ -194,19 +215,15 @@ export function gameList(el, items, onPick, { showDay = false, empty = "No Games
   }
   const bad = (s) => (s === "does not match" ? `<small class="wide bad-c">Entry does not match</small>` : "");
   el.innerHTML = items
-    .map(({ entry: e, day, status, code }, i) => {
+    .map(({ entry: e, day, status }, i) => {
       if (e.redacted) {
-        const tip = `Entry <code>${esc(e.h.slice(0, 16))}</code>. Its hash is in the Fingerprint.`;
-        return `<button type="button" disabled data-i="${i}" data-tip="${esc(tip)}"><span class="res">&middot;</span><span class="gone">Moves not shown</span><small>${showDay ? dayLabel(day, { short: true }) : ""}</small>${bad(status)}</button>`;
+        return `<button type="button" disabled data-i="${i}"><span class="res">&middot;</span><span class="gone">Moves not shown</span><small>${showDay ? dayLabel(day, { short: true }) : ""}</small>${bad(status)}</button>`;
       }
-      const tip = [
-        `Entry <code>${esc(e.h.slice(0, 16))}</code>${status === "verified" ? ", verified in this browser" : ""}`,
-        `${esc(e.timeControl)} &middot; ${plural(e.moves.length, "Move")}`,
-        code ? `Log code: ${esc(code)}` : "",
-      ].filter(Boolean).join("<br>");
-      const right = showDay ? dayLabel(day, { short: true }) : e.kind === "correspondence" ? plural(e.endDay, "day") : "";
+      // The Move count tells apart rows that otherwise read the same (same opening, same ending).
+      const when = showDay ? dayLabel(day, { short: true }) : e.kind === "correspondence" ? plural(e.endDay, "day") : "";
+      const right = [plural(e.moves.length, "Move"), when].filter(Boolean).join(" \u00b7 ");
       return (
-        `<button type="button" data-i="${i}" aria-pressed="false" data-tip="${esc(tip)}">` +
+        `<button type="button" data-i="${i}" aria-pressed="false">` +
         `<span class="res">${esc(e.result)}</span><span class="op">${esc(e.opening)}</span><small>${esc(right)}</small>` +
         `<span></span><small class="wide">${esc(e.endingText)}</small>${bad(status)}</button>`
       );
@@ -232,7 +249,7 @@ export function pickFirst(el) {
 /* ---------- The replay, on the Tool's board. ---------- */
 /**
  * Day labels show only for correspondence Games: the log has no timing for any other kind. The
- * caption at the start and at the end carries the Game's Log code, as plain text.
+ * caption at the start and at the end carries the time control and the Game's Log code, labelled.
  */
 export function viewer({ board, slider, prev, next, status, moves }) {
   let cur = null, curCode = null, ply = 0, idle = "Pick a Game to replay it.";
@@ -255,11 +272,11 @@ export function viewer({ board, slider, prev, next, status, moves }) {
     }
     slider.setAttribute("aria-valuetext", ply === 0 ? "Start" : `Move ${Math.ceil(ply / 2)}, ${ply % 2 ? "White" : "Black"}: ${p.san}`);
     const n = plies.length - 1;
-    const code = curCode ? `<span class="code" data-tip="Log code">${esc(curCode)}</span>` : "";
+    const code = curCode ? `<span>Log code <span class="code">${esc(curCode)}</span></span>` : "";
     const stop = cur.game.error ? span(`The replay stops at Move ${cur.game.error.ply}: ${esc(cur.game.error.move)} is not legal here`) : "";
     status.innerHTML =
       ply === n
-        ? span(`<b>${esc(cur.result)}</b>`) + span(esc(cur.endingText) + (cur.mated ? ` on ${cur.mated}` : "")) + (days() ? span(`ended on day ${cur.endDay}`) : "") + code + stop
+        ? span(`<b>${esc(cur.result)}</b>`) + span(esc(cur.endingText) + (cur.mated ? ` on ${cur.mated}` : "")) + (days() ? span(`ended on day ${cur.endDay}`) : "") + span(esc(cur.timeControl)) + code + stop
         : ply === 0
           ? span(esc(cur.opening)) + span(plural(n, "Move")) + span(esc(cur.timeControl)) + code + stop
           : span(`Move ${Math.ceil(ply / 2)}, ${ply % 2 ? "White" : "Black"}: <b>${esc(p.san)}</b>`) + (days() ? span(`day ${cur.days[ply - 1]}`) : "");
@@ -326,19 +343,31 @@ export function viewer({ board, slider, prev, next, status, moves }) {
 }
 
 /* ---------- The Fingerprints row: one chip per sealed day, chained. ---------- */
-/** One tab stop, on the latest day; arrow keys, Home and End move between days. */
-export function chainRow(el, days) {
+/**
+ * One tab stop, on the latest day; arrow keys, Home and End move between days, and a click or Enter
+ * opens the day ([onPick]). Each chip shows its Fingerprint's first 6 characters; the day shown is
+ * outlined, and [line] spells out its Fingerprint and the day before's in full.
+ */
+export function chainRow(el, days, { onPick = () => {}, line = null } = {}) {
   el.innerHTML = days
     .map((d, k) => {
-      const tip = `<b>${esc(dayLabel(d.day))}</b> &middot; ${plural(d.count, "Game")}<br><code>${esc(d.fingerprint)}</code>`;
       const day = esc(d.day);
-      return `${k ? `<i data-link="${day}"></i>` : ""}<div data-day="${day}" tabindex="${k === days.length - 1 ? 0 : -1}" data-tip="${esc(tip)}">${esc(dayLabel(d.day, { short: true }))} <b>${esc(d.fingerprint.slice(0, 6))}</b></div>`;
+      const name = `${dayLabel(d.day)}, ${plural(d.count, "Game")}, Fingerprint ${d.fingerprint}`;
+      return `${k ? `<i data-link="${day}"></i>` : ""}<div data-day="${day}" role="button" tabindex="${k === days.length - 1 ? 0 : -1}" aria-label="${esc(name)}">${esc(dayLabel(d.day, { short: true }))} <b>${esc(d.fingerprint.slice(0, 6))}</b></div>`;
     })
     .join("");
+  el.addEventListener("click", (ev) => {
+    const d = ev.target.closest("div[data-day]");
+    if (d) onPick(d.dataset.day);
+  });
   el.addEventListener("keydown", (ev) => {
     const all = [...el.querySelectorAll("div[data-day]")];
     const at = all.indexOf(ev.target);
     const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[ev.key];
+    if (at >= 0 && (ev.key === "Enter" || ev.key === " ")) {
+      ev.preventDefault();
+      return onPick(all[at].dataset.day);
+    }
     const to = ev.key === "Home" ? 0 : ev.key === "End" ? all.length - 1 : step === undefined ? -1 : at + step;
     if (at < 0 || to < 0 || to >= all.length) return;
     ev.preventDefault();
@@ -347,7 +376,27 @@ export function chainRow(el, days) {
     all[to].focus();
   });
   el.scrollLeft = el.scrollWidth;
+  edgeFade(el);
   return {
+    /** Outlines [day]'s chip as the day shown and writes its Fingerprints in [line]; null for none. */
+    select(day) {
+      const i = days.findIndex((d) => d.day === day);
+      for (const c of el.querySelectorAll("div[data-day]")) c.classList.toggle("sel", c.dataset.day === day);
+      if (!line) return;
+      line.hidden = i < 0;
+      if (i < 0) return;
+      const prev = i ? days[i - 1].fingerprint : "0".repeat(64);
+      line.innerHTML = `${esc(dayLabel(day))}: Fingerprint <code>${esc(days[i].fingerprint)}</code>, day before <code>${esc(prev)}</code>`;
+    },
+    /** Scrolls [day]'s chip into view and focuses it; the line under the row shows its Fingerprint. */
+    show(day) {
+      const chip = el.querySelector(`div[data-day="${day}"]`);
+      if (!chip) return;
+      for (const c of el.querySelectorAll("div[data-day]")) c.tabIndex = c === chip ? 0 : -1;
+      chip.scrollIntoView({ block: "nearest", inline: "center" });
+      chip.focus({ preventScroll: true });
+      line?.scrollIntoView({ block: "nearest" });
+    },
     mark(day, ok) {
       const cls = ok ? "ok" : "bad";
       el.querySelector(`[data-day="${day}"]`)?.classList.add(cls);

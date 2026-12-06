@@ -13,7 +13,7 @@
 <body>
 <div class="samplebar" id="samplebar" role="status" hidden>Sample data, not real Games. <a id="sampleLeave" href="./">Leave the sample</a></div>
 <!-- The page is built from parts (parts.js), each in its own element here: the strip, the calendar,
-     the two finders, a day's Games, the replay, the Fingerprints row and the panel. Removing or
+     the search box, a day's Games, the replay, the Fingerprints row and the panel. Removing or
      moving one element removes or moves its part. -->
 <header class="bar">
   <h1><svg class="mark" viewBox="0 0 2 2" aria-hidden="true"><rect width="2" height="2" fill="#8c8c8c"/><rect width="1" height="1" fill="#d8d8d8"/><rect x="1" y="1" width="1" height="1" fill="#d8d8d8"/></svg>ChessFax <small>Public Log</small></h1>
@@ -28,8 +28,7 @@
       <p class="lbl callbl" id="calLabel" hidden>Days sealed</p>
       <div class="calwrap" id="cal" hidden></div>
       <div id="finders" hidden><div class="finds">
-        <label class="find"><svg viewBox="0 0 16 16" fill="none" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="M11 11l4 4"/></svg><input id="q" placeholder="Find by first Moves" autocomplete="off" spellcheck="false" aria-label="Find Games by their first Moves" data-tip="Runs in your browser. The Relay does not see what you type."></label>
-        <label class="find"><svg viewBox="0 0 16 16" fill="none" stroke-width="1.6" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h8"/></svg><input id="code" placeholder="Log code: three words" autocomplete="off" spellcheck="false" aria-label="Find Games by their Log code" aria-describedby="sugg wlnote" data-tip="Runs in your browser. The Relay does not see what you type."></label>
+        <label class="find"><svg viewBox="0 0 16 16" fill="none" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="M11 11l4 4"/></svg><input id="q" placeholder="First Moves or Log code" autocomplete="off" spellcheck="false" aria-label="Find Games by their first Moves (e4 e5) or their Log code (three words)" aria-describedby="sugg wlnote"></label>
         <div class="sugg" id="sugg" aria-label="Words from the list"></div>
       </div>
       <p class="fcap bad-c" id="wlnote" role="status" hidden>The word list could not be read.</p></div>
@@ -55,6 +54,7 @@
     <span class="res" id="cres" aria-live="polite"></span>
     <button type="button" class="btn ghost" id="check">Check</button>
   </div>
+  <p class="fpline" id="fpline" hidden></p>
 </main>
 
 <footer class="pagefoot">

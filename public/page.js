@@ -2,14 +2,14 @@
 // day it reads, and shows the log through the parts in parts.js. Same origin only.
 //
 // The layout (index.html) is variant F of the mock-ups: the strip, the calendar with a day's Games,
-// the replay, the two finders and the Fingerprints row, with all explanation in the panel. Each part
+// the replay, the search box and the Fingerprints row, with all explanation in the panel. Each part
 // is wired here only if its element is in the page.
 
 import { replay } from "./chess.js";
 import { ZERO, verifyDay, expectedDay, readEntry, dayFigures, sha256hex } from "./log.js";
 import { WORDLIST_FILE, WORDLIST_SHA256, parseWordList, logCode, codeNumber, readCode, suggest } from "./logcode.js";
 import { hugeSample } from "./sample.js";
-import { esc, plural, dayLabel, utcDay, addDays, tips, panel, strip, calendar, gameList, pickFirst, viewer, chainRow } from "./parts.js";
+import { esc, num, plural, dayLabel, utcDay, addDays, tips, panel, strip, calendar, gameList, pickFirst, viewer, chainRow } from "./parts.js";
 
 export { dayLabel };
 const REPO = "https://github.com/yarosz/light-chess";
@@ -72,19 +72,19 @@ export function sampleHref(href, name) {
 }
 
 /**
- * The strip's figures for one day ([when]: "yesterday" or "on 3 Dec"), as [value, label, tip].
- * Days per Game covers correspondence Games only; any other kind of Game is counted, never timed.
+ * The strip's figures for one day ([when]: "yesterday" or "on 3 Dec"), as [value, label]. Days per
+ * Game covers correspondence Games only; any other kind of Game is counted, never timed. The panel
+ * says how each is counted: the strip has no hover text.
  */
 export function figureList(f, when = "yesterday") {
-  const hidden = f.games - f.covered;
   const rows = [
-    [String(f.games), `${f.games === 1 ? "Game" : "Games"} ${when}`, hidden ? `Moves not shown for ${plural(hidden, "entry", "entries")}. The other figures cover ${plural(f.covered, "Game")}.` : "Games that entered the log"],
-    [String(f.moves), `${f.moves === 1 ? "Move" : "Moves"} ${when}`, "Both sides"],
-    [f.daysPerGame === null ? NONE : String(f.daysPerGame), `${f.daysPerGame === 1 ? "day" : "days"} per Game`, "Correspondence Games: the mean of their length in days, first Move to the end"],
-    [f.mateShare === null ? NONE : `${f.mateShare}%`, "by checkmate", "Share of the Games with Moves shown"],
+    [num(f.games), `${f.games === 1 ? "Game" : "Games"} ${when}`],
+    [num(f.moves), `${f.moves === 1 ? "Move" : "Moves"} ${when}`],
+    [f.daysPerGame === null ? NONE : String(f.daysPerGame), `${f.daysPerGame === 1 ? "day" : "days"} per Game`],
+    [f.mateShare === null ? NONE : `${f.mateShare}%`, "by checkmate"],
   ];
   for (const [kind, n] of Object.entries(f.kinds ?? {}).sort()) {
-    if (kind !== "correspondence") rows.push([String(n), `${kind} ${n === 1 ? "Game" : "Games"}`, `Counted, not timed: the log has no timing for ${kind} Games`]);
+    if (kind !== "correspondence") rows.push([num(n), `${kind} ${n === 1 ? "Game" : "Games"}`]);
   }
   return rows;
 }
@@ -123,6 +123,12 @@ const sansOf = (e) => e.game.plies.slice(1).map((p) => p.san.replace(/[+#]$/, ""
 /** The items (of {entry, ...}) whose Game starts with the Moves [prefix]. */
 export const findByMoves = (items, prefix) =>
   items.filter(({ entry: e }) => !e.redacted && prefix.length <= e.moves.length && sansOf(e).slice(0, prefix.length).every((s, i) => s === prefix[i]));
+
+/**
+ * What the search box holds: Moves when it has a digit or castling ("e4", "1. f3", "O-O"), else a
+ * Log code (words from the list, which have no digits). An empty box is neither.
+ */
+export const searchKind = (text) => (!text.trim() ? null : /[0-9]|\bo-o\b/i.test(text) ? "moves" : "code");
 
 /** The items whose entry's `game` gives the Log code number [n]; a redacted entry has none. */
 export const findByCode = (items, n) => items.filter(({ entry: e }) => !e.redacted && codeNumber(e.gameHash) === n);
@@ -223,21 +229,26 @@ function showList(title, count, items, opts = {}) {
   }, opts);
 }
 
-/** The verdict on a day's Fingerprint, short, with the details as its hover text. */
+/**
+ * The verdict on a day's Fingerprint, in words. "verified" and "does not match" go to the day's chip
+ * in the Fingerprints row, which shows the Fingerprint.
+ */
 function dayVerdict(loaded) {
   const { record, check } = loaded;
   const games = plural(record.entries.length, "Game");
-  if (!check) return `${games} &middot; <span tabindex="0" data-tip="Verification needs HTTPS">not checked</span>`;
-  const tip = `Fingerprint <code>${esc(record.fingerprint)}</code><br>Day before <code>${esc(record.prev)}</code>`;
-  if (check.ok) return `${games} &middot; <span class="ok-c" tabindex="0" data-tip="${esc(tip + "<br>Recomputed in this browser")}">verified</span>`;
+  if (!check) return `${games} &middot; not checked: verification needs HTTPS`;
+  const to = (cls, text) => `<button type="button" class="link ${cls}" data-fp="${esc(loaded.day)}">${text}</button>`;
+  if (check.ok) return `${games} &middot; ${to("ok-c", "verified")}`;
   const why = !check.sequence ? `a sealed day is missing: this should be ${esc(check.expected)}` : !check.fingerprint || !check.listed ? "the Fingerprint does not match" : !check.prev ? "it does not match the day before" : !check.order ? "entries are out of order" : !check.count ? "the count does not match" : "an entry does not match";
-  return `${games} &middot; <span class="bad-c" tabindex="0" data-tip="${esc(tip + "<br>" + why)}">does not match</span>`;
+  return `${games} &middot; ${to("bad-c", "does not match")}: ${why}`;
 }
 
 async function showDay(day, gameHash = null) {
   state.day = day;
   ui.cal?.select(day);
-  $("q").value = $("code").value = "";
+  ui.chain?.select(day);
+  $("q").value = "";
+  $("q").classList.remove("bad");
   $("sugg").innerHTML = "";
   showList(dayLabel(day, { weekday: true }), "reading", [], { empty: "" });
   let loaded;
@@ -255,11 +266,15 @@ async function showDay(day, gameHash = null) {
   else if (!pickFirst($("games"))) ui.viewer.clear();
 }
 
-/** Runs [find] over every entry once all days are read; [stale] says when the input has moved on. */
-async function across(title, find, stale, opts = {}) {
+/**
+ * Runs [find] over every entry once all days are read; [stale] says when the input has moved on. The
+ * heading is the number found ("1 Game"), not the typed text, which is in the box already.
+ */
+async function across(find, stale, opts = {}) {
   ui.cal?.select(null);
+  ui.chain?.select(null);
   state.day = null;
-  showList(title, "reading the log", [], { empty: "" });
+  showList("Searching", "reading the log", [], { empty: "" });
   try {
     await loadAll((done, total) => !stale() && ($("dayCount").textContent = `reading the log, ${done} of ${total} days`));
   } catch (err) {
@@ -281,53 +296,66 @@ async function across(title, find, stale, opts = {}) {
   }
   found.reverse();
   const shown = found.slice(0, 100);
-  const count = plural(found.length, "Game") + (found.length > shown.length ? `, the latest ${shown.length} shown` : "");
+  const title = plural(found.length, "Game");
+  const count = found.length > shown.length ? `the latest ${shown.length} shown` : "";
   showList(title, count, shown, { showDay: true, empty: opts.empty ?? "No Games.", at: opts.at });
   if (!pickFirst($("games"))) ui.viewer.clear();
 }
 
-function wireFinders() {
-  const q = $("q"), code = $("code"), sugg = $("sugg");
+/** The one search box: Moves ("e4 e5") or a Log code (three words), told apart by searchKind. */
+function wireSearch() {
+  const q = $("q"), sugg = $("sugg");
   const back = () => state.log.days.length && showDay(state.day ?? state.log.days[state.log.days.length - 1].day);
-  q.addEventListener("input", () => {
-    code.value = "";
-    sugg.innerHTML = "";
-    const text = q.value;
-    const sans = parseSan(text);
-    if (!sans.length) return back();
-    across(sans.join(" "), (items) => findByMoves(items, sans), () => q.value !== text, { empty: "No Game starts with these Moves.", at: sans.length });
-  });
   const suggestFor = (text) => {
     const last = /[a-z-]$/i.test(text) ? text.split(/[^a-z-]+/i).pop() : "";
     const words = state.words ? suggest(last, state.words, 6) : [];
     sugg.innerHTML = words.map((w) => `<button type="button" data-w="${esc(w)}">${esc(w)}</button>`).join("");
   };
-  code.addEventListener("input", () => {
-    q.value = "";
-    const text = code.value;
+  const byMoves = (text) => {
+    const sans = parseSan(text);
+    across((items) => findByMoves(items, sans), () => q.value !== text, { empty: "No Game starts with these Moves.", at: sans.length });
+  };
+  const byCode = (text) => {
     suggestFor(text);
-    if (!state.words) return;
+    if (!state.words) {
+      ui.cal?.select(null);
+      ui.chain?.select(null);
+      ui.viewer.clear();
+      showList("Log code", `<span class="bad-c">the word list could not be read</span>`, [], { empty: "" });
+      return;
+    }
     const read = readCode(text, state.words);
     let typedWhole = /[\s\p{P}]$/u.test(text) ? read.words : read.words.slice(0, -1);
     // A last "yo" may be waiting for its pair: "yo yo" and "yo-yo" read as the list's word yo-yo.
     if (/(^|[^a-z])yo[\s-]+$/i.test(text)) typedWhole = typedWhole.slice(0, -1);
-    code.classList.toggle("bad", typedWhole.some((w) => read.unknown.includes(w)) || read.words.length > 3);
-    if (!text.trim()) return back();
+    q.classList.toggle("bad", typedWhole.some((w) => read.unknown.includes(w)) || read.words.length > 3);
     if (read.n === null) {
       ui.cal?.select(null);
+      ui.chain?.select(null);
       ui.viewer.clear();
-      showList(read.words.join(" ") || "Log code", read.words.length > 3 ? "three words only" : "three words from the list", [], { empty: "" });
+      showList("Log code", read.words.length > 3 ? "three words only" : "three words from the list", [], { empty: "" });
       return;
     }
     const n = read.n;
-    across(read.words.join(" "), (items) => findByCode(items, n), () => code.value !== text, { empty: "No entry has this Log code." });
+    across((items) => findByCode(items, n), () => q.value !== text, { empty: "No entry has this Log code." });
+  };
+  q.addEventListener("input", () => {
+    const text = q.value;
+    const kind = searchKind(text);
+    q.classList.remove("bad");
+    sugg.innerHTML = "";
+    if (!kind) return back();
+    // One letter may start a Move ("N" for Nf3) or a word: wait for the next before changing the view.
+    if (/^\s*[a-z]\s*$/i.test(text)) return;
+    if (kind === "moves") byMoves(text);
+    else byCode(text);
   });
   sugg.addEventListener("click", (ev) => {
     const b = ev.target.closest("button[data-w]");
     if (!b) return;
-    code.value = code.value.replace(/[a-z-]*$/i, "") + b.dataset.w + (readCode(code.value, state.words).words.length < 3 ? " " : "");
-    code.focus();
-    code.dispatchEvent(new Event("input"));
+    q.value = q.value.replace(/[a-z-]*$/i, "") + b.dataset.w + (readCode(q.value, state.words).words.length < 3 ? " " : "");
+    q.focus();
+    q.dispatchEvent(new Event("input"));
   });
 }
 
@@ -443,10 +471,7 @@ async function main() {
     })
     .catch(() => ($("commit").textContent = "unavailable"));
   state.words = await loadWords();
-  if (!state.words) {
-    $("wlnote").hidden = false;
-    $("code").disabled = true;
-  }
+  if (!state.words) $("wlnote").hidden = false;
   sample();
   try {
     state.log = await getJson("/v2/log");
@@ -467,17 +492,23 @@ async function main() {
   } else {
     $("note").hidden = true;
   }
-  wireFinders();
+  wireSearch();
   $("finders").hidden = false;
   ui.cal = calendar($("cal"), log.days, { onPick: (d) => showDay(d) });
   $("calLabel").hidden = false;
   $("chainrow").hidden = false;
-  ui.chain = chainRow($("mini"), log.days);
+  ui.chain = chainRow($("mini"), log.days, { onPick: (d) => showDay(d), line: $("fpline") });
+  // "verified" and "does not match" in a day's heading go to the day's Fingerprint.
+  $("dayCount").addEventListener("click", (ev) => {
+    const b = ev.target.closest("button[data-fp]");
+    if (b) ui.chain.show(b.dataset.fp);
+  });
   const runCheck = wireCheck();
   const latest = log.days[log.days.length - 1].day;
+  // "days", not "days sealed": the owner's label "Days sealed" names the calendar (2026-12-05).
   const allTime = [
-    [String(total), "Games, all time", logStart(log)],
-    [String(log.days.length), log.days.length === 1 ? "day sealed" : "days sealed", "Each UTC day is sealed at 00:05 UTC the next day"],
+    [num(total), "Games, all time"],
+    [num(log.days.length), log.days.length === 1 ? "day" : "days"],
   ];
   const bars = log.days.length >= MIN_BARS ? log.days : [];
   strip($("strip"), [allTime], bars);
@@ -491,12 +522,11 @@ async function main() {
   } catch {
     // The strip keeps the all-time figures; the day's list says why the day could not be read.
   }
-  if (params.get("q")) {
-    $("q").value = params.get("q");
+  // ?q= and the older ?code= both fill the one search box.
+  const asked = params.get("q") || params.get("code");
+  if (asked) {
+    $("q").value = asked;
     $("q").dispatchEvent(new Event("input"));
-  } else if (params.get("code")) {
-    $("code").value = params.get("code");
-    $("code").dispatchEvent(new Event("input"));
   }
   if (params.get("check") === "1") runCheck();
 }
