@@ -8,6 +8,7 @@
 import { replay } from "./chess.js";
 import { ZERO, verifyDay, expectedDay, readEntry, dayFigures, sha256hex } from "./log.js";
 import { WORDLIST_FILE, WORDLIST_SHA256, parseWordList, logCode, codeNumber, readCode, suggest } from "./logcode.js";
+import { hugeSample } from "./sample.js";
 import { esc, plural, dayLabel, utcDay, addDays, tips, panel, strip, calendar, gameList, pickFirst, viewer, chainRow } from "./parts.js";
 
 export { dayLabel };
@@ -30,6 +31,46 @@ export function latestHeading(log, now = new Date()) {
   return { title, note: null };
 }
 
+/** A figure with nothing to count yet. */
+export const NONE = "—";
+
+/** Said above the strip while the log holds no Game, and under the board. */
+export const NO_GAMES = "No Games in the log yet. Each online Game is added after it ends.";
+export const NO_REPLAY = "No Games to replay yet.";
+
+/** The Games-per-day chart waits for this many bars: one bar says nothing. */
+export const MIN_BARS = 2;
+
+/**
+ * Sample data (owner, 2026-12-05): `?sample` (the full sample), `?sample=short`, `=empty` or
+ * `=lone-king` read the log from public/sample/<name>.json, made from the page tests' fixtures
+ * (scripts/relay-page-test.mjs --samples); `?sample=huge` is built here (sample.js). Nothing is
+ * asked of the Relay while a sample is shown. The parameter is unlisted, not secret. A visible
+ * switch shows only on staging and on this machine.
+ */
+export const FILE_SAMPLES = ["full", "short", "empty", "lone-king"];
+export const SAMPLES = [...FILE_SAMPLES, "huge"];
+const SAMPLE_LABELS = { full: "Full", short: "Short", empty: "Empty", "lone-king": "Lone king", huge: "Huge" };
+export const showsSampleSwitch = (hostname) => hostname.startsWith("chessfax-staging.") || hostname === "localhost" || hostname === "127.0.0.1";
+
+/** The sample a query string names: "full" for a bare `?sample`, null for none or an unknown name. */
+export function sampleOf(search) {
+  const params = new URLSearchParams(search);
+  if (!params.has("sample")) return null;
+  const name = params.get("sample") || "full";
+  return SAMPLES.includes(name) ? name : null;
+}
+
+/** This page's address showing sample [name] (bare `?sample` for the full one), or none for null. */
+export function sampleHref(href, name) {
+  const url = new URL(href);
+  url.searchParams.delete("sample");
+  const rest = url.searchParams.toString();
+  const own = name === "full" ? "sample" : name ? `sample=${encodeURIComponent(name)}` : "";
+  const query = [own, rest].filter(Boolean).join("&");
+  return url.pathname + (query ? `?${query}` : "");
+}
+
 /**
  * The strip's figures for one day ([when]: "yesterday" or "on 3 Dec"), as [value, label, tip].
  * Days per Game covers correspondence Games only; any other kind of Game is counted, never timed.
@@ -39,8 +80,8 @@ export function figureList(f, when = "yesterday") {
   const rows = [
     [String(f.games), `${f.games === 1 ? "Game" : "Games"} ${when}`, hidden ? `Moves not shown for ${plural(hidden, "entry", "entries")}. The other figures cover ${plural(f.covered, "Game")}.` : "Games that entered the log"],
     [String(f.moves), `${f.moves === 1 ? "Move" : "Moves"} ${when}`, "Both sides"],
-    [f.daysPerGame === null ? "none" : String(f.daysPerGame), "days per Game", "Correspondence Games: the mean of their length in days, first Move to the end"],
-    [f.mateShare === null ? "none" : `${f.mateShare}%`, "by checkmate", "Share of the Games with Moves shown"],
+    [f.daysPerGame === null ? NONE : String(f.daysPerGame), `${f.daysPerGame === 1 ? "day" : "days"} per Game`, "Correspondence Games: the mean of their length in days, first Move to the end"],
+    [f.mateShare === null ? NONE : `${f.mateShare}%`, "by checkmate", "Share of the Games with Moves shown"],
   ];
   for (const [kind, n] of Object.entries(f.kinds ?? {}).sort()) {
     if (kind !== "correspondence") rows.push([String(n), `${kind} ${n === 1 ? "Game" : "Games"}`, `Counted, not timed: the log has no timing for ${kind} Games`]);
@@ -86,7 +127,17 @@ export const findByMoves = (items, prefix) =>
 /** The items whose entry's `game` gives the Log code number [n]; a redacted entry has none. */
 export const findByCode = (items, n) => items.filter(({ entry: e }) => !e.redacted && codeNumber(e.gameHash) === n);
 
+/** The sample being shown ({log, records}), or null for the Relay's own log. */
+let sampleData = null;
+
 async function getJson(path) {
+  if (sampleData) {
+    // A sample answers the log's paths from its own file and never asks the Relay anything.
+    if (path === "/v2/log") return sampleData.log ?? Promise.reject(Object.assign(new Error(`${path} answered 404`), { status: 404 }));
+    const day = path.match(/^\/v2\/log\/(\d{4}-\d{2}-\d{2})$/)?.[1];
+    if (day && sampleData.records[day]) return structuredClone(sampleData.records[day]);
+    throw Object.assign(new Error(`${path} answered 404`), { status: 404 });
+  }
   const r = await fetch(path, { headers: { accept: "application/json" } });
   if (!r.ok) throw Object.assign(new Error(`${path} answered ${r.status}`), { status: r.status });
   return r.json();
@@ -216,7 +267,19 @@ async function across(title, find, stale, opts = {}) {
     return;
   }
   if (stale()) return;
-  const found = find(allItems()).reverse();
+  // In slices, the browser drawing between them: a search by Moves replays every Game it has not
+  // replayed yet, which over a long log takes seconds.
+  const items = allItems();
+  const found = [];
+  for (let i = 0; i < items.length; i += 1000) {
+    found.push(...find(items.slice(i, i + 1000)));
+    if (items.length > 1000) {
+      $("dayCount").textContent = `searching, ${Math.min(items.length, i + 1000)} of ${items.length} entries`;
+      await new Promise((resolve) => setTimeout(resolve));
+      if (stale()) return;
+    }
+  }
+  found.reverse();
   const shown = found.slice(0, 100);
   const count = plural(found.length, "Game") + (found.length > shown.length ? `, the latest ${shown.length} shown` : "");
   showList(title, count, shown, { showDay: true, empty: opts.empty ?? "No Games.", at: opts.at });
@@ -333,13 +396,47 @@ async function sample() {
   $("sJson").innerHTML = `${esc(entry)}<br><br>entry hash <b>${h.slice(0, 16)}…</b>`;
 }
 
+/** Staging's switch between the samples and the real log, in the footer. Never drawn on production. */
+function sampleSwitch(current) {
+  const p = document.createElement("p");
+  p.className = "samples";
+  p.id = "samples";
+  const link = (name, label) =>
+    name === current ? `<b aria-current="page">${esc(label)}</b>` : `<a href="${esc(sampleHref(location.href, name))}">${esc(label)}</a>`;
+  p.innerHTML = "Sample: " + [link(null, "Off"), ...SAMPLES.map((n) => link(n, SAMPLE_LABELS[n]))].join(" / ");
+  document.querySelector(".pagefoot").append(p);
+}
+
 async function main() {
   tips($("tip"));
   const about = panel({ button: $("what"), panel: $("about"), scrim: $("scrim"), close: $("close") });
   ui.viewer = viewer({ board: $("board"), slider: $("slider"), prev: $("prev"), next: $("next"), status: $("status"), moves: $("moves") });
   const params = new URLSearchParams(location.search);
   if (params.get("about") === "1") about.set(true);
-  getJson("/health")
+  const sampleName = sampleOf(location.search);
+  if (showsSampleSwitch(location.hostname)) sampleSwitch(sampleName);
+  if (sampleName) {
+    try {
+      if (sampleName === "huge") {
+        const note = $("note");
+        note.textContent = "Building the sample…";
+        sampleData = await hugeSample({ progress: (done, total) => (note.textContent = `Building the sample… ${done} of ${total} days`) });
+        note.textContent = "Reading the log.";
+      } else {
+        const r = await fetch(`sample/${sampleName}.json`);
+        if (!r.ok) throw new Error(`the sample answered ${r.status}`);
+        sampleData = await r.json();
+      }
+    } catch (err) {
+      $("note").textContent = `The sample could not be read: ${err.message}.`;
+      return;
+    }
+    $("samplebar").hidden = false;
+    $("sampleLeave").href = sampleHref(location.href, null);
+    document.body.classList.add("sample");
+    $("commit").textContent = "not read (sample data)";
+  }
+  if (!sampleData) getJson("/health")
     .then((h) => {
       const sha = typeof h.commit === "string" && /^[0-9a-f]{7,40}$/.test(h.commit) ? h.commit : null;
       $("commit").innerHTML = sha ? `<a href="${REPO}/commit/${sha}">${sha.slice(0, 7)}</a>` : esc(h.commit ?? "unknown");
@@ -360,29 +457,37 @@ async function main() {
   const { log } = state;
   if (!log.days.length) {
     $("note").textContent = latestHeading(log).note;
+    ui.viewer.idle(NO_REPLAY, true);
     return;
   }
-  $("note").hidden = true;
+  const total = log.days.reduce((s, d) => s + d.count, 0);
+  if (total === 0) {
+    $("note").textContent = NO_GAMES;
+    ui.viewer.idle(NO_REPLAY, true);
+  } else {
+    $("note").hidden = true;
+  }
   wireFinders();
   $("finders").hidden = false;
   ui.cal = calendar($("cal"), log.days, { onPick: (d) => showDay(d) });
+  $("calLabel").hidden = false;
   $("chainrow").hidden = false;
   ui.chain = chainRow($("mini"), log.days);
   const runCheck = wireCheck();
   const latest = log.days[log.days.length - 1].day;
-  const total = log.days.reduce((s, d) => s + d.count, 0);
   const allTime = [
     [String(total), "Games, all time", logStart(log)],
     [String(log.days.length), log.days.length === 1 ? "day sealed" : "days sealed", "Each UTC day is sealed at 00:05 UTC the next day"],
   ];
-  strip($("strip"), [allTime], log.days);
+  const bars = log.days.length >= MIN_BARS ? log.days : [];
+  strip($("strip"), [allTime], bars);
   const link = readHash(location.hash);
   showDay(log.days.some((d) => d.day === link.day) ? link.day : latest, link.game);
   try {
     const f = dayFigures((await loadDay(latest)).entries);
     const head = latestHeading(log);
     const when = head.title.startsWith("Yesterday") ? "yesterday" : `on ${dayLabel(latest, { short: true })}`;
-    strip($("strip"), [figureList(f, when), allTime], log.days);
+    strip($("strip"), [figureList(f, when), allTime], bars);
   } catch {
     // The strip keeps the all-time figures; the day's list says why the day could not be read.
   }

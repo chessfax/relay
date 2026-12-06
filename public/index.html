@@ -11,6 +11,7 @@
 <script type="module" src="page.js"></script>
 </head>
 <body>
+<div class="samplebar" id="samplebar" role="status" hidden>Sample data, not real Games. <a id="sampleLeave" href="./">Leave the sample</a></div>
 <!-- The page is built from parts (parts.js), each in its own element here: the strip, the calendar,
      the two finders, a day's Games, the replay, the Fingerprints row and the panel. Removing or
      moving one element removes or moves its part. -->
@@ -24,6 +25,7 @@
   <div class="strip" id="strip" hidden></div>
   <div class="layout">
     <div>
+      <p class="lbl callbl" id="calLabel" hidden>Days sealed</p>
       <div class="calwrap" id="cal" hidden></div>
       <div id="finders" hidden><div class="finds">
         <label class="find"><svg viewBox="0 0 16 16" fill="none" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="M11 11l4 4"/></svg><input id="q" placeholder="Find by first Moves" autocomplete="off" spellcheck="false" aria-label="Find Games by their first Moves" data-tip="Runs in your browser. The Relay does not see what you type."></label>
@@ -64,10 +66,9 @@
 <aside class="about" id="about" role="dialog" aria-modal="true" aria-label="What is this?" inert>
   <button type="button" class="x" id="close" aria-label="Close">&times;</button>
   <h2>What is this?</h2>
-  <p>This is the public log of ChessFax. Chess is a Tool for the Light Phone III. When two phones play a Game online, the Relay passes each Move from one phone to the other.</p>
-  <p>Chess, the client for the Light Phone III, is a Tool in Light's Tool Library; its source and releases are at <a href="https://github.com/yarosz/light-chess">github.com/yarosz/light-chess</a>.</p>
-  <p>After a Game ends, the Relay adds it to this log: its Moves, how it ended, its Result and its time control. Each Move carries a day number, counted from the first Move. The log has no names, no times of day and no accounts. Each Game ID is replaced by its SHA-256 hash.</p>
-  <p>Every online Game with at least one Move goes into the log, whether the players met through Find an opponent or a shared code. Puzzles and Games against the computer never leave the phone. Games played with protocol 1 (Chess 0.6.2 and older) are not published.</p>
+  <p>ChessFax is a relay and public archive for correspondence chess played on the Light Phone III. When two players start an online game in the LightChess app (<a href="https://github.com/yarosz/light-chess">github.com/yarosz/light-chess</a>), the ChessFax relay passes each move between their phones.</p>
+  <p><a href="https://github.com/yarosz/light-chess">LightChess</a> has no accounts and never sends player names, so there is no identity to hide. When a game ends, the relay waits for the daily UTC seal and publishes an entry containing only the moves, how the game ended, the result, and the time control. To keep timing coarse, exact timestamps are left out in favor of a day number per move (counted from move 1), and the Game ID is replaced with its SHA-256 hash.</p>
+  <p>Every online game with at least one move appears here, whether players matched through <em>Find an opponent</em> or a shared code. Puzzles and games against the computer never enter the log.</p>
 
   <h3>The phones and the Relay</h3>
   <div class="dia">

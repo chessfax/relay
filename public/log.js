@@ -164,11 +164,16 @@ export function timeControlText(tc) {
   return String(tc.kind);
 }
 
-/** A served entry made ready to show: its Game replayed, its ending and opening named. */
+/**
+ * A served entry made ready to show: its Game replayed, its ending and opening named. The replay runs
+ * the first time `game` (or a field read from it) is asked for, then is kept: Check and a search by
+ * Log code never replay, so they stay fast over tens of thousands of entries.
+ */
 export function readEntry(e) {
   if (e.redacted) return { h: e.h, redacted: true };
-  const game = replay(e.moves);
   const tc = e.timeControl;
+  let game = null, opening = null;
+  const played = () => (game ??= replay(e.moves));
   return {
     h: e.h,
     redacted: false,
@@ -178,12 +183,22 @@ export function readEntry(e) {
     endDay: e.endDay,
     ending: e.ending,
     result: RESULTS[e.result] ?? e.result,
-    game,
     kind: tc.kind,
     timeControl: timeControlText(tc),
-    endingText: game.error ? `Move ${game.error.ply} (${game.error.move}) is not legal here` : endingLabel(e.ending, e.result, game),
-    opening: openingOf(game.plies.slice(1).map((p) => p.san)),
-    mated: game.end === "checkmate" && !game.error ? squareName(game.plies[game.plies.length - 1].to) : null,
+    get game() {
+      return played();
+    },
+    get endingText() {
+      const g = played();
+      return g.error ? `Move ${g.error.ply} (${g.error.move}) is not legal here` : endingLabel(e.ending, e.result, g);
+    },
+    get opening() {
+      return (opening ??= openingOf(played().plies.slice(1).map((p) => p.san)));
+    },
+    get mated() {
+      const g = played();
+      return g.end === "checkmate" && !g.error ? squareName(g.plies[g.plies.length - 1].to) : null;
+    },
   };
 }
 

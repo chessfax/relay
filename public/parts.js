@@ -111,8 +111,9 @@ export function calendar(el, days, { onPick, cell = 20 } = {}) {
   const counts = new Map(days.map((d) => [d.day, d.count]));
   const max = Math.max(1, ...days.map((d) => d.count));
   const shade = (n) => (n === 0 ? "#1c1c1c" : `hsl(0 0% ${Math.round(32 + 62 * Math.min(1, n / max))}%)`);
+  // Every sealed day has its square; a long log scrolls sideways, the latest week in view first.
   const last = days[days.length - 1].day;
-  const first = days.length > 182 ? addDays(last, -181) : days[0].day;
+  const first = days[0].day;
   const lead = (new Date(first + "T00:00:00Z").getUTCDay() + 6) % 7;
   const cells = Array.from({ length: lead }, () => `<span class="pad"></span>`);
   const months = [];
@@ -120,7 +121,7 @@ export function calendar(el, days, { onPick, cell = 20 } = {}) {
   for (let d = first; d <= last; d = addDays(d, 1), i++) {
     const n = counts.get(d) ?? 0;
     const col = Math.floor(i / 7);
-    if (d.endsWith("-01") || (d === first && Number(d.slice(8)) < 18)) months[col] = MONTHS[Number(d.slice(5, 7)) - 1];
+    if (d.endsWith("-01") || (d === first && Number(d.slice(8)) < 18)) months[col] = MONTHS[Number(d.slice(5, 7)) - 1] + (d.slice(5, 7) === "01" ? ` ${d.slice(0, 4)}` : "");
     const tip = `<b>${dayLabel(d, { weekday: true })}</b> &middot; ${plural(n, "Game")}`;
     cells.push(`<button type="button" data-day="${d}" tabindex="-1" aria-pressed="false" aria-label="${dayLabel(d)}: ${plural(n, "Game")}" data-tip="${esc(tip)}"></button>`);
   }
@@ -158,6 +159,12 @@ export function calendar(el, days, { onPick, cell = 20 } = {}) {
         b.tabIndex = b.dataset.day === day ? 0 : -1;
       }
       if (!all.some((b) => b.tabIndex === 0) && all.length) all[all.length - 1].tabIndex = 0;
+      // Bring the day shown into the calendar's view when it has scrolled out of it.
+      const on = all.find((b) => b.dataset.day === day);
+      if (on) {
+        const box = el.getBoundingClientRect(), at = on.getBoundingClientRect();
+        if (at.left < box.left + 6 || at.right > box.right - 6) el.scrollLeft += at.left - box.left - box.width / 2;
+      }
     },
     mark(day, ok) {
       el.querySelector(`[data-day="${day}"]`)?.classList.add(ok ? "ok" : "bad");
@@ -166,14 +173,23 @@ export function calendar(el, days, { onPick, cell = 20 } = {}) {
 }
 
 /* ---------- A list of Games. ---------- */
+/** Marks a list with rows below its scrolled view ("more"), so its foot fades instead of cutting a row. */
+const fadeFoot = (el) => el.classList.toggle("more", el.scrollHeight - el.scrollTop - el.clientHeight > 1);
+const watched = new WeakSet();
 /**
  * [items] are {entry, day, status, code}: a read entry, its Log Day, what this browser found
  * ("verified", "does not match", "moves not shown" or null) and its Log code (or null).
  * With [showDay] each row names its day (a search across days).
  */
 export function gameList(el, items, onPick, { showDay = false, empty = "No Games." } = {}) {
+  if (!watched.has(el)) {
+    watched.add(el);
+    el.addEventListener("scroll", () => fadeFoot(el), { passive: true });
+    if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => fadeFoot(el)).observe(el);
+  }
   if (!items.length) {
     el.innerHTML = empty ? `<p class="empty">${esc(empty)}</p>` : "";
+    fadeFoot(el);
     return;
   }
   const bad = (s) => (s === "does not match" ? `<small class="wide bad-c">Entry does not match</small>` : "");
@@ -196,6 +212,8 @@ export function gameList(el, items, onPick, { showDay = false, empty = "No Games
       );
     })
     .join("");
+  el.scrollTop = 0;
+  fadeFoot(el);
   el.onclick = (ev) => {
     const b = ev.target.closest("button[data-i]");
     if (!b || b.disabled) return;
@@ -217,7 +235,7 @@ export function pickFirst(el) {
  * caption at the start and at the end carries the Game's Log code, as plain text.
  */
 export function viewer({ board, slider, prev, next, status, moves }) {
-  let cur = null, curCode = null, ply = 0;
+  let cur = null, curCode = null, ply = 0, idle = "Pick a Game to replay it.";
   const days = () => cur && cur.kind === "correspondence";
   const span = (s) => `<span>${s}</span>`;
   const draw = () => {
@@ -231,7 +249,7 @@ export function viewer({ board, slider, prev, next, status, moves }) {
     prev.disabled = !cur || ply === 0;
     next.disabled = !cur || ply >= plies.length - 1;
     if (!cur) {
-      status.innerHTML = span("Pick a Game to replay it.");
+      status.innerHTML = span(esc(idle));
       moves.innerHTML = "";
       return;
     }
@@ -291,6 +309,12 @@ export function viewer({ board, slider, prev, next, status, moves }) {
       moves.scrollTop = 0;
       ply = at ?? pl.length - 1;
       draw();
+    },
+    /** What the caption says with no Game shown; [none] says the log has no Game to replay. */
+    idle(text, none = false) {
+      idle = text;
+      board.closest(".viewer")?.classList.toggle("none", none);
+      if (!cur) draw();
     },
     clear() {
       cur = null;

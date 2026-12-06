@@ -90,16 +90,43 @@ through to the Worker, which answers `not_found` JSON.
 Because a file never reaches the Worker:
 
 - Its headers come from `public/_headers` (the page's `Content-Security-Policy`, `X-Frame-Options:
-  DENY`, `Referrer-Policy: no-referrer`), which Workers reads and never serves. `page()` in
+  DENY`, `Referrer-Policy: no-referrer`, `Strict-Transport-Security: max-age=31536000` with no
+  `includeSubDomains` and no `preload`; the yarosz.com zone's own Cloudflare HSTS setting, with
+  `includeSubDomains`, also applies to chess-relay.yarosz.com and is not in this repo), which Workers
+  reads and never serves. `page()` in
   `src/index.ts` still sets the same headers (`src/page.ts`) on a file request that does reach the
   Worker, and a test keeps the two equal.
-- Plain HTTP to a file is served, not refused: the 426 (L3) holds for every path that runs the
-  Worker, which is every API path and any path with no file. A file carries no secret.
+- Plain HTTP to a file never reaches the Worker: the 426 (L3) holds for every path that runs the
+  Worker, which is every API path and any path with no file. A file carries no secret, and since
+  2026-12-05 a Cloudflare redirect rule on each zone (dashboard, Rules, both `chessfax.com` and
+  `yarosz.com`; not in this repo) sends plain HTTP for a page path to https with a 301. The rule
+  leaves `/v*` and `/health` alone, so an API path over plain HTTP still gets the Worker's 426, which
+  `relay-smoke.mjs` checks.
 - Analytics Engine counts almost no `page` requests: the route only counts a file the Worker serves.
 - A request other than GET or HEAD to a file (`POST /`, `POST /page.js`) is answered by the assets
   with `405` and an empty body (with the page's headers), not by the Worker's `404 not_found` JSON.
   To a path with no file it is still the Worker's `not_found`.
 - The browser's `/favicon.ico` has no file, so it still runs the Worker (`404 not_found`).
+
+## Sample data on the page
+
+`?sample` shows the page over sample data instead of the Relay's log: `?sample` alone is the full
+sample (70 days, 107 Games), `?sample=short` three days, `?sample=empty` a log with no day sealed,
+`?sample=lone-king` one day with one Game. Those four are `public/sample/<name>.json`, written from
+the page tests' fixtures by `node scripts/relay-page-test.mjs --samples` (CI runs it with `--check`,
+so they can't drift from the fixtures). `?sample=huge` is a stress sample built in the browser from
+a fixed seed (`public/sample.js`): 730 sealed days, about 25,000 Games, each entry hashed and each
+day chained exactly as the Relay seals them, so Check verifies it. On this Mac in headless Chrome it
+builds in about 2 s and uses about 20 MB, and Check over all 730 days takes about 0.2 s. A Log code
+search takes about 0.2 s. The first search by Moves replays every Game, which takes about 4 s (it
+counts along and the page stays responsive); later ones take about 0.2 s, and the heap is then about
+140 MB.
+
+While a sample is shown, a banner says "Sample data, not real Games." with a link back. The page
+asks the Relay nothing (no `/health`, no `/v2/log`). Check runs on the sample's own Fingerprints.
+On staging (a hostname starting `chessfax-staging.`) and on localhost, the footer has a switch
+(Off / Full / Short / Empty / Lone king / Huge). Production draws no link or control: the parameter
+is unlisted, not secret, since anyone can read `page.js`.
 
 ## End-to-end test with the Kotlin client
 
@@ -184,7 +211,9 @@ Cloudflare account that holds the `yarosz.com` and `chessfax.com` zones. First d
 are bound to the Worker separately, outside this repo, so wrangler never creates DNS and
 `wrangler.jsonc` has no `routes`: `chess-relay.yarosz.com` by the maintainer's infrastructure code,
 `chessfax.com` through the Cloudflare API (2026-12-05). Each zone has a WAF rate-limiting rule for
-its host (60 requests per 10 s per IP and data center, then a 10 s block). `workers_dev` is `false`,
+its host (60 requests per 10 s per IP and data center, then a 10 s block), limited to the API paths:
+`/v*` except `/v2/log*`, and `/health`. The page's files and log reads are not limited at the WAF.
+Both rules, and the http to https redirect for page paths, live in the dashboard, not in this repo. `workers_dev` is `false`,
 so the Worker has no address on workers.dev: only the two custom domains.
 
 The first deploy of `chessfax` (and of `chessfax-staging`) is the rename: it runs the v3 transfer
@@ -266,8 +295,12 @@ What the staging rehearsal showed (2026-12-05, `chessfax-staging` from commit 53
 - `DELETE /accounts/{id}/workers/scripts/chess-relay-staging` (no `force`) succeeded once the old
   Worker owned no namespace and had no schedule; the four namespaces stayed, owned by the new one.
 
+Production was moved by this runbook on 2026-12-05 at about 14:00 UTC: `chessfax` deployed from
+d6a0b55, both custom domains moved, and `chess-relay` deleted. Kept for the record and for any later
+rename.
+
 Production runbook (the coordinator runs it; production has two custom domains, staging had none,
-so step 5 was not rehearsed). Run it from `relay/` at a commit on main that has this change, outside
+so step 5 was not rehearsed before production). Run it from `relay/` at a commit on main that has this change, outside
 23:45-00:20 UTC so no daily seal runs twice. `$ACCOUNT` is the account id, `$TOKEN` an API token with
 Workers Scripts Edit (and Workers Routes Edit for step 5); the dashboard does the same where noted.
 
@@ -295,10 +328,12 @@ Workers Scripts Edit (and Workers Routes Edit for step 5); the dashboard does th
    `chessfax.com` and `chess-relay.yarosz.com`; or for each,
    `curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data '{"hostname":"chessfax.com","service":"chessfax","zone_id":"<zone id>"}' "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/workers/domains"`).
    Change the maintainer's infrastructure code to name `chessfax` for `chess-relay.yarosz.com` in the
-   same sitting, or its next run moves the domain back. If Cloudflare refuses because a hostname is
-   attached to `chess-relay`, detach it (`DELETE .../workers/domains/<domain id>`, ids from
-   `GET .../workers/domains`) and attach it at once: the hostname is unserved in between, and a phone
-   retries. `GET .../workers/domains` must list both hostnames with `service` `chessfax`.
+   same sitting, or its next run moves the domain back. A hostname already attached to `chess-relay`
+   is refused unless the PUT's body carries `"override_existing_origin": true`
+   (`{"hostname":"chessfax.com","service":"chessfax","zone_id":"<zone id>","override_existing_origin":true}`),
+   which moves it in one step with no unserved gap; this is how production was moved. Detaching
+   (`DELETE .../workers/domains/<domain id>`) and attaching again also works, but the hostname is
+   unserved in between. `GET .../workers/domains` must list both hostnames with `service` `chessfax`.
 6. After: `curl -s https://chessfax.com/health` and `curl -s https://chess-relay.yarosz.com/health`
    both show the commit; `node ../scripts/relay-smoke.mjs https://chessfax.com --commit <sha>` and the
    same for `https://chess-relay.yarosz.com` pass (never `--full` on production);
