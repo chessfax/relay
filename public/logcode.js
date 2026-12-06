@@ -44,6 +44,33 @@ export function readCode(text, words) {
   return { words: read, n: a * 1296 ** 2 + b * 1296 + c, unknown };
 }
 
+/**
+ * What someone has typed so far, read as the start of a Log code, so the page can list Games while
+ * the code is half typed ("tint" lists every Game whose code starts with "tint"). Reads like
+ * [readCode]; the last piece is the start of a word ("ti") until a separator follows it, and "yo"
+ * stays open after one, waiting for the rest of "yo-yo". Returns {words, unknown,
+ * test}: [test] takes a code's three words and says whether they start this way, and is null when a
+ * piece fits no listed word, there are more than three, or there are none.
+ */
+export function readCodeStart(text, words) {
+  let { words: read } = readCode(text, words);
+  const listed = new Set(words);
+  const ended = /[\s\p{P}\p{S}]$/u.test(text);
+  // "yo-y" and "yo y" are "yo-yo" half typed, not the unlisted word "yo" and another word.
+  const n = read.length;
+  if (!ended && n >= 2 && read[n - 2] === "yo" && "yo".startsWith(read[n - 1])) read = [...read.slice(0, -2), `yo-${read[n - 1]}`];
+  const last = read[read.length - 1];
+  // A separator ends the last word, except after "yo", the first half of the listed "yo-yo".
+  const open = read.length > 0 && (!ended || (!listed.has(last) && words.some((w) => w.startsWith(`${last}-`))));
+  const whole = open ? read.slice(0, -1) : read;
+  const part = open ? read[read.length - 1] : null;
+  const unknown = whole.filter((w) => !listed.has(w));
+  if (part !== null && !words.some((w) => w.startsWith(part))) unknown.push(part);
+  // Nothing typed but separators ("-", "?") is no start at all.
+  const test = read.length === 0 || read.length > 3 || unknown.length ? null : (code) => whole.every((w, i) => code[i] === w) && (part === null || code[whole.length].startsWith(part));
+  return { words: read, unknown, test };
+}
+
 /** The words of the list that start with [prefix], at most [limit] of them. */
 export function suggest(prefix, words, limit = 8) {
   if (!prefix) return [];

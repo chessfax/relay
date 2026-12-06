@@ -7,7 +7,7 @@
 
 import { replay } from "./chess.js";
 import { ZERO, verifyDay, expectedDay, readEntry, dayFigures, sha256hex } from "./log.js";
-import { WORDLIST_FILE, WORDLIST_SHA256, parseWordList, logCode, codeNumber, readCode, suggest } from "./logcode.js";
+import { WORDLIST_FILE, WORDLIST_SHA256, parseWordList, logCode, codeNumber, digits, readCode, readCodeStart, suggest } from "./logcode.js";
 import { hugeSample } from "./sample.js";
 import { esc, num, plural, dayLabel, utcDay, addDays, tips, panel, strip, calendar, gameList, pickFirst, viewer, chainRow } from "./parts.js";
 
@@ -118,11 +118,40 @@ export const dayFailure = (err) => `could not be read: ${err.message}. ${GAMES_S
 export const parseSan = (text) =>
   text.replace(/\d+\.(\.\.)?/g, " ").split(/\s+/).map((s) => s.replace(/[+#!?]+$/, "")).filter(Boolean);
 
-const sansOf = (e) => e.game.plies.slice(1).map((p) => p.san.replace(/[+#]$/, ""));
+/**
+ * The SAN of a Game's first [k] Moves, without check marks. Read from a replay of those k Moves only,
+ * kept by their UCI: Games share openings, so a search over 100,000 Games replays a few thousand
+ * short openings instead of every whole Game (decision log PV46).
+ */
+const openings = new Map();
+const OPENING_PLIES = 8;
+const sansOf = (e, k) => {
+  const read = () => replay(e.moves.slice(0, k)).plies.slice(1).map((p) => p.san.replace(/[+#]$/, ""));
+  // Only short openings are kept: past 8 plies (4 Moves) almost every Game's start is its own, and a
+  // cache of them would grow with the log and never be hit again.
+  if (k > OPENING_PLIES) return read();
+  const key = e.moves.slice(0, k).join(" ");
+  let sans = openings.get(key);
+  if (!sans) {
+    if (openings.size > 100000) openings.clear();
+    openings.set(key, (sans = read()));
+  }
+  return sans;
+};
+
+/**
+ * One word with no digit ("e", "n", "tin") may be the start of a first Move as well as of a Log code;
+ * returns it lowercased when it could be a Move's start (a pawn's file, a piece, a capture), else null.
+ */
+export const moveStart = (text) => (/^\s*([a-h]x?[a-h]?|[kqrbn]x?[a-h]?)\s*$/i.test(text) ? text.trim().toLowerCase() : null);
+
+/** The items whose first Move, read without case, starts with [start] ("n" finds Nf3 and Nc3). */
+export const findByMoveStart = (items, start) =>
+  items.filter(({ entry: e }) => !e.redacted && e.moves.length > 0 && sansOf(e, 1)[0]?.toLowerCase().startsWith(start));
 
 /** The items (of {entry, ...}) whose Game starts with the Moves [prefix]. */
 export const findByMoves = (items, prefix) =>
-  items.filter(({ entry: e }) => !e.redacted && prefix.length <= e.moves.length && sansOf(e).slice(0, prefix.length).every((s, i) => s === prefix[i]));
+  items.filter(({ entry: e }) => !e.redacted && prefix.length <= e.moves.length && ((sans) => sans.length === prefix.length && sans.every((s, i) => s === prefix[i]))(sansOf(e, prefix.length)));
 
 /**
  * What the search box holds: Moves when it has a digit or castling ("e4", "1. f3", "O-O"), else a
@@ -130,8 +159,9 @@ export const findByMoves = (items, prefix) =>
  */
 export const searchKind = (text) => (!text.trim() ? null : /[0-9]|\bo-o\b/i.test(text) ? "moves" : "code");
 
-/** The items whose entry's `game` gives the Log code number [n]; a redacted entry has none. */
-export const findByCode = (items, n) => items.filter(({ entry: e }) => !e.redacted && codeNumber(e.gameHash) === n);
+/** The items whose Log code (as words from [words]) passes [test], from readCodeStart; none redacted. */
+export const findByCodeStart = (items, words, test) =>
+  items.filter(({ entry: e }) => !e.redacted && test(digits(codeNumber(e.gameHash)).map((i) => words[i])));
 
 /** The sample being shown ({log, records}), or null for the Relay's own log. */
 let sampleData = null;
@@ -223,8 +253,8 @@ const allItems = () => state.log.days.flatMap((d) => itemsOf(state.days.get(d.da
 function showList(title, count, items, opts = {}) {
   $("dayName").textContent = title;
   $("dayCount").innerHTML = count;
-  gameList($("games"), items, ({ entry, day, code }) => {
-    ui.viewer.show(entry, opts.at ?? null, code);
+  gameList($("games"), items, ({ entry, day, code, at }) => {
+    ui.viewer.show(entry, at ?? opts.at ?? null, code);
     history.replaceState(null, "", `#${day}/${entry.h.slice(0, 12)}`);
   }, opts);
 }
@@ -286,18 +316,33 @@ async function across(find, stale, opts = {}) {
   // replayed yet, which over a long log takes seconds.
   const items = allItems();
   const found = [];
+  // The browser gets a turn about every 50 ms, not after every slice: each turn costs at least 4 ms.
+  let turn = performance.now();
   for (let i = 0; i < items.length; i += 1000) {
-    found.push(...find(items.slice(i, i + 1000)));
-    if (items.length > 1000) {
-      $("dayCount").textContent = `searching, ${Math.min(items.length, i + 1000)} of ${items.length} entries`;
+    for (const it of find(items.slice(i, i + 1000))) found.push(it);
+    if (i + 1000 < items.length && performance.now() - turn > 50) {
+      $("dayCount").textContent = `searching, ${num(i + 1000)} of ${num(items.length)} entries`;
       await new Promise((resolve) => setTimeout(resolve));
       if (stale()) return;
+      turn = performance.now();
     }
   }
   found.reverse();
-  const shown = found.slice(0, 100);
-  const title = plural(found.length, "Game");
-  const count = found.length > shown.length ? `the latest ${shown.length} shown` : "";
+  // Two kinds of match ("e": first Move e4, or a Log code starting with e) are listed one after the
+  // other, each under its label.
+  // Each group keeps its share of the 100 rows, so a common first Move (e4) cannot hide the codes.
+  const per = opts.groups ? Math.floor(100 / opts.groups.length) : 100;
+  const groups = (opts.groups ?? [null]).map((g) => {
+    const all = g ? found.filter((it) => it.group === g) : found;
+    const more = all.length > per ? `, the latest ${per} shown` : "";
+    const label = g && { text: `${g} \u00b7 ${num(all.length)}${more}`, name: `${g}, ${plural(all.length, "Game")}${more}` };
+    return all.slice(0, per).map((it) => (g ? { ...it, group: label } : it));
+  });
+  const shown = groups.flat();
+  // A Game in both groups (first Move e4, Log code "eagle ...") is counted once in the heading.
+  const games = opts.groups ? new Set(found.map((it) => it.entry.h)).size : found.length;
+  const title = plural(games, "Game");
+  const count = !opts.groups && found.length > shown.length ? `the latest ${shown.length} shown` : "";
   showList(title, count, shown, { showDay: true, empty: opts.empty ?? "No Games.", at: opts.at });
   if (!pickFirst($("games"))) ui.viewer.clear();
 }
@@ -324,29 +369,36 @@ function wireSearch() {
       showList("Log code", `<span class="bad-c">the word list could not be read</span>`, [], { empty: "" });
       return;
     }
-    const read = readCode(text, state.words);
-    let typedWhole = /[\s\p{P}]$/u.test(text) ? read.words : read.words.slice(0, -1);
-    // A last "yo" may be waiting for its pair: "yo yo" and "yo-yo" read as the list's word yo-yo.
-    if (/(^|[^a-z])yo[\s-]+$/i.test(text)) typedWhole = typedWhole.slice(0, -1);
-    q.classList.toggle("bad", typedWhole.some((w) => read.unknown.includes(w)) || read.words.length > 3);
-    if (read.n === null) {
+    // Games are listed from the first letter on, narrowing as more is typed: three whole words name one.
+    const read = readCodeStart(text, state.words);
+    const start = moveStart(text);
+    q.classList.toggle("bad", !read.test && !start);
+    if (start) {
+      const words = state.words, test = read.test;
+      const MOVE = "First Move", CODE = "Log code";
+      across((items) => [
+        ...findByMoveStart(items, start).map((it) => ({ ...it, group: MOVE, at: 1 })),
+        ...(test ? findByCodeStart(items, words, test).map((it) => ({ ...it, group: CODE })) : []),
+      ], () => q.value !== text, { empty: "No Game starts this way.", groups: [MOVE, CODE] });
+      return;
+    }
+    if (!read.test) {
       ui.cal?.select(null);
       ui.chain?.select(null);
       ui.viewer.clear();
-      showList("Log code", read.words.length > 3 ? "three words only" : "three words from the list", [], { empty: "" });
+      showList("Log code", read.words.length > 3 ? "three words only" : `not in the word list: ${esc(read.unknown.join(", "))}`, [], { empty: "" });
       return;
     }
-    const n = read.n;
-    across((items) => findByCode(items, n), () => q.value !== text, { empty: "No entry has this Log code." });
+    const words = state.words;
+    across((items) => findByCodeStart(items, words, read.test), () => q.value !== text, { empty: "No Game has a Log code that starts this way." });
   };
   q.addEventListener("input", () => {
     const text = q.value;
     const kind = searchKind(text);
     q.classList.remove("bad");
     sugg.innerHTML = "";
-    if (!kind) return back();
-    // One letter may start a Move ("N" for Nf3) or a word: wait for the next before changing the view.
-    if (/^\s*[a-z]\s*$/i.test(text)) return;
+    // Only separators ("-", "?") is nothing typed yet.
+    if (!kind || !/[\p{L}\p{N}]/u.test(text)) return back();
     if (kind === "moves") byMoves(text);
     else byCode(text);
   });
@@ -448,7 +500,9 @@ async function main() {
       if (sampleName === "huge") {
         const note = $("note");
         note.textContent = "Building the sample…";
-        sampleData = await hugeSample({ progress: (done, total) => (note.textContent = `Building the sample… ${done} of ${total} days`) });
+        // `&times=4` (about 100,000 Games) or `&times=40` (about 1,000,000): the page at scale.
+        const times = Math.min(40, Math.max(1, Math.floor(Number(new URLSearchParams(location.search).get("times"))) || 1));
+        sampleData = await hugeSample({ times, progress: (done, total) => (note.textContent = `Building the sample… ${done} of ${total} days`) });
         note.textContent = "Reading the log.";
       } else {
         const r = await fetch(`sample/${sampleName}.json`);

@@ -63,10 +63,10 @@ async function makeEntry(id, rnd) {
 
 /**
  * The stress sample as {log, records}, the shapes `/v2/log` and `/v2/log/<day>` serve: [days] sealed
- * days ending on [last], built from [seed]. [progress] hears (days built, days) now and then, between
+ * days ending on [last], built from [seed], each with [times] as many Games (a stress test of size). [progress] hears (days built, days) now and then, between
  * which the browser gets a turn to draw.
  */
-export async function hugeSample({ days = 730, last = "2026-12-04", seed = 20261205, progress = null } = {}) {
+export async function hugeSample({ days = 730, last = "2026-12-04", seed = 20261205, times = 1, progress = null } = {}) {
   const rnd = rng(seed);
   const first = back(last, days - 1);
   const records = {};
@@ -74,7 +74,7 @@ export async function hugeSample({ days = 730, last = "2026-12-04", seed = 20261
   let prev = ZERO;
   let day = first;
   for (let i = 0; i < days; i++, day = nextDay(day)) {
-    const n = gamesOn(i, days, new Date(`${day}T00:00:00Z`).getUTCDay(), rnd);
+    const n = gamesOn(i, days, new Date(`${day}T00:00:00Z`).getUTCDay(), rnd) * times;
     const made = [];
     for (let j = 0; j < n; j++) made.push(await makeEntry(`${seed}-${day}-${j}`, rnd));
     const entries = await Promise.all(made.map(async (e) => ({ h: await sha256hex(canonicalEntry(e)), ...e })));

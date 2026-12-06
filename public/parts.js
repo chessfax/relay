@@ -214,21 +214,29 @@ export function gameList(el, items, onPick, { showDay = false, empty = "No Games
     return;
   }
   const bad = (s) => (s === "does not match" ? `<small class="wide bad-c">Entry does not match</small>` : "");
+  // Items may carry a `group` ({text: "Log code · 3", name: "Log code, 3 Games"}): each group's rows
+  // sit in a labelled group, so a screen reader names it on entering.
   el.innerHTML = items
-    .map(({ entry: e, day, status }, i) => {
-      if (e.redacted) {
-        return `<button type="button" disabled data-i="${i}"><span class="res">&middot;</span><span class="gone">Moves not shown</span><small>${showDay ? dayLabel(day, { short: true }) : ""}</small>${bad(status)}</button>`;
-      }
-      // The Move count tells apart rows that otherwise read the same (same opening, same ending).
-      const when = showDay ? dayLabel(day, { short: true }) : e.kind === "correspondence" ? plural(e.endDay, "day") : "";
-      const right = [plural(e.moves.length, "Move"), when].filter(Boolean).join(" \u00b7 ");
-      return (
-        `<button type="button" data-i="${i}" aria-pressed="false">` +
-        `<span class="res">${esc(e.result)}</span><span class="op">${esc(e.opening)}</span><small>${esc(right)}</small>` +
-        `<span></span><small class="wide">${esc(e.endingText)}</small>${bad(status)}</button>`
-      );
+    .map(({ entry: e, day, status, group }, i) => {
+      const opens = group && (i === 0 || items[i - 1].group !== group);
+      const closes = group && (i === items.length - 1 || items[i + 1].group !== group);
+      const head = opens ? `<div class="grp" role="group" aria-label="${esc(group.name)}"><p class="glbl" aria-hidden="true">${esc(group.text)}</p>` : "";
+      return head + row(e, day, status, i) + (closes ? "</div>" : "");
     })
     .join("");
+  function row(e, day, status, i) {
+    if (e.redacted) {
+      return `<button type="button" disabled data-i="${i}"><span class="res">&middot;</span><span class="gone">Moves not shown</span><small>${showDay ? dayLabel(day, { short: true }) : ""}</small>${bad(status)}</button>`;
+    }
+    // The Move count tells apart rows that otherwise read the same (same opening, same ending).
+    const when = showDay ? dayLabel(day, { short: true }) : e.kind === "correspondence" ? plural(e.endDay, "day") : "";
+    const right = [plural(e.moves.length, "Move"), when].filter(Boolean).join(" \u00b7 ");
+    return (
+      `<button type="button" data-i="${i}" aria-pressed="false">` +
+      `<span class="res">${esc(e.result)}</span><span class="op">${esc(e.opening)}</span><small>${esc(right)}</small>` +
+      `<span></span><small class="wide">${esc(e.endingText)}</small>${bad(status)}</button>`
+    );
+  }
   el.scrollTop = 0;
   fadeFoot(el);
   el.onclick = (ev) => {

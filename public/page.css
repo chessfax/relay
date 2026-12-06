@@ -120,6 +120,9 @@ body.sample .about { top: 34px; }
 .games .bad-c { color: var(--bad); }
 .games .gone { color: var(--soft); font-style: italic; }
 .empty { color: var(--soft); font-size: 14px; padding: 14px 0; margin: 0; }
+.games .grp { display: grid; gap: 6px; }
+.glbl { color: var(--soft); font-size: 12px; letter-spacing: .04em; margin: 10px 0 0; }
+.grp:first-child .glbl { margin-top: 2px; }
 
 /* The replay. */
 .viewer { display: grid; grid-template-columns: minmax(0, 520px) 150px; justify-content: start; gap: 14px; align-items: start; }
