@@ -1,0 +1,505 @@
+{
+  "about": "What the rules refuse: a Game Event after a valid Game (`refused`), a Result stated for a Game that the rules do not give (`claimed`, with the Result they do give), and a FEN (`fen`).",
+  "cases": [
+    {
+      "name": "a Move outside the legal set",
+      "events": [],
+      "refused": "e2e5"
+    },
+    {
+      "name": "a Move by the side not to move",
+      "events": ["e2e4"],
+      "refused": "d2d4"
+    },
+    {
+      "name": "a Move from an empty square",
+      "events": [],
+      "refused": "e3e4"
+    },
+    {
+      "name": "a pawn reaching the last rank with no promotion letter",
+      "start": "6k1/4P3/8/8/8/8/8/K7 w - - 0 1",
+      "events": [],
+      "refused": "e7e8"
+    },
+    {
+      "name": "a promotion letter on a Move that is no promotion",
+      "events": [],
+      "refused": "e2e4q"
+    },
+    {
+      "name": "a promotion letter in upper case",
+      "start": "6k1/4P3/8/8/8/8/8/K7 w - - 0 1",
+      "events": [],
+      "refused": "e7e8Q"
+    },
+    {
+      "name": "squares in upper case",
+      "events": [],
+      "refused": "E2E4"
+    },
+    {
+      "name": "a promotion to a king",
+      "start": "6k1/4P3/8/8/8/8/8/K7 w - - 0 1",
+      "events": [],
+      "refused": "e7e8k"
+    },
+    {
+      "name": "a promotion to a pawn",
+      "start": "6k1/4P3/8/8/8/8/8/K7 w - - 0 1",
+      "events": [],
+      "refused": "e7e8p"
+    },
+    {
+      "name": "Move text that is too short",
+      "events": [],
+      "refused": "e2e"
+    },
+    {
+      "name": "Move text with a space",
+      "events": [],
+      "refused": "e2 e4"
+    },
+    {
+      "name": "castling written as White's king onto its own rook, kingside",
+      "start": "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1",
+      "events": [],
+      "refused": "e1h1"
+    },
+    {
+      "name": "castling written as White's king onto its own rook, queenside",
+      "start": "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1",
+      "events": [],
+      "refused": "e1a1"
+    },
+    {
+      "name": "castling written as Black's king onto its own rook, kingside",
+      "start": "r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1",
+      "events": [],
+      "refused": "e8h8"
+    },
+    {
+      "name": "castling written as Black's king onto its own rook, queenside",
+      "start": "r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1",
+      "events": [],
+      "refused": "e8a8"
+    },
+    {
+      "name": "a Move after checkmate",
+      "events": ["f2f3", "e7e5", "g2g4", "d8h4"],
+      "refused": "a2a3"
+    },
+    {
+      "name": "a resignation after checkmate",
+      "events": ["f2f3", "e7e5", "g2g4", "d8h4"],
+      "refused": {
+        "kind": "resign",
+        "side": "white"
+      }
+    },
+    {
+      "name": "a draw offer after checkmate",
+      "events": ["f2f3", "e7e5", "g2g4", "d8h4"],
+      "refused": {
+        "kind": "drawOffer",
+        "side": "black"
+      }
+    },
+    {
+      "name": "a Move after stalemate",
+      "events": ["e2e3", "a7a5", "d1h5", "a8a6", "h5a5", "h7h5", "h2h4", "a6h6", "a5c7", "f7f6", "c7d7", "e8f7", "d7b7", "d8d3", "b7b8", "d3h7", "b8c8", "f7g6", "c8e6"],
+      "refused": "a2a3"
+    },
+    {
+      "name": "a resignation after stalemate",
+      "events": ["e2e3", "a7a5", "d1h5", "a8a6", "h5a5", "h7h5", "h2h4", "a6h6", "a5c7", "f7f6", "c7d7", "e8f7", "d7b7", "d8d3", "b7b8", "d3h7", "b8c8", "f7g6", "c8e6"],
+      "refused": {
+        "kind": "resign",
+        "side": "black"
+      }
+    },
+    {
+      "name": "a Move after insufficient material",
+      "start": "2b5/8/4k3/8/8/3K4/6p1/5B2 w - - 0 1",
+      "events": ["f1g2"],
+      "refused": "e6d6"
+    },
+    {
+      "name": "running out of time after insufficient material",
+      "start": "2b5/8/4k3/8/8/3K4/6p1/5B2 w - - 0 1",
+      "events": ["f1g2"],
+      "refused": {
+        "kind": "outOfTime",
+        "side": "black"
+      }
+    },
+    {
+      "name": "a Move after threefold repetition",
+      "events": ["g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1", "f6g8"],
+      "refused": "e2e4"
+    },
+    {
+      "name": "a resignation after threefold repetition",
+      "events": ["g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1", "f6g8"],
+      "refused": {
+        "kind": "resign",
+        "side": "white"
+      }
+    },
+    {
+      "name": "a Move after the 50-move rule",
+      "start": "7k/8/6K1/8/8/8/8/R7 w - - 99 80",
+      "events": ["a1b1"],
+      "refused": "h8g8"
+    },
+    {
+      "name": "a draw offer after the 50-move rule",
+      "start": "7k/8/6K1/8/8/8/8/R7 w - - 99 80",
+      "events": ["a1b1"],
+      "refused": {
+        "kind": "drawOffer",
+        "side": "white"
+      }
+    },
+    {
+      "name": "a Move after a resignation",
+      "events": [
+        "e2e4",
+        {
+          "kind": "resign",
+          "side": "black"
+        }
+      ],
+      "refused": "e7e5"
+    },
+    {
+      "name": "a second resignation",
+      "events": [
+        "e2e4",
+        {
+          "kind": "resign",
+          "side": "black"
+        }
+      ],
+      "refused": {
+        "kind": "resign",
+        "side": "white"
+      }
+    },
+    {
+      "name": "a Move after a draw by agreement",
+      "events": [
+        "e2e4",
+        {
+          "kind": "drawOffer",
+          "side": "white"
+        },
+        {
+          "kind": "drawAccept",
+          "side": "black"
+        }
+      ],
+      "refused": "e7e5"
+    },
+    {
+      "name": "a resignation after a draw by agreement",
+      "events": [
+        "e2e4",
+        {
+          "kind": "drawOffer",
+          "side": "white"
+        },
+        {
+          "kind": "drawAccept",
+          "side": "black"
+        }
+      ],
+      "refused": {
+        "kind": "resign",
+        "side": "black"
+      }
+    },
+    {
+      "name": "a Move after time ran out",
+      "events": [
+        "e2e4",
+        {
+          "kind": "outOfTime",
+          "side": "black"
+        }
+      ],
+      "refused": "e7e5"
+    },
+    {
+      "name": "a draw acceptance after time ran out",
+      "events": [
+        "e2e4",
+        {
+          "kind": "drawOffer",
+          "side": "white"
+        },
+        {
+          "kind": "outOfTime",
+          "side": "black"
+        }
+      ],
+      "refused": {
+        "kind": "drawAccept",
+        "side": "black"
+      }
+    },
+    {
+      "name": "a draw acceptance with no draw offer",
+      "events": ["e2e4"],
+      "refused": {
+        "kind": "drawAccept",
+        "side": "black"
+      }
+    },
+    {
+      "name": "a draw refusal with no draw offer",
+      "events": ["e2e4"],
+      "refused": {
+        "kind": "drawDecline",
+        "side": "black"
+      }
+    },
+    {
+      "name": "accepting one's own draw offer",
+      "events": [
+        "e2e4",
+        {
+          "kind": "drawOffer",
+          "side": "white"
+        }
+      ],
+      "refused": {
+        "kind": "drawAccept",
+        "side": "white"
+      }
+    },
+    {
+      "name": "a draw acceptance after the offer was answered by a Move",
+      "events": [
+        "e2e4",
+        {
+          "kind": "drawOffer",
+          "side": "white"
+        },
+        "e7e5"
+      ],
+      "refused": {
+        "kind": "drawAccept",
+        "side": "black"
+      }
+    },
+    {
+      "name": "a second draw offer while one is open",
+      "events": [
+        "e2e4",
+        {
+          "kind": "drawOffer",
+          "side": "white"
+        }
+      ],
+      "refused": {
+        "kind": "drawOffer",
+        "side": "black"
+      }
+    },
+    {
+      "name": "the side not to move runs out of time",
+      "events": ["e2e4"],
+      "refused": {
+        "kind": "outOfTime",
+        "side": "white"
+      }
+    },
+    {
+      "name": "checkmate stated where there is none",
+      "events": ["e2e4", "e7e5"],
+      "claimed": {
+        "result": "1-0",
+        "reason": "checkmate"
+      },
+      "result": null
+    },
+    {
+      "name": "a win stated on a stalemate",
+      "events": ["e2e3", "a7a5", "d1h5", "a8a6", "h5a5", "h7h5", "h2h4", "a6h6", "a5c7", "f7f6", "c7d7", "e8f7", "d7b7", "d8d3", "b7b8", "d3h7", "b8c8", "f7g6", "c8e6"],
+      "claimed": {
+        "result": "1-0",
+        "reason": "checkmate"
+      },
+      "result": {
+        "result": "1/2-1/2",
+        "reason": "stalemate"
+      }
+    },
+    {
+      "name": "a win on time stated where only a draw is right",
+      "start": "8/8/4k3/8/8/3K4/8/7Q w - - 0 1",
+      "events": [
+        {
+          "kind": "outOfTime",
+          "side": "white"
+        }
+      ],
+      "claimed": {
+        "result": "0-1",
+        "reason": "time"
+      },
+      "result": {
+        "result": "1/2-1/2",
+        "reason": "insufficientMaterial"
+      }
+    },
+    {
+      "name": "a draw by agreement stated with no offer",
+      "events": ["e2e4", "e7e5"],
+      "claimed": {
+        "result": "1/2-1/2",
+        "reason": "agreement"
+      },
+      "result": null
+    },
+    {
+      "name": "a draw by repetition stated after two occurrences",
+      "events": ["g1f3", "g8f6", "f3g1", "f6g8"],
+      "claimed": {
+        "result": "1/2-1/2",
+        "reason": "repetition"
+      },
+      "result": null
+    },
+    {
+      "name": "the 50-move rule stated at halfmove 99",
+      "start": "7k/8/6K1/8/8/8/8/R7 w - - 98 80",
+      "events": ["a1b1"],
+      "claimed": {
+        "result": "1/2-1/2",
+        "reason": "fiftyMoveRule"
+      },
+      "result": null
+    },
+    {
+      "name": "no Result stated after a checkmate",
+      "events": ["f2f3", "e7e5", "g2g4", "d8h4"],
+      "claimed": null,
+      "result": {
+        "result": "0-1",
+        "reason": "checkmate"
+      }
+    },
+    {
+      "name": "the wrong winner stated after a checkmate",
+      "events": ["f2f3", "e7e5", "g2g4", "d8h4"],
+      "claimed": {
+        "result": "1-0",
+        "reason": "checkmate"
+      },
+      "result": {
+        "result": "0-1",
+        "reason": "checkmate"
+      }
+    },
+    {
+      "name": "insufficient material stated for king and knight against king and knight",
+      "start": "8/8/1n2k3/8/8/3K4/6p1/4N3 w - - 0 1",
+      "events": ["e1g2"],
+      "claimed": {
+        "result": "1/2-1/2",
+        "reason": "insufficientMaterial"
+      },
+      "result": null
+    },
+    {
+      "name": "five fields",
+      "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0"
+    },
+    {
+      "name": "seven ranks",
+      "fen": "rnbqkbnr/pppppppp/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+    },
+    {
+      "name": "a rank of nine squares",
+      "fen": "rnbqkbnr/pppppppp/9/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+    },
+    {
+      "name": "a rank of seven squares",
+      "fen": "rnbqkbnr/ppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+    },
+    {
+      "name": "an unknown piece letter",
+      "fen": "rnbqkbnr/pppppppp/8/8/4X3/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+    },
+    {
+      "name": "two white kings",
+      "fen": "4k3/8/8/8/8/8/8/3KK3 w - - 0 1"
+    },
+    {
+      "name": "no black king",
+      "fen": "8/8/8/8/8/8/8/4K3 w - - 0 1"
+    },
+    {
+      "name": "a pawn on the eighth rank",
+      "fen": "P3k3/8/8/8/8/8/8/4K3 w - - 0 1"
+    },
+    {
+      "name": "a pawn on the first rank",
+      "fen": "4k3/8/8/8/8/8/8/p3K3 w - - 0 1"
+    },
+    {
+      "name": "the side to move in upper case",
+      "fen": "4k3/8/8/8/8/8/8/4K3 W - - 0 1"
+    },
+    {
+      "name": "a castling right with no rook at home",
+      "fen": "4k3/8/8/8/8/8/8/4K3 w K - 0 1"
+    },
+    {
+      "name": "a castling right with the king away from home",
+      "fen": "4k3/8/8/8/8/8/8/3K3R w K - 0 1"
+    },
+    {
+      "name": "a castling right written twice",
+      "fen": "4k3/8/8/8/8/8/8/R3K2R w KK - 0 1"
+    },
+    {
+      "name": "an unknown castling letter",
+      "fen": "4k3/8/8/8/8/8/8/R3K2R w X - 0 1"
+    },
+    {
+      "name": "an en passant square on the wrong rank for the side to move",
+      "fen": "4k3/8/8/3pP3/8/8/8/4K3 w - d3 0 1"
+    },
+    {
+      "name": "an en passant square with no pawn in front of it",
+      "fen": "4k3/8/8/4P3/8/8/8/4K3 w - d6 0 1"
+    },
+    {
+      "name": "an en passant square that is not a square",
+      "fen": "4k3/8/8/3pP3/8/8/8/4K3 w - i6 0 1"
+    },
+    {
+      "name": "a negative halfmove clock",
+      "fen": "4k3/8/8/8/8/8/8/4K3 w - - -1 1"
+    },
+    {
+      "name": "a fullmove number of 0",
+      "fen": "4k3/8/8/8/8/8/8/4K3 w - - 0 0"
+    },
+    {
+      "name": "a halfmove clock that is not a number",
+      "fen": "4k3/8/8/8/8/8/8/4K3 w - - x 1"
+    },
+    {
+      "name": "the side not to move is in check",
+      "fen": "7k/8/8/8/8/8/8/4K2R w - - 0 1"
+    },
+    {
+      "name": "an empty string",
+      "fen": ""
+    }
+  ]
+}

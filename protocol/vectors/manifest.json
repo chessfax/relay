@@ -1,0 +1,26 @@
+{
+  "about": "The rules conformance files: for each, its number of cases and the SHA-256 (lowercase hex) of its bytes. A runner checks every entry before it reads a file.",
+  "format": 2,
+  "files": {
+    "perft.json": {
+      "cases": 19,
+      "sha256": "9beb8195ba242e55eefef725f48ec977ef4775c028ee5d92b413d022f8ebb4ce"
+    },
+    "moves.json": {
+      "cases": 68,
+      "sha256": "f51fa9235fa96b9336564ea9b21c80a8750abf642b13de545afdccc2b7b102d4"
+    },
+    "results.json": {
+      "cases": 30,
+      "sha256": "524f9fd454958dc402401a011fd872a36d2e1c4246cd13032edaf5fecc4bd873"
+    },
+    "games.json": {
+      "cases": 45,
+      "sha256": "02e57aa85564b3f01cb3cfcca2208dedf12d994f236f9ac6481cf79dd0b4e9c8"
+    },
+    "refusals.json": {
+      "cases": 69,
+      "sha256": "de22198eb4a28c780cb26737e2c3441c752a65ba0ca214cb38a747ba4c485572"
+    }
+  }
+}
