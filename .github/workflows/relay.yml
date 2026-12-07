@@ -22,21 +22,45 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: "22"
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci
       - name: protocol/ is chessfax/protocol at the tag in PROTOCOL_VERSION
         run: scripts/protocol-check.sh
       - name: Typecheck, tests in workerd, bundle (production and staging)
+        run: npm run check
+      - name: The build and deploy scripts' self-tests
         run: |
-          npm run check
-          npx wrangler deploy --dry-run --env staging --outdir .wrangler/dry-run-staging
+          node scripts/bundle.mjs --self-test
+          node scripts/deploy.mjs --self-test
+      - name: The production bundle is the same when built twice from clean copies
+        shell: bash
+        run: |
+          set -euo pipefail
+          for copy in a b; do
+            dir="$RUNNER_TEMP/clean-$copy"
+            mkdir -p "$dir"
+            git archive HEAD | tar -x -C "$dir"
+            (cd "$dir" && npm ci --ignore-scripts --no-audit --no-fund)
+            node scripts/bundle.mjs --root "$dir" --json > "$RUNNER_TEMP/bundle-$copy.json"
+          done
+          jq -S .modules "$RUNNER_TEMP/bundle-a.json" > "$RUNNER_TEMP/modules-a.json"
+          jq -S .modules "$RUNNER_TEMP/bundle-b.json" > "$RUNNER_TEMP/modules-b.json"
+          if ! cmp -s "$RUNNER_TEMP/modules-a.json" "$RUNNER_TEMP/modules-b.json"; then
+            echo "::error::two clean builds of this commit differ"
+            diff "$RUNNER_TEMP/modules-a.json" "$RUNNER_TEMP/modules-b.json" || true
+            exit 1
+          fi
       - name: The production bundle's SHA-256 and the wrangler and esbuild that built it
-        run: node scripts/bundle.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/bundle.mjs > "$RUNNER_TEMP/bundle.txt"
+          cat "$RUNNER_TEMP/bundle.txt" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: The Public Log verifier's self-test
         run: node scripts/verify-log.mjs --self-test
       - name: public/ holds no stray hidden file (only _headers)
@@ -54,7 +78,7 @@ jobs:
     timeout-minutes: 20
     concurrency: relay-deploy
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - name: The tag is on main
@@ -71,10 +95,10 @@ jobs:
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: steps.creds.outputs.ready == 'true'
         with:
-          node-version: "22"
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Install the Relay's dependencies (no credentials in this step)
@@ -89,7 +113,7 @@ jobs:
           # A first deploy of a renamed Worker runs the v3 transfer migration; that is done by hand,
           # with its checks, never by a tag (README.md "Renaming the Worker").
           for w in chessfax-staging chessfax; do
-            npx wrangler deployments list --name "$w" > /dev/null 2>&1 \
+            npm exec --no -- wrangler deployments list --name "$w" > /dev/null 2>&1 \
               || { echo "::error::no Worker $w yet: follow README.md \"Renaming the Worker\" first"; exit 1; }
           done
       - name: Deploy staging
@@ -97,9 +121,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          set -euo pipefail
-          npx wrangler deploy --env staging --var "RELAY_COMMIT:$GITHUB_SHA"
+        run: npm run deploy -- staging
       # Staging's custom domain (PV58), bound to chessfax-staging in the dashboard like chessfax.com.
       - name: Check staging (a full v1 Game, the commit, the log)
         if: steps.creds.outputs.ready == 'true'
@@ -115,7 +137,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler deploy --var "RELAY_COMMIT:$GITHUB_SHA"
+        run: npm run deploy -- production
       - name: Check production (the commit, v1 create and cancel, the log; the old address too)
         if: steps.creds.outputs.ready == 'true'
         run: |

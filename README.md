@@ -257,7 +257,7 @@ as long as those phones and old links exist. The maintainer deploys it, from the
 Cloudflare account that holds the `yarosz.com` and `chessfax.com` zones. First deployed on
 2026-09-29 as the Worker `chess-relay`; `chessfax.com` was added on 2026-12-05.
 
-`npx wrangler deploy` uploads the Worker and its Durable Object migration only. The custom domains
+`npm run deploy` uploads the Worker and its Durable Object migration only. The custom domains
 are bound to the Worker separately, outside this repo, so wrangler never creates DNS and
 `wrangler.jsonc` has no `routes`: `chess-relay.yarosz.com` by the maintainer's infrastructure code,
 `chessfax.com` through the Cloudflare API (2026-12-05). Each zone has a WAF rate-limiting rule for
@@ -276,7 +276,7 @@ migration. Do it by "Renaming the Worker" below, not by the plain commands, and 
   binding are available on the Workers Free plan; check the current limits (the decision log's C7
   assumes about 100,000 requests a day, which holds only while polling stays small).
 - Credentials for wrangler, one of:
-  - `npx wrangler login` (browser OAuth), or
+  - `npm exec --no -- wrangler login` (browser OAuth), or
   - `CLOUDFLARE_API_TOKEN` (a token from the "Edit Cloudflare Workers" template, scoped to that one
     account) plus `CLOUDFLARE_ACCOUNT_ID`.
 - No Worker secrets. The Relay holds none: seat secrets are generated per Game and stored only as
@@ -295,18 +295,22 @@ migration. Do it by "Renaming the Worker" below, not by the plain commands, and 
 npm ci
 npm run check                       # typecheck, tests, dry-run bundle
 npm run bundle                      # the bundle's SHA-256, and the wrangler and esbuild that built it
-npx wrangler login                  # or export CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
-npx wrangler whoami                 # confirm the account before deploying
-npx wrangler deploy --env staging --var RELAY_COMMIT:$(git rev-parse HEAD)   # staging first
+npm exec --no -- wrangler login     # or export CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
+npm exec --no -- wrangler whoami    # confirm the account before deploying
+npm run deploy -- staging           # staging first
 node scripts/relay-smoke.mjs https://staging.chessfax.com --commit $(git rev-parse HEAD) --full
-npx wrangler deploy --env= --var RELAY_COMMIT:$(git rev-parse HEAD)   # applies pending migrations
+npm run deploy -- production        # applies pending migrations
 curl https://chessfax.com/health
 curl https://chess-relay.yarosz.com/health   # the same commit
 # expect: {"status":"ok","protocol":"2.0","majors":[1,2],"commit":"<the commit>"}
 ```
 
-Always run wrangler through `npx` or `npm run` after `npm ci`, never a `wrangler` found on PATH
-(see "The same bytes everywhere" below).
+`npm run deploy` (scripts/deploy.mjs) refuses to deploy unless the installed wrangler, and the
+esbuild it uses, are the versions in `package-lock.json`, the working tree has no changes, and the
+commit is pushed: on `origin/main` for production, on any branch of `origin` for staging. It sets
+`RELAY_COMMIT` to the commit. Run any other wrangler command as `npm exec --no -- wrangler ...`,
+never as `npx wrangler` (which downloads the newest wrangler when `node_modules` is missing) or as a
+`wrangler` found on PATH (see "The same bytes everywhere" below).
 
 ### How deploys happen today
 
@@ -323,12 +327,13 @@ A commit must build to the same Worker bundle on any machine, so that anyone can
 running code from this repository and compare it. `npm run bundle` builds the production bundle with
 the wrangler in `package-lock.json` and prints the SHA-256 of each module it would upload, with the
 wrangler, esbuild and Node versions that built it. The `relay` workflow prints the same lines on
-every pull request (Ubuntu); on a Mac the result is the same. On 2026-12-06 the bundle of 55cff23,
+every pull request (Ubuntu), and builds the commit twice from two clean copies with
+`npm ci --ignore-scripts`, failing if the two differ; on a Mac the result is the same. On 2026-12-06 the bundle of 55cff23,
 built on a Mac, had the same SHA-256 as the code `chessfax` runs, downloaded through the Cloudflare
 API: `2bf78683f80c7338d848342ee7ec247597bfb6632c42cb0e00167d40afc5fb1f`.
 
-The rule: build and deploy only with the repository's own wrangler. `npm ci`, then `npx wrangler`
-or `npm run`. A `wrangler` installed globally is a different version with a different esbuild, and
+The rule: build and deploy only with the repository's own wrangler. `npm ci`, then `npm run`, or
+`npm exec --no -- wrangler`. A `wrangler` installed globally is a different version with a different esbuild, and
 esbuild versions do not emit the same JavaScript for the same TypeScript. Found on 2026-12-06: a
 rebuild of light-chess ae86046 with a global wrangler 4.24.3 (esbuild 0.25.4) differed from the
 deployed code by one line. The deployed code, built with the pinned wrangler 4.142.0 (esbuild
@@ -336,10 +341,14 @@ deployed code by one line. The deployed code, built with the pinned wrangler 4.1
 in src/protocol.ts); esbuild 0.25.4 leaves that declaration out. Both builds behave the same. The
 pinned wrangler gives the deployed bytes exactly.
 
-`.node-version` pins Node 22, the version every deploy so far used. esbuild is a native binary, so
-the Node version does not change the bundle, but wrangler 4.142.0 refuses Node 20, and a build
-service that defaults to another Node (Workers Builds uses Node 24 unless told otherwise) reads this
-file.
+`.node-version` pins Node 22, the version every deploy so far used, and every workflow reads it
+(`node-version-file`). esbuild is a native binary, so the Node version does not change the bundle,
+but wrangler 4.142.0 does not run on Node 20: run there on 2026-12-06, it exits with "Wrangler
+requires at least Node.js v22.0.0". A build service that defaults to another Node (Workers Builds
+uses Node 24 unless told otherwise) reads this file.
+
+`.gitattributes` stores and checks out every text file with LF line endings, so a checkout on any
+system builds the same bundle and has the same `public/` files.
 
 After the first deploy, in the Cloudflare dashboard, confirm that Workers Logs, Logpush and Tail
 are off for `chessfax` (C6: the Relay logs nothing). `observability.enabled: false` in
@@ -392,7 +401,7 @@ so step 5 was not rehearsed before production). Run it from the repository root 
 23:45-00:20 UTC so no daily seal runs twice. `$ACCOUNT` is the account id, `$TOKEN` an API token with
 Workers Scripts Edit (and Workers Routes Edit for step 5); the dashboard does the same where noted.
 
-1. Before: `npm ci && npm run check`, `npx wrangler whoami`. Record
+1. Before: `npm ci && npm run check`, `npm exec --no -- wrangler whoami`. Record
    `curl -s https://chessfax.com/health`, `curl -s https://chessfax.com/v2/log > before-log.json`,
    each listed day as `curl -s https://chessfax.com/v2/log/<day> > before-<day>.json`,
    `node scripts/verify-log.mjs https://chessfax.com`, and the four namespace ids:
@@ -404,7 +413,7 @@ Workers Scripts Edit (and Workers Routes Edit for step 5); the dashboard does th
    `curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data '[]' "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/workers/scripts/chess-relay/schedules"`
    (or dashboard: `chess-relay`, Settings, Triggers, delete both). Expect `{"schedules":[]}`.
    Rollback until step 3: put the two crons back the same way.
-3. Deploy: `npx wrangler deploy --env= --var RELAY_COMMIT:$(git rev-parse HEAD)`. Expect
+3. Deploy: `npm run deploy -- production`. Expect
    `Uploaded chessfax`, `Deployed chessfax triggers` with `schedule: */5 * * * *` and
    `schedule: 5 0 * * *`, and no workers.dev URL. From here both custom domains still reach the old
    Worker, which now uses the moved classes, so phones see no gap.

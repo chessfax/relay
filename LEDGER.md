@@ -23,7 +23,9 @@ chessfax.com, and the setting applies to the whole zone. Phases 2 to 4 are not s
 The one-line difference between a rebuild and the deployed code was a global wrangler (4.24.3,
 esbuild 0.25.4) used for the rebuild; the pinned wrangler gives the deployed bytes exactly. `npm run
 bundle` prints the bundle's SHA-256 and toolchain; the `relay` workflow prints it on every pull
-request. Still to come: the daily public check, and Workers Builds (the owner connects it).
+request and fails if two clean builds differ. `npm run deploy` is the only deploy command: it refuses
+a wrangler or esbuild other than the lockfile's, a changed working tree, and a production commit not
+on origin/main. Still to come: the daily public check, and Workers Builds (the owner connects it).
 
 ## Next
 

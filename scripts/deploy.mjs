@@ -1,0 +1,106 @@
+#!/usr/bin/env node
+// Deploys the Relay with the wrangler that package-lock.json names, and only that one
+// (README.md "Deploying", "The same bytes everywhere"). It refuses to run when:
+//   - node_modules/wrangler, or the esbuild it resolves, is not the version in package-lock.json
+//     (run `npm ci` first);
+//   - the working tree has changes (a deploy is of a commit, not of files on one machine);
+//   - for production: HEAD is not on origin/main after a fetch;
+//   - for staging: HEAD is on no branch of origin after a fetch.
+// It sets RELAY_COMMIT to HEAD, so /health names the commit that was deployed.
+//
+//   npm run deploy -- staging
+//   npm run deploy -- production
+//   npm run deploy -- production --dry-run      the checks, then wrangler deploy --dry-run
+//   node scripts/deploy.mjs --self-test           the toolchain comparison on made-up versions
+
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { minimalEnv, toolchainOf } from "./bundle.mjs";
+
+const ENVS = { staging: "staging", production: "" };
+
+/** The versions package-lock.json pins for wrangler and for the esbuild wrangler resolves. */
+export function lockedToolchain(lock) {
+  const pkgs = lock.packages ?? {};
+  const wrangler = pkgs["node_modules/wrangler"]?.version;
+  const esbuild = (pkgs["node_modules/wrangler/node_modules/esbuild"] ?? pkgs["node_modules/esbuild"])?.version;
+  if (!wrangler || !esbuild) throw new Error("package-lock.json names no wrangler or no esbuild");
+  return { wrangler, esbuild };
+}
+
+/** Why the installed toolchain may not deploy, or null when it matches the lockfile. */
+export function toolchainProblem(installed, locked) {
+  const wrong = ["wrangler", "esbuild"].filter((k) => installed[k] !== locked[k]);
+  if (!wrong.length) return null;
+  return wrong.map((k) => `${k} ${installed[k]} is installed, package-lock.json pins ${locked[k]}`).join("; ") + ". Run npm ci.";
+}
+
+function git(root, args) {
+  const run = spawnSync("git", args, { cwd: root, encoding: "utf8", env: minimalEnv() });
+  return { ok: run.status === 0, out: (run.stdout ?? "").trim(), err: (run.stderr ?? "").trim() };
+}
+
+function refuse(message) {
+  console.error(`deploy refused: ${message}`);
+  process.exit(1);
+}
+
+function selfTest() {
+  const lock = { packages: { "node_modules/wrangler": { version: "4.142.0" }, "node_modules/esbuild": { version: "0.28.1" } } };
+  const cases = [
+    ["the locked versions", { wrangler: "4.142.0", esbuild: "0.28.1" }, false],
+    ["another wrangler", { wrangler: "4.24.3", esbuild: "0.28.1" }, true],
+    ["another esbuild", { wrangler: "4.142.0", esbuild: "0.25.4" }, true],
+  ];
+  let failed = 0;
+  for (const [name, installed, refused] of cases) {
+    const got = toolchainProblem(installed, lockedToolchain(lock)) !== null;
+    if (got !== refused) failed++;
+    console.log(`${got === refused ? "ok  " : "FAIL"} ${name}: ${got ? "refused" : "allowed"}`);
+  }
+  if (failed) process.exitCode = 1;
+}
+
+function main(argv) {
+  if (argv.includes("--self-test")) return selfTest();
+  const target = argv.find((a) => a in ENVS);
+  if (!target) refuse("say which: npm run deploy -- staging, or npm run deploy -- production");
+  const dryRun = argv.includes("--dry-run");
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+  let installed;
+  try {
+    installed = toolchainOf(root);
+  } catch (e) {
+    refuse(`no installed wrangler (${e.message.split("\n")[0]}). Run npm ci.`);
+  }
+  const problem = toolchainProblem(installed, lockedToolchain(JSON.parse(readFileSync(join(root, "package-lock.json"), "utf8"))));
+  if (problem) refuse(problem);
+
+  const status = git(root, ["status", "--porcelain"]);
+  if (!status.ok) refuse(`git status failed: ${status.err}`);
+  if (status.out) refuse(`the working tree has changes:\n${status.out}`);
+  const head = git(root, ["rev-parse", "HEAD"]).out;
+  const fetch = git(root, ["fetch", "--quiet", "origin"]);
+  if (!fetch.ok) refuse(`git fetch origin failed: ${fetch.err}`);
+  if (target === "production") {
+    if (!git(root, ["merge-base", "--is-ancestor", head, "origin/main"]).ok) refuse(`${head} is not on origin/main`);
+  } else if (!git(root, ["branch", "-r", "--contains", head]).out) {
+    refuse(`${head} is on no branch of origin: push it first`);
+  }
+
+  const bin = join(root, "node_modules", "wrangler", "bin", "wrangler.js");
+  const args = [bin, "deploy", `--env=${ENVS[target]}`, "--var", `RELAY_COMMIT:${head}`];
+  if (dryRun) args.push("--dry-run", "--outdir", join(root, ".wrangler", "deploy-dry-run"));
+  console.log(`deploying ${head} to ${target} with wrangler ${installed.wrangler}, esbuild ${installed.esbuild}${dryRun ? " (dry run)" : ""}`);
+  const credentials = {};
+  for (const name of ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]) {
+    if (process.env[name] !== undefined) credentials[name] = process.env[name];
+  }
+  const run = spawnSync(process.execPath, args, { cwd: root, stdio: "inherit", env: minimalEnv(credentials) });
+  process.exit(run.status ?? 1);
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv.slice(2));
