@@ -21,9 +21,10 @@ export const WIRE = {
   contact_invite_read: { 2: "GET /v2/contact-invites/:id", 3: "POST /v3/contact-invites/read" },
   contact_invite_cancel: { 2: "DELETE /v2/contact-invites/:id", 3: "POST /v3/contact-invites/cancel" },
   contact_invite_redeem: { 2: "POST /v2/contact-invites/:id/redeem", 3: "POST /v3/contact-invites/redeem" },
-  log_index: { 2: "GET /v2/log" },
-  log_day: { 2: "GET /v2/log/:day" },
-  log_entry: { 2: "GET /v2/log/:day/:h" },
+  log_index: { 2: "GET /v2/log", 3: "GET /v3/log" },
+  log_day: { 2: "GET /v2/log/:day", 3: "POST /v3/log/day" },
+  log_entry: { 2: "GET /v2/log/:day/:h", 3: "POST /v3/log/entry" },
+  find: { 3: "POST /v3/find" },
 } as const satisfies Record<string, Partial<Record<Major, string>>>;
 
 export type WireName = keyof typeof WIRE;

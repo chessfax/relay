@@ -7,6 +7,8 @@ interface __BaseEnv_Env {
 	CREATE_WIDE_LIMITER: RateLimit;
 	MATCH_LIMITER: RateLimit;
 	MATCH_WIDE_LIMITER: RateLimit;
+	LOG_LIMITER: RateLimit;
+	LOG_WIDE_LIMITER: RateLimit;
 	ASSETS: Fetcher;
 	GAME: DurableObjectNamespace<import("./src/index").CorrespondenceGame>;
 	HEARTBEAT: DurableObjectNamespace<import("./src/index").Heartbeat>;
@@ -26,6 +28,8 @@ declare namespace Cloudflare {
 		CREATE_WIDE_LIMITER: RateLimit;
 		MATCH_LIMITER: RateLimit;
 		MATCH_WIDE_LIMITER: RateLimit;
+		LOG_LIMITER: RateLimit;
+		LOG_WIDE_LIMITER: RateLimit;
 		ASSETS: Fetcher;
 		GAME: DurableObjectNamespace<import("./src/index").CorrespondenceGame>;
 		HEARTBEAT: DurableObjectNamespace<import("./src/index").Heartbeat>;
