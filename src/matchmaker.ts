@@ -83,8 +83,11 @@ export class Matchmaker extends DurableObject<Env> {
     ticket.major = major;
   }
 
+  /** Drops expired Tickets, and waiting ones last heard on a retired request major: they hold no Game. */
   private purge(now: number): void {
     this.sql.exec("DELETE FROM tickets WHERE expires_at <= ?", now);
+    const served = servedOf(this.env).list.join(", ");
+    this.sql.exec(`DELETE FROM tickets WHERE game_id IS NULL AND COALESCE(major, 2) NOT IN (${served})`);
   }
 
   /** Opens a Ticket for [seatHash], or answers its current state if it has one (W9). */
