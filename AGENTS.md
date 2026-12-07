@@ -22,7 +22,8 @@ serves.
   `relay-smoke.mjs` (checks a deployed Relay), `relay-page-test.mjs` (the page's tests),
   `relay-favicon.py`, `play-games.mjs`, `dev-config.mjs`, `protocol-check.sh`, `public-files-check.sh`,
   `bundle.mjs` (builds the bundle and prints its SHA-256), `deploy.mjs` (`npm run deploy`, the only
-  way to deploy), `running-check.mjs` (the daily check of what runs; the `running-check` workflow).
+  way to deploy), `running-check.mjs` (the daily check of what runs; the `running-check` workflow; its self-test
+  replays the recorded API answers in `running-check-fixture.json`).
 
 ## Checks
 

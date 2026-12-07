@@ -36,6 +36,11 @@ recorded on the branch `running-check`. Proved against production with recorded 
 2026-12-07: "pass, with items not checked" (Logpush jobs), production running 55cff23 as version
 7b67875a; and "fail" or "could not check" for a commit not on main, a changed build, a missing
 settings field, a second version in the deployment, a route, and a Durable Object of another Worker.
+Second review round: nested binding values compared, custom domains must be enabled and the list
+complete, the newest version re-read after the download, a cut-short history is "could not check",
+a redeploy of the same code between two runs passes, the build hand-over checked by pattern. The
+self-test replays real answers, trimmed and with every id, name and address replaced
+(`scripts/running-check-fixture.json`). The workflow has never run on GitHub.
 Not running yet: the owner creates the token and the environment's two secrets; until then each run
 records "not configured" and fails. Workers Builds: the owner's steps are in README.md; not connected.
 
