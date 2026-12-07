@@ -1,7 +1,8 @@
 # ChessFax privacy
 
 What ChessFax, the relay at https://chessfax.com, does with what it receives. It covers every
-client. Approved by the maintainer. Last revised on 2026-12-06, to say what happens to IP addresses.
+client. Approved by the maintainer. Last revised on 2026-12-07, to say that Cloudflare keeps its records for at least 31 days and
+that it passes the relay an approximate location.
 What Chess for the Light Phone III does on the phone (Puzzles, Games against the computer, what it
 stores) is in yarosz/light-chess `docs/privacy.md`.
 
@@ -66,20 +67,23 @@ receives your phone's IP address with every request.
 - Find an opponent also counts how many requests come from each scrambled address in one day, to see
   whether one source sends most of them. The relay deletes these counts after it has written the
   day's total, shortly after midnight UTC. The total has no address in it.
+- With each request, Cloudflare also passes the relay an approximate location worked out from your
+  address, such as the country and city. The relay does not read it or store it.
 - The relay uses your address for nothing else and stores it nowhere.
 
 **What Cloudflare keeps.** The relay runs on Cloudflare, which carries every request to it.
 
 - Cloudflare keeps a record of the requests to chessfax.com and chess-relay.yarosz.com (the address
-  Chess for the Light Phone III 0.6.x uses). The record holds each request's IP address, time and path. The path can name a
+  Chess for the Light Phone III 0.6.x uses). The record holds each request's IP address, time and path, and other details of the request, such
+  as which app or browser sent it. The path can name a
   Game, an invite code or a log entry, so the record can show that an IP address used a particular
   Game. The record is a sample. At the relay's present traffic it holds every request or every
-  second one. Cloudflare keeps it for 31 days, by Cloudflare's documentation, and the developer can
+  second one. Cloudflare's documentation says it keeps it for at least 31 days. The developer can
   see it in Cloudflare's dashboard. The developer looks at this record only to investigate abuse of
   the relay or a fault in it. If that changes, this statement will say so first.
 - Cloudflare also blocks an IP address that sends more than 60 requests in 10 seconds, and it
-  records the IP address of each request it blocks. Cloudflare's documentation gives 31 days for
-  that record too.
+  records the IP address of each request it blocks. Cloudflare's documentation gives at least 31
+  days for that record too.
 - Cloudflare carries the traffic and handles IP addresses under its own privacy policy.
 
 Nothing is sold or used for ads or tracking. The relay's code is open source in this repository.
@@ -102,11 +106,12 @@ following.
   Addendum](https://www.cloudflare.com/cloudflare-customer-dpa/) relies on the EU-U.S. Data Privacy
   Framework, and on the EU Standard Contractual Clauses if its certification lapses.
 - **How long it is kept.** The relay keeps the scrambled address for at most one day. Cloudflare
-  keeps its request record and its record of blocked requests for 31 days.
+  keeps its request record and its record of blocked requests for at least 31 days, by its
+  documentation.
 - **Your rights.** You have the right to see your data, to have it corrected or erased, and to
   object to its use. You can also complain to your data protection authority. The relay holds
   nothing that identifies you, so the developer usually has nothing to hand over or erase. The
-  developer knows of no way to delete Cloudflare's record before its 31 days end.
+  developer knows of no way to delete Cloudflare's record.
 - **The public log** publishes moves and results without names, so on its own it does not identify a
   player. Your opponent, who knows which Game was yours, can find it.
 - **On your device.** Your ChessFax client stores the secret of each Seat on your device (Chess for
