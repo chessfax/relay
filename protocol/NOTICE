@@ -1,0 +1,11 @@
+ChessFax protocol
+Copyright (c) 2026 Nicolas Yarosz
+
+Everything in this repository is under the MIT licence (LICENSE), except the word list below.
+
+Log codes: eff_short_wordlist_1.txt is the EFF short word list 1 (https://www.eff.org/dice), by the
+Electronic Frontier Foundation, under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/,
+https://www.eff.org/copyright). It is unchanged.
+
+History: these files began in https://github.com/yarosz/light-chess (protocol/ and
+docs/protocol.md, under GPL-3.0-or-later), by the same author, who relicensed them here under MIT.

@@ -1,4 +1,4 @@
-// A Log Day's Merkle root and inclusion proofs (ADR 0007, docs/protocol.md "The Public Log"): the
+// A Log Day's Merkle root and inclusion proofs (ADR 0007, protocol/protocol.md "The Public Log"): the
 // Merkle Tree Hash and audit paths of RFC 6962 section 2.1, with SHA-256, unchanged, so that its
 // published test vectors check this code.
 //

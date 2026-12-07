@@ -1,0 +1,53 @@
+{
+  "about": "The digest two phones compare (docs/protocol.md): SHA-256, lowercase hex, of the first four fields of the canonical FEN, joined by single spaces. The canonical FEN keeps an en passant square only when an en passant capture is legal, and writes castling rights in KQkq order.",
+  "cases": [
+    {
+      "name": "the start Position",
+      "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "canonicalFen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "digest": "05bd4852088c5cfdb74e9b435432b63d6699f8e7502ddb7f44235aa0b1953c6c"
+    },
+    {
+      "name": "after e2e4 no pawn can capture en passant, so the square is dropped",
+      "fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1",
+      "canonicalFen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+      "digest": "1d280bf6dbcdb7864b15a27d022ddffd9c93d74f003e0b4531a9f5570cdea709"
+    },
+    {
+      "name": "an en passant capture is legal, so the square stays",
+      "fen": "rnbqkbnr/ppp1pppp/8/8/3pP3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 3",
+      "canonicalFen": "rnbqkbnr/ppp1pppp/8/8/3pP3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 3",
+      "digest": "8f06144fe5384409b29d0edac36cc03208c8101eb294a705278a989569d81c6f"
+    },
+    {
+      "name": "the same Position with no en passant square",
+      "fen": "rnbqkbnr/ppp1pppp/8/8/3pP3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 3",
+      "canonicalFen": "rnbqkbnr/ppp1pppp/8/8/3pP3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 3",
+      "digest": "5b4ffc731bdd03a7effc5a65fdf173521de335f8e19f8e42d6e03960740ead2b"
+    },
+    {
+      "name": "an en passant capture that is only pseudo-legal (b5xc6 would expose the king on a5) does not count",
+      "fen": "7k/8/8/KPp4r/8/8/8/8 w - c6 0 1",
+      "canonicalFen": "7k/8/8/KPp4r/8/8/8/8 w - - 0 1",
+      "digest": "6813c1e690ba2abb19a0b9c46eb0f1b13b3986cdf33cb39d765864e871713754"
+    },
+    {
+      "name": "castling rights are written in KQkq order",
+      "fen": "r3k2r/8/8/8/8/8/8/R3K2R w qK - 0 1",
+      "canonicalFen": "r3k2r/8/8/8/8/8/8/R3K2R w Kq - 0 1",
+      "digest": "4b9e2ca440a25c581a66c317646503ceb03df7c76ad1a2f24a0881d33c12a7a8"
+    },
+    {
+      "name": "castling rights given as kqKQ",
+      "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w kqKQ - 0 1",
+      "canonicalFen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+      "digest": "05bd4852088c5cfdb74e9b435432b63d6699f8e7502ddb7f44235aa0b1953c6c"
+    },
+    {
+      "name": "the move counters do not enter the digest",
+      "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 7 30",
+      "canonicalFen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 7 30",
+      "digest": "05bd4852088c5cfdb74e9b435432b63d6699f8e7502ddb7f44235aa0b1953c6c"
+    }
+  ]
+}

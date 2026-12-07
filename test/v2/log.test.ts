@@ -4,7 +4,7 @@
 // against RFC 6962's vectors in merkle.test.ts.
 import { createScheduledController, env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import vectorFile from "../../../protocol/vectors/log-entry.json?raw";
+import vectorFile from "../../protocol/vectors/log-entry.json?raw";
 import worker from "../../src/index";
 import { EMPTY_ROOT, merkleRoot, rootFromProof } from "../../public/merkle.js";
 import { GENESIS, PublicLog, canonicalDay, canonicalEntry, dayNumbers, type LogEntry } from "../../src/log";

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "The Chess Tool's Relay: a Cloudflare Worker with one Durable Object per Correspondence Game",
   "private": true,
-  "license": "GPL-3.0-or-later",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "engines": {
     "node": ">=22"

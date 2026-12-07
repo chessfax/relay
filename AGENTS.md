@@ -1,0 +1,36 @@
+# ChessFax relay
+
+The relay at https://chessfax.com: a Cloudflare Worker that carries Correspondence Games between two
+Seats and publishes finished Games in the Public Log. It has no chess logic (ADR 0002). Its clients
+are Chess for the Light Phone III (yarosz/light-chess), the Playdate client and the web page it
+serves.
+
+- **Architecture decisions:** `docs/adr/` (0002, 0004 to 0007 came from light-chess; new ones start
+  at 0008).
+- **Settled rulings:** `docs/decision-log.md`. Cite its ids (PV42, W11) in PRs. New rulings start at
+  PV60.
+- **State and next work:** `LEDGER.md`. Read it before starting; update it before ending a session.
+- **Domain language:** `CONTEXT.md`. Use its terms in code, page copy and docs.
+
+## Layout
+
+- `src/`: the Worker and its Durable Objects. `test/`: tests in workerd (`npm test`).
+- `public/`: the public page at `/`, served as static assets.
+- `protocol/`: a copy of chessfax/protocol at the tag in `PROTOCOL_VERSION`. Never edit it here:
+  change chessfax/protocol, tag it, and copy the tag in. `scripts/protocol-check.sh` guards it.
+- `scripts/`: `verify-log.mjs` (verifies the Public Log; the daily `log-witness` workflow runs it),
+  `relay-smoke.mjs` (checks a deployed Relay), `relay-page-test.mjs` (the page's tests),
+  `relay-favicon.py`, `play-games.mjs`, `dev-config.mjs`, `protocol-check.sh`.
+
+## Checks
+
+`npm ci && npm run check` (typecheck, tests, dry-run bundles), `scripts/protocol-check.sh`,
+`node scripts/verify-log.mjs --self-test`, `node scripts/relay-page-test.mjs`,
+`node scripts/relay-page-test.mjs --samples --check`, `python3 scripts/relay-favicon.py --check`.
+The `relay` workflow runs all of them on every pull request. Node 22 or later.
+
+## How changes land
+
+Every change is a pull request with signed commits, squash merged after review. Production is
+deployed by hand (README.md "Deploying"); never deploy from a session unless the owner asks. The
+repository is public: no serials, hostnames, local paths or personal data.

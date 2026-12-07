@@ -1,0 +1,53 @@
+name: log-witness
+
+# Once a day, after the Relay seals yesterday (00:05 UTC), verify the whole Public Log from what the
+# Relay serves and record each sealed day's fingerprint as witness/<day>.txt on the branch
+# log-witness. A day already witnessed must keep its fingerprint: a changed one fails the run.
+# Commits go through GitHub's contents API, so GitHub signs them.
+
+on:
+  schedule:
+    - cron: "0 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: log-witness
+
+jobs:
+  witness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify the log and compute each day's witness
+        run: node scripts/verify-log.mjs https://chessfax.com --witness-dir "$RUNNER_TEMP/witness"
+      - name: Record new days on log-witness
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for file in "$RUNNER_TEMP"/witness/*.txt; do
+            [ -e "$file" ] || continue
+            day=$(basename "$file" .txt)
+            fp=$(tr -d '\n' < "$file")
+            existing=$(gh api "repos/$GITHUB_REPOSITORY/contents/witness/$day.txt?ref=log-witness" --jq .content 2>/dev/null | base64 -d | tr -d '\n' || true)
+            if [ -n "$existing" ]; then
+              if [ "$existing" != "$fp" ]; then
+                echo "::error::$day was witnessed as $existing and is now served as $fp"
+                exit 1
+              fi
+              continue
+            fi
+            gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/witness/$day.txt" \
+              -f branch=log-witness \
+              -f message="Witness $day: $fp" \
+              -f content="$(base64 -w0 < "$file")" >/dev/null
+            echo "witnessed $day $fp"
+          done

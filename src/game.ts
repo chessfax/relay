@@ -399,7 +399,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
     );
   }
 
-  /** Appends one Game Event (docs/protocol.md "Appending"). */
+  /** Appends one Game Event (protocol/protocol.md "Appending"). */
   async append(secretHash: string, e: Append): Promise<Reply> {
     const now = Date.now();
     await this.settleTime(now);

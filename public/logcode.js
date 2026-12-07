@@ -1,4 +1,4 @@
-// Log codes (decision log PV39, docs/protocol.md, the Public Log): three words from the EFF short word
+// Log codes (decision log PV39, protocol/protocol.md, the Public Log): three words from the EFF short word
 // list 1 that name a log entry, read from the first 40 bits of its `game` hash. A presentation of
 // `game`, not a field of the log. The phone shows the same three words on a finished online Game.
 

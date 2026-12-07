@@ -1,4 +1,4 @@
-// The Relay's Worker: routes docs/protocol.md onto one CorrespondenceGame Durable Object per Game,
+// The Relay's Worker: routes protocol/protocol.md onto one CorrespondenceGame Durable Object per Game,
 // and in v2 onto the community's Matchmaker and PublicLog (src/community.ts: one community today, the
 // Commons); its crons feed the Heartbeat and seal the Public Log. It hashes every secret before handing it on, so a Durable Object never sees a seat
 // secret or an open invite in the clear. (A rematchOffer's join token is the exception: it is a Game

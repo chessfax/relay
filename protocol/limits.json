@@ -1,0 +1,5 @@
+{
+  "about": "Limits both sides rely on (docs/protocol.md): the Relay enforces them (relay/src/protocol.ts), and a client stays inside them.",
+  "maxWsMessageBytes": 256,
+  "presenceTimeoutMs": 10000
+}

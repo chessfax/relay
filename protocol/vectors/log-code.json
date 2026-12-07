@@ -1,0 +1,81 @@
+{
+  "about": "The Log code (docs/protocol.md \"Log code\"): game is the Log Entry's game, SHA-256 of the gameId; n40 is its first 10 hex characters as a number; n is n40 modulo 1296^3; indices are n's three base-1296 digits, most significant first, each a line of the word list counted from 0; code is their words joined by single spaces.",
+  "wordList": "eff_short_wordlist_1.txt",
+  "wordListSha256": "8f5ca830b8bffb6fe39c9736c024a00a6a6411adb3f83a9be8bfeeb6e067ae69",
+  "cases": [
+    {
+      "gameId": "Vq3kR8wLx2NfT6yHc0PzaJ",
+      "game": "3aef130f1bc12b823d883aea278bcd4561e0aff4cfa062f3d14f150da672a43b",
+      "n40": 253119106843,
+      "n": 612355867,
+      "indices": [
+        364,
+        752,
+        1051
+      ],
+      "code": "ebay paper spout"
+    },
+    {
+      "gameId": "Vq3kR8wLx2NfT6yHc0PzaK",
+      "game": "e6c07409a91eae9529c85d1961a3d90880d9f084369ea892d132b5f977595d72",
+      "n40": 991071308201,
+      "n": 635345321,
+      "indices": [
+        378,
+        347,
+        761
+      ],
+      "code": "elves duct penny"
+    }
+  ],
+  "edges": [
+    {
+      "name": "0",
+      "game": "0000000000000000000000000000000000000000000000000000000000000000",
+      "n40": 0,
+      "n": 0,
+      "indices": [
+        0,
+        0,
+        0
+      ],
+      "code": "acid acid acid"
+    },
+    {
+      "name": "1296^3 less one",
+      "game": "0081bf0fff000000000000000000000000000000000000000000000000000000",
+      "n40": 2176782335,
+      "n": 2176782335,
+      "indices": [
+        1295,
+        1295,
+        1295
+      ],
+      "code": "zoom zoom zoom"
+    },
+    {
+      "name": "1296^3 wraps to 0",
+      "game": "0081bf1000000000000000000000000000000000000000000000000000000000",
+      "n40": 2176782336,
+      "n": 0,
+      "indices": [
+        0,
+        0,
+        0
+      ],
+      "code": "acid acid acid"
+    },
+    {
+      "name": "the largest 40-bit value; only the first 10 hex characters count",
+      "game": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "n40": 1099511627775,
+      "n": 236548095,
+      "indices": [
+        140,
+        1081,
+        879
+      ],
+      "code": "cadet stomp ritzy"
+    }
+  ]
+}

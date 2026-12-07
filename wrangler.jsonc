@@ -1,4 +1,4 @@
-// The Relay (ADR 0002, docs/protocol.md). Nothing here names an account: `wrangler deploy` uses the
+// The Relay (ADR 0002, protocol/protocol.md). Nothing here names an account: `wrangler deploy` uses the
 // account you are logged in to, or CLOUDFLARE_ACCOUNT_ID. Read README.md before deploying.
 {
   "$schema": "node_modules/wrangler/config-schema.json",

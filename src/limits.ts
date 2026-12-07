@@ -1,4 +1,4 @@
-// What the Worker checks before it routes a request: the scheme (plain HTTP is refused, docs/protocol.md
+// What the Worker checks before it routes a request: the scheme (plain HTTP is refused, protocol/protocol.md
 // "Conventions") and the keys the rate limits count under (F11, L1, L2, L5).
 
 /** The key every request with a missing or unreadable `CF-Connecting-IP` shares. */

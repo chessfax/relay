@@ -1,4 +1,4 @@
-// The wire protocol (docs/protocol.md): constants, shapes, validation and errors. No chess here.
+// The wire protocol (protocol/protocol.md): constants, shapes, validation and errors. No chess here.
 // Major 1 is frozen for the phones that speak it; major 2 adds typed Time Controls, losing on time,
 // the Public Log, matchmaking and contacts.
 

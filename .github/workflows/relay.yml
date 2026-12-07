@@ -1,0 +1,139 @@
+name: relay
+
+# The Relay's own checks, and its deploy from a tagged commit (relay/README.md "Deploying").
+# A tag relay-v* on main deploys staging, checks it, deploys production, then checks that production
+# runs the tagged commit and still serves protocol v1. The deploy needs the repository secrets
+# CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID; without them it stops after the checks and says so.
+
+on:
+  pull_request:
+    paths: ["relay/**", "protocol/**", "art/pieces/**", "scripts/boundary-check.sh", "scripts/verify-log.mjs", "scripts/relay-smoke.mjs", "scripts/relay-page-test.mjs", "scripts/export-piece-svgs.py", "scripts/relay-favicon.py", ".github/workflows/relay.yml"]
+  push:
+    branches: [main]
+    paths: ["relay/**", "protocol/**", "art/pieces/**", "scripts/boundary-check.sh", "scripts/verify-log.mjs", "scripts/relay-smoke.mjs", "scripts/relay-page-test.mjs", "scripts/export-piece-svgs.py", "scripts/relay-favicon.py", ".github/workflows/relay.yml"]
+    tags: ["relay-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: relay
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: relay/package-lock.json
+      - run: npm ci
+      - name: Boundary (the relay reads protocol/, never tool/)
+        working-directory: .
+        run: |
+          scripts/boundary-check.sh --self-test
+          scripts/boundary-check.sh
+      - name: Typecheck, tests in workerd, bundle (production and staging)
+        run: |
+          npm run check
+          npx wrangler deploy --dry-run --env staging --outdir .wrangler/dry-run-staging
+      - name: The Public Log verifier's self-test
+        run: node ../scripts/verify-log.mjs --self-test
+      - name: The public page's tests, and its pieces match the Tool's
+        working-directory: .
+        run: |
+          node scripts/relay-page-test.mjs
+          node scripts/relay-page-test.mjs --samples --check
+          python3 scripts/export-piece-svgs.py --check
+          python3 scripts/relay-favicon.py --check
+
+  deploy:
+    if: startsWith(github.ref, 'refs/tags/relay-v')
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency: relay-deploy
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The tag is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: Credentials are present
+        id: creds
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::warning::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set; nothing deployed (LEDGER.md, parked for the owner)"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.creds.outputs.ready == 'true'
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: relay/package-lock.json
+      - name: Install the Relay's dependencies (no credentials in this step)
+        if: steps.creds.outputs.ready == 'true'
+        working-directory: relay
+        run: npm ci
+      - name: The Workers chessfax and chessfax-staging exist (renamed by hand first)
+        if: steps.creds.outputs.ready == 'true'
+        working-directory: relay
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          # A first deploy of a renamed Worker runs the v3 transfer migration; that is done by hand,
+          # with its checks, never by a tag (relay/README.md "Renaming the Worker").
+          for w in chessfax-staging chessfax; do
+            npx wrangler deployments list --name "$w" > /dev/null 2>&1 \
+              || { echo "::error::no Worker $w yet: follow relay/README.md \"Renaming the Worker\" first"; exit 1; }
+          done
+      - name: Deploy staging
+        if: steps.creds.outputs.ready == 'true'
+        working-directory: relay
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npx wrangler deploy --env staging --var "RELAY_COMMIT:$GITHUB_SHA"
+      # Staging's custom domain (PV58), bound to chessfax-staging in the dashboard like chessfax.com.
+      - name: Check staging (a full v1 Game, the commit, the log)
+        if: steps.creds.outputs.ready == 'true'
+        run: |
+          for i in 1 2 3 4 5 6; do
+            node scripts/relay-smoke.mjs https://staging.chessfax.com --commit "$GITHUB_SHA" --full && break
+            [ "$i" = 6 ] && exit 1
+            sleep 10
+          done
+          node scripts/verify-log.mjs https://staging.chessfax.com
+      - name: Deploy production
+        if: steps.creds.outputs.ready == 'true'
+        working-directory: relay
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy --var "RELAY_COMMIT:$GITHUB_SHA"
+      - name: Check production (the commit, v1 create and cancel, the log; the old address too)
+        if: steps.creds.outputs.ready == 'true'
+        run: |
+          for i in 1 2 3 4 5 6; do
+            node scripts/relay-smoke.mjs https://chessfax.com --commit "$GITHUB_SHA" && break
+            [ "$i" = 6 ] && exit 1
+            sleep 10
+          done
+          node scripts/verify-log.mjs https://chessfax.com
+          # 0.6.x phones use the old address: the same Worker must answer there (PV40).
+          old=$(curl -fsS https://chess-relay.yarosz.com/health)
+          echo "chess-relay.yarosz.com/health: $old"
+          echo "$old" | grep -q "\"commit\":\"$GITHUB_SHA\"" || { echo "::error::chess-relay.yarosz.com does not run $GITHUB_SHA"; exit 1; }

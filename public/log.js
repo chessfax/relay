@@ -1,5 +1,5 @@
 // The Public Log as the page reads it: canonical JSON, Entry Hashes, Merkle roots and Fingerprints
-// recomputed in the browser (docs/protocol.md v2, the Public Log), each Log Entry replayed by the
+// recomputed in the browser (protocol/protocol.md v2, the Public Log), each Log Entry replayed by the
 // page's own rules, and the figures for one Log Day.
 
 import { replay, kind, squareName } from "./chess.js";

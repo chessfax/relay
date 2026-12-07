@@ -3,8 +3,8 @@
 // Also: the files in protocol/ that both sides read hold the Relay to what the Tool expects.
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import commonsFile from "../../../protocol/commons.json?raw";
-import limitsFile from "../../../protocol/limits.json?raw";
+import commonsFile from "../../protocol/commons.json?raw";
+import limitsFile from "../../protocol/limits.json?raw";
 import wranglerFile from "../../wrangler.jsonc?raw";
 import {
   COMMONS,

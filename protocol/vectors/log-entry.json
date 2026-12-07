@@ -1,0 +1,48 @@
+{
+  "about": "The Public Log's test vector (docs/protocol.md, v2, \"The Public Log\"; ADR 0007): a Log Entry, its canonical JSON and Entry Hash, then two Log Days, the one that holds it and an empty one after it. Each day gives its Entry Hashes (ascending), count, Merkle root (RFC 6962, SHA-256), canonical day record and Fingerprint. Every hash is SHA-256 in lowercase hex: of the UTF-8 bytes of the canonical JSON for h and the Fingerprint, of 0x00 followed by the Entry Hash's 32 bytes for a one-entry root, of no bytes for an empty day's root.",
+  "gameId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "entry": {
+    "game": "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb",
+    "timeControl": {
+      "kind": "correspondence",
+      "days": 3
+    },
+    "moves": [
+      "e2e4",
+      "e7e5",
+      "d1h5"
+    ],
+    "days": [
+      1,
+      1,
+      2
+    ],
+    "endDay": 3,
+    "ending": "resignation",
+    "result": "1-0"
+  },
+  "canonical": "{\"game\":\"ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb\",\"timeControl\":{\"kind\":\"correspondence\",\"days\":3},\"moves\":[\"e2e4\",\"e7e5\",\"d1h5\"],\"days\":[1,1,2],\"endDay\":3,\"ending\":\"resignation\",\"result\":\"1-0\"}",
+  "h": "f7b3d7728729b22f8d8fa2ec956a5a47292e9bfd868a2c6dc449b8073841df14",
+  "days": [
+    {
+      "day": "2026-12-05",
+      "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+      "entries": [
+        "f7b3d7728729b22f8d8fa2ec956a5a47292e9bfd868a2c6dc449b8073841df14"
+      ],
+      "count": 1,
+      "root": "a7e264f802a5ce5a54ea880590e79c8e9ae76ef015b8fa8d0a84f4ac58216577",
+      "canonical": "{\"day\":\"2026-12-05\",\"prev\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"count\":1,\"root\":\"a7e264f802a5ce5a54ea880590e79c8e9ae76ef015b8fa8d0a84f4ac58216577\"}",
+      "fingerprint": "b355e4796ad451b7ab4219202db9f033da6069ce4d2d3d2b6e8a7eff4a801307"
+    },
+    {
+      "day": "2026-12-06",
+      "prev": "b355e4796ad451b7ab4219202db9f033da6069ce4d2d3d2b6e8a7eff4a801307",
+      "entries": [],
+      "count": 0,
+      "root": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "canonical": "{\"day\":\"2026-12-06\",\"prev\":\"b355e4796ad451b7ab4219202db9f033da6069ce4d2d3d2b6e8a7eff4a801307\",\"count\":0,\"root\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"}",
+      "fingerprint": "225d5a65f673b3953b61bac381ec6caf22f7d8534224897d6e1bc4ac317d446b"
+    }
+  ]
+}

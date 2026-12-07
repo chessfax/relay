@@ -1,0 +1,937 @@
+#!/usr/bin/env node
+// Tests the Relay's public page logic (public) on fixture logs, and serves the page with them.
+//
+//   node scripts/relay-page-test.mjs                       run the assertions
+//   node scripts/relay-page-test.mjs --serve <name> [port]  serve public with the fixture <name>
+//                                                          (unpublished, empty, quiet, three-days, tampered, mixed, busy)
+//                                                          on 127.0.0.1
+//   node scripts/relay-page-test.mjs --samples [--check]   write public/sample/<name>.json from the
+//                                                          fixtures the page's ?sample= reads, or check them
+//                                                          (full = busy, short = three-days, empty, lone-king)
+//
+// The checks marked "(browser)" load the page in headless Chrome (CHROME, or the usual install paths)
+// with --dump-dom and read what it drew. Without Chrome they are skipped, except under CI, where
+// they fail.
+//
+// The fixtures' Entry Hashes, Merkle roots and Fingerprints are computed here with node:crypto from
+// hand-written canonical JSON and RFC 6962's rules (protocol/protocol.md, "The Public Log"), not with the
+// page's own code, so the page's verification is checked against an independent reading of the format.
+
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join, extname, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), "..", "public");
+// The contract both sides read (protocol/README.md, PV42): the word list's source and the vectors.
+const PROTOCOL = join(dirname(fileURLToPath(import.meta.url)), "..", "protocol");
+const entryVector = JSON.parse(await readFile(join(PROTOCOL, "vectors", "log-entry.json"), "utf8"));
+const codeVectors = JSON.parse(await readFile(join(PROTOCOL, "vectors", "log-code.json"), "utf8"));
+const { replay, startPosition, legalMoves, playMove } = await import(join(PUBLIC, "chess.js"));
+const { verifyDay, expectedDay, readEntry, dayFigures, ZERO, openingOf } = await import(join(PUBLIC, "log.js"));
+const { boardSvg } = await import(join(PUBLIC, "board.js"));
+const { num } = await import(join(PUBLIC, "parts.js"));
+const { latestHeading, figureList, searchKind, readHash, logFailure, dayFailure, parseSan, findByMoves, findByCodeStart, moveStart, findByMoveStart, SAMPLES, FILE_SAMPLES, showsSampleSwitch, sampleHref, sampleOf } = await import(join(PUBLIC, "page.js"));
+const { hugeSample } = await import(join(PUBLIC, "sample.js"));
+const { WORDLIST_FILE, WORDLIST_SHA256, parseWordList, logCode, codeNumber, digits, readCode, readCodeStart, suggest, SPACE } = await import(join(PUBLIC, "logcode.js"));
+
+const sha = (text) => createHash("sha256").update(text, "utf8").digest("hex");
+
+/** RFC 6962's Merkle Tree Hash of Entry Hashes [hashes] (hex), with node:crypto: leaves 0x00 || h, nodes 0x01 || l || r. */
+function mth(hashes) {
+  const hash = (...parts) => createHash("sha256").update(Buffer.concat(parts)).digest();
+  const tree = (leaves) => {
+    if (leaves.length === 1) return leaves[0];
+    let k = 1;
+    while (k * 2 < leaves.length) k *= 2;
+    return hash(Buffer.of(1), tree(leaves.slice(0, k)), tree(leaves.slice(k)));
+  };
+  return hashes.length ? tree(hashes.map((h) => hash(Buffer.of(0), Buffer.from(h, "hex")))).toString("hex") : sha("");
+}
+
+/** A day record's Fingerprint, from hand-written canonical JSON. */
+const dayFingerprint = (day, prev, hashes) => {
+  const root = mth(hashes);
+  return { root, fingerprint: sha(`{"day":"${day}","prev":"${prev}","count":${hashes.length},"root":"${root}"}`) };
+};
+// The owner's literal words (decision log PV40): the panel must carry them (PV50).
+const INDEPENDENT = "ChessFax is an independent project, not made or endorsed by Light, the company that makes the Light Phone III. Light Phone is a trademark of Light.";
+
+function entry({ id, days = 3, live = null, moves, dayOf, endDay, ending, result }) {
+  const game = sha(id);
+  const tc = live ? `{"kind":"live","base":${live.base},"increment":${live.increment}}` : `{"kind":"correspondence","days":${days}}`;
+  const json =
+    `{"game":"${game}","timeControl":${tc},` +
+    `"moves":[${moves.map((m) => `"${m}"`).join(",")}],"days":[${dayOf.join(",")}],` +
+    `"endDay":${endDay},"ending":"${ending}","result":"${result}"}`;
+  const timeControl = live ? { kind: "live", ...live } : { kind: "correspondence", days };
+  return { h: sha(json), game, timeControl, moves, days: dayOf, endDay, ending, result };
+}
+
+/** Seals [days] ({day, entries}) into a served log: the listing and each day record, chained. */
+function seal(first, days) {
+  const records = {};
+  const listing = [];
+  let prev = ZERO;
+  for (const { day, entries } of days) {
+    const hashes = entries.map((e) => e.h).sort();
+    const { root, fingerprint } = dayFingerprint(day, prev, hashes);
+    const count = entries.length;
+    records[day] = { day, prev, count, root, fingerprint, entries: [...entries].sort((a, b) => (a.h < b.h ? -1 : 1)) };
+    listing.push({ day, prev, count, root, fingerprint });
+    prev = fingerprint;
+  }
+  return { log: { first, latest: listing.length ? listing[listing.length - 1].day : null, days: listing }, records };
+}
+
+const FOOLS = "f2f3 e7e5 g2g4 d8h4".split(" ");
+const CASTLES = "g1f3 g8f6 b1c3 b8c6 e2e4 e7e5 f1c4 f8c5 e1g1 e8g8 d2d3 d7d6 c1g5 h7h6 g5f6 d8f6 c3d5 f6d8".split(" ");
+const SCANDI = "e2e4 d7d5 e4d5 d8d5 b1c3 d5a5".split(" ");
+const SCHOLAR = "e2e4 e7e5 f1c4 b8c6 d1h5 g8f6 h5f7".split(" ");
+const ones = (n) => Array.from({ length: n }, (_, i) => 1 + Math.floor(i / 4));
+
+const fools = entry({ id: "game-fools", moves: FOOLS, dayOf: [1, 1, 2, 2], endDay: 2, ending: "final-move", result: "0-1" });
+const castles = entry({ id: "game-castles", days: 1, moves: CASTLES, dayOf: ones(CASTLES.length), endDay: 6, ending: "resignation", result: "1-0" });
+const scandi = entry({ id: "game-scandi", days: 7, moves: SCANDI, dayOf: [1, 1, 2, 3, 3, 4], endDay: 12, ending: "time", result: "0-1" });
+const loneKing = entry({ id: "game-lone-king", moves: SCHOLAR.slice(0, 6), dayOf: [1, 1, 2, 2, 3, 3], endDay: 6, ending: "time", result: "1/2-1/2" });
+const agreed = entry({ id: "game-agreed", moves: ["d2d4", "d7d5"], dayOf: [1, 1], endDay: 1, ending: "agreement", result: "1/2-1/2" });
+// A live Game (protocol: reserved kind): counted, never timed. Its day numbers are all 1.
+const live = entry({ id: "game-live", live: { base: 300, increment: 3 }, moves: SCANDI, dayOf: [1, 1, 1, 1, 1, 1], endDay: 1, ending: "resignation", result: "1-0" });
+const removed = { h: entry({ id: "game-removed", moves: SCHOLAR, dayOf: ones(7), endDay: 2, ending: "final-move", result: "1-0" }).h, redacted: true };
+
+const FIXTURES = {
+  unpublished: () => ({ log: null, records: {} }),
+  "before-heartbeat": () => ({ log: { first: null, latest: null, days: [] }, records: {} }),
+  empty: () => seal("2026-12-04", []),
+  // The log as production first served it: one sealed day, no Games yet.
+  quiet: () => seal("2026-12-04", [{ day: "2026-12-04", entries: [] }]),
+  // One day, one Game: a draw on time against a lone king.
+  loneKing: () => seal("2026-12-03", [{ day: "2026-12-03", entries: [loneKing] }]),
+  "three-days": () =>
+    seal("2026-12-01", [
+      { day: "2026-12-01", entries: [fools, castles] },
+      { day: "2026-12-02", entries: [] },
+      { day: "2026-12-03", entries: [scandi, agreed, removed] },
+    ]),
+  // three-days with one Move of a sealed entry changed after the seal: that day must not match.
+  tampered: () => {
+    const sealed = FIXTURES["three-days"]();
+    const day = sealed.records["2026-12-01"];
+    const j = day.entries.findIndex((e) => e.moves?.length === 4);
+    day.entries[j] = { ...day.entries[j], moves: ["f2f4", "e7e5", "g2g4", "d8h4"] };
+    return sealed;
+  },
+  // three-days served with a word list one byte off the EFF's: the page must compute no Log code.
+  "bad-wordlist": () => ({ ...FIXTURES["three-days"](), wordList: (bytes) => Buffer.from(bytes.toString("utf8").replace("acid", "acie")) }),
+  mixed: () =>
+    seal("2026-12-02", [
+      { day: "2026-12-02", entries: [castles] },
+      { day: "2026-12-03", entries: [fools, live] },
+    ]),
+  busy: () => {
+    const pool = [
+      [FOOLS, "final-move", "0-1"], [SCHOLAR, "final-move", "1-0"], [CASTLES, "resignation", "1-0"],
+      [SCANDI, "time", "0-1"], [SCHOLAR.slice(0, 6), "time", "1/2-1/2"], [["d2d4", "d7d5", "c2c4", "e7e6"], "agreement", "1/2-1/2"],
+      [["e2e4", "c7c5", "g1f3", "d7d6", "d2d4", "c5d4", "f3d4"], "resignation", "0-1"],
+    ];
+    const days = [];
+    let seed = 7;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 70; i++) {
+      const day = new Date(Date.UTC(2026, 8, 25 + i)).toISOString().slice(0, 10);
+      const n = i === 69 ? 6 : Math.floor(rnd() * rnd() * 9 * Math.min(1, i / 30));
+      const entries = Array.from({ length: n }, (_, j) => {
+        const [moves, ending, result] = pool[Math.floor(rnd() * pool.length)];
+        const dayOf = moves.map((_, k) => 1 + Math.floor(k / 3));
+        return entry({ id: `${day}-${j}`, days: [1, 3, 7][j % 3], moves, dayOf, endDay: dayOf[dayOf.length - 1] + (ending === "final-move" ? 0 : 1), ending, result });
+      });
+      days.push({ day, entries });
+    }
+    return seal("2026-09-25", days);
+  },
+};
+
+/** The page's sample files (?sample=<name>): each fixture's log and day records, as served. */
+const SAMPLE_DIR = join(PUBLIC, "sample");
+const SAMPLE_FIXTURES = { full: "busy", short: "three-days", empty: "empty", "lone-king": "loneKing" };
+const sampleJson = (name) => JSON.stringify(FIXTURES[SAMPLE_FIXTURES[name]]()) + "\n";
+
+/** Writes the sample files, or with [check] lists those that differ from the fixtures. */
+async function samples(check) {
+  const stale = [];
+  if (!check) await mkdir(SAMPLE_DIR, { recursive: true });
+  for (const name of FILE_SAMPLES) {
+    const file = join(SAMPLE_DIR, `${name}.json`);
+    if (check) {
+      const shipped = await readFile(file, "utf8").catch(() => null);
+      if (shipped !== sampleJson(name)) stale.push(`public/sample/${name}.json`);
+    } else {
+      await writeFile(file, sampleJson(name));
+    }
+  }
+  return stale;
+}
+
+function perft(pos, depth) {
+  if (depth === 0) return 1;
+  let n = 0;
+  for (const m of legalMoves(pos)) n += perft(playMove(pos, m).pos, depth - 1);
+  return n;
+}
+
+async function test() {
+  const results = [];
+  const check = async (name, f) => {
+    await f();
+    results.push(name);
+    console.log(`ok - ${name}`);
+  };
+
+  await check("the panel ends with who makes this: independent of Light, LightChess free, the coffee link; the panel opens with ChessFax", async () => {
+    const html = (await readFile(join(PUBLIC, "index.html"), "utf8")).replace(/\s+/g, " ");
+    // Owner, 2026-12-06 (PV50): the credits are in "What is this?" only; the footer is empty unless
+    // staging's sample switch fills it.
+    assert.match(html, /<footer class="pagefoot" hidden><\/footer>/, "an empty, hidden footer");
+    const credits = html.match(/<h3>Who makes this<\/h3>(.*?)<p class="foot">/)?.[1] ?? "";
+    assert.ok(credits.includes(`<p>${INDEPENDENT}</p>`), "the independence sentence");
+    assert.ok(credits.includes('<p><a href="https://github.com/yarosz/light-chess">LightChess</a> is free. If you enjoy it, you can <a href="https://buymeacoffee.com/yarosz">buy me a coffee</a>.</p>'), "LightChess, linked to its repository, and the coffee link");
+    assert.equal(html.split(INDEPENDENT).length - 1, 1, "the sentence is in the panel only");
+    assert.ok(!/approved/i.test(html), "the page never says approved");
+    const about = html.match(/<aside [^>]*id="about"[^>]*>(.*?)<\/aside>/)?.[1] ?? "";
+    // The owner's opening (three paragraphs, verbatim): what ChessFax is, and where the Tool's source is.
+    const opening = about.match(/<h2>What is this\?<\/h2>(.*?)<h3>/)?.[1] ?? "";
+    assert.equal((opening.match(/<p>/g) ?? []).length, 3, "three opening paragraphs");
+    assert.ok(opening.startsWith(" <p>ChessFax is a relay and public archive for correspondence chess played on the Light Phone III."), "the panel opens with what ChessFax is");
+    assert.ok(opening.includes('<a href="https://github.com/yarosz/light-chess">github.com/yarosz/light-chess</a>'), "the opening links the repository");
+    assert.ok(opening.includes("the Game ID is replaced with its SHA-256 hash"), "and says how the Game ID is published");
+    assert.ok(html.includes("<title>ChessFax: Public Log</title>") && html.includes('<link rel="icon" href="favicon.ico"'));
+  });
+
+  await check("the page's sample files match the fixtures, and the switch shows on staging only", async () => {
+    assert.deepEqual(SAMPLES, ["full", "short", "empty", "lone-king", "huge"]);
+    assert.deepEqual(FILE_SAMPLES, Object.keys(SAMPLE_FIXTURES));
+    assert.equal(sampleOf("?sample"), "full");
+    assert.equal(sampleOf("?sample="), "full");
+    assert.equal(sampleOf("?q=e4&sample=lone-king"), "lone-king");
+    assert.equal(sampleOf("?sample=busy"), null, "only the plain names");
+    assert.equal(sampleOf("?q=e4"), null);
+    assert.deepEqual(await samples(true), [], "run: node scripts/relay-page-test.mjs --samples");
+    assert.ok(showsSampleSwitch("chessfax-staging.example.workers.dev"));
+    assert.ok(showsSampleSwitch("localhost") && showsSampleSwitch("127.0.0.1"));
+    for (const host of ["chessfax.com", "chess-relay.yarosz.com", "xchessfax-staging.example"]) assert.ok(!showsSampleSwitch(host), host);
+    assert.equal(sampleHref("https://chessfax.com/?sample=short&q=e4#2026-12-01", null), "/?q=e4");
+    assert.equal(sampleHref("https://chessfax.com/?sample=huge", "full"), "/?sample");
+    assert.equal(sampleHref("https://chessfax.com/", "lone-king"), "/?sample=lone-king");
+    assert.equal(sampleHref("https://chessfax.com/?sample", null), "/");
+  });
+
+  await check("the huge sample, built small, is sealed as the Relay seals: every day verifies", async () => {
+    const { log, records } = await hugeSample({ days: 10, last: "2026-12-04", seed: 7 });
+    assert.equal(log.days.length, 10);
+    assert.equal(log.first, "2026-11-25");
+    assert.equal(log.days.at(-1).count, 80, "the last day has 80 Games");
+    let before = ZERO;
+    for (const [i, d] of log.days.entries()) {
+      const v = await verifyDay(records[d.day], d, before, expectedDay(log, i));
+      assert.ok(v.ok, `${d.day} verifies`);
+      before = d.fingerprint;
+    }
+    // One entry's hash, recomputed here from hand-written canonical JSON with node:crypto.
+    const e = records["2026-12-04"].entries[0];
+    const tc = e.timeControl.kind === "live" ? `{"kind":"live","base":${e.timeControl.base},"increment":${e.timeControl.increment}}` : `{"kind":"correspondence","days":${e.timeControl.days}}`;
+    const json = `{"game":"${e.game}","timeControl":${tc},"moves":[${e.moves.map((m) => `"${m}"`).join(",")}],"days":[${e.days.join(",")}],"endDay":${e.endDay},"ending":"${e.ending}","result":"${e.result}"}`;
+    assert.equal(sha(json), e.h);
+    const read = Object.values(records).flatMap((r) => r.entries.map(readEntry));
+    assert.ok(read.every((x) => !x.game.error), "every Game replays to its end");
+    assert.ok(read.every((x) => x.days.every((n, k) => k === 0 || n >= x.days[k - 1]) && x.endDay >= x.days.at(-1)), "day numbers never go back");
+    const again = await hugeSample({ days: 10, last: "2026-12-04", seed: 7 });
+    assert.equal(again.log.days.at(-1).fingerprint, log.days.at(-1).fingerprint, "the same seed, the same sample");
+  });
+
+  await check("SAN of 1. f3 e5 2. g4 Qh4#, checkmate by the queen", () => {
+    const g = replay(FOOLS);
+    assert.deepEqual(g.plies.slice(1).map((p) => p.san), ["f3", "e5", "g4", "Qh4#"]);
+    assert.equal(g.end, "checkmate");
+    const e = readEntry(fools);
+    assert.equal(e.endingText, "Checkmate, by queen");
+    assert.equal(e.mated, "h4");
+    assert.equal(e.opening, "Barnes Opening");
+  });
+
+  await check("SAN of castling, captures and a recapture", () => {
+    const sans = replay(CASTLES).plies.slice(1).map((p) => p.san);
+    assert.deepEqual(sans.slice(8), ["O-O", "O-O", "d3", "d6", "Bg5", "h6", "Bxf6", "Qxf6", "Nd5", "Qd8"]);
+    assert.equal(openingOf(sans), "Réti Opening");
+    assert.equal(openingOf(["a3"]), "Other first moves");
+    assert.equal(openingOf(replay(SCHOLAR).plies.slice(1).map((p) => p.san)), "Bishop's Opening");
+  });
+
+  await check("SAN disambiguation, en passant, promotion with check", () => {
+    const sans = replay("g1f3 a7a6 b1c3 a6a5 c3e4 a5a4 e4g5 h7h6 e2e4 d7d5 e4d5 c7c5 d5c6 b7b6 c6c7 h6g5 c7d8q".split(" ")).plies.slice(1).map((p) => p.san);
+    assert.deepEqual(sans.slice(-7), ["exd5", "c5", "dxc6", "b6", "c7", "hxg5", "cxd8=Q+"]);
+    const both = replay("g1f3 a7a6 b1c3 a6a5 c3d5 a5a4 f3e5 a4a3 d5c3 h7h6 c3e4 h6h5 e4g5 h5h4 g5f3".split(" "));
+    assert.equal(both.plies.at(-1).san, "Ngf3");
+    assert.equal(replay(["e2e5"]).error.ply, 1, "an illegal Move stops the replay");
+  });
+
+  await check("perft from the start and from Kiwipete", () => {
+    assert.equal(perft(startPosition(), 3), 8902);
+    assert.equal(perft(kiwipete(), 3), 97862);
+  });
+
+  await check("captures counted per side", () => {
+    const f = dayFigures([readEntry(castles), readEntry(fools)]);
+    assert.deepEqual(f.captured.white, ["B"]);
+    assert.deepEqual(f.captured.black, ["n"]);
+    assert.equal(f.games, 2);
+    assert.equal(f.moves, 22);
+    assert.equal(f.daysPerGame, 4);
+    assert.equal(f.mateShare, 50);
+  });
+
+  await check("a log of three days verifies, the empty day included", async () => {
+    const { log, records } = FIXTURES["three-days"]();
+    let before = ZERO;
+    for (const [i, d] of log.days.entries()) {
+      const v = await verifyDay(records[d.day], d, before, expectedDay(log, i));
+      assert.ok(v.ok, `${d.day} verifies`);
+      before = d.fingerprint;
+    }
+    assert.deepEqual(log.days.map((d) => d.count), [2, 0, 3]);
+    const last = await verifyDay(records["2026-12-03"], log.days[2], log.days[1].fingerprint);
+    assert.deepEqual([...last.entries].sort(), ["moves not shown", "verified", "verified"]);
+  });
+
+  await check("a sealed day missing from the listing does not match", async () => {
+    const { log, records } = FIXTURES["three-days"]();
+    const dropped = { ...log, days: [log.days[0], log.days[2]] };
+    const v = await verifyDay(records[log.days[2].day], dropped.days[1], dropped.days[0].fingerprint, expectedDay(dropped, 1));
+    assert.equal(v.sequence, false);
+    assert.equal(v.ok, false);
+    assert.equal(v.expected, log.days[1].day);
+    const late = { ...log, first: "2026-11-30" };
+    assert.equal((await verifyDay(records[log.days[0].day], log.days[0], ZERO, expectedDay(late, 0))).ok, false);
+  });
+
+  await check("a changed Move or a broken chain does not match", async () => {
+    const { log, records } = FIXTURES["three-days"]();
+    const day = structuredClone(records["2026-12-01"]);
+    const j = day.entries.findIndex((e) => e.moves?.length === 4);
+    day.entries[j].moves = ["f2f4", "e7e5", "g2g4", "d8h4"];
+    const v = await verifyDay(day, log.days[0], ZERO);
+    assert.equal(v.entries[j], "does not match");
+    assert.equal(v.ok, false);
+    assert.equal(v.fingerprint, true, "the Fingerprint covers hashes, not Moves");
+    const w = await verifyDay(records["2026-12-02"], log.days[1], ZERO);
+    assert.equal(w.prev, false);
+    const swapped = { ...records["2026-12-02"], fingerprint: log.days[2].fingerprint };
+    assert.equal((await verifyDay(swapped, log.days[1], log.days[0].fingerprint)).fingerprint, false);
+  });
+
+  // A day served with [entries] in the given order, its root and Fingerprint taken over that order, and its listing row.
+  const served = (day, prev, entries) => {
+    const { root, fingerprint } = dayFingerprint(day, prev, entries.map((e) => e.h));
+    const count = entries.length;
+    return { record: { day, prev, count, root, fingerprint, entries }, listed: { day, prev, count, root, fingerprint } };
+  };
+
+  await check("entries out of ascending order of hash do not match", async () => {
+    const [low, high] = [fools, castles].sort((a, b) => (a.h < b.h ? -1 : 1));
+    const ok = served("2026-12-01", ZERO, [low, high]);
+    assert.ok((await verifyDay(ok.record, ok.listed, ZERO)).ok);
+    const { record, listed } = served("2026-12-01", ZERO, [high, low]);
+    const v = await verifyDay(record, listed, ZERO);
+    assert.equal(v.fingerprint, true, "the Fingerprint covers the served order");
+    assert.equal(v.order, false);
+    assert.deepEqual(v.entries, ["verified", "does not match"]);
+    assert.equal(v.ok, false);
+  });
+
+  await check("a repeated entry does not match", async () => {
+    const { record, listed } = served("2026-12-01", ZERO, [fools, fools]);
+    const v = await verifyDay(record, listed, ZERO);
+    assert.equal(v.fingerprint, true);
+    assert.deepEqual(v.entries, ["verified", "does not match"]);
+    assert.equal(v.ok, false);
+    const redacted = served("2026-12-01", ZERO, [removed, removed]);
+    assert.deepEqual((await verifyDay(redacted.record, redacted.listed, ZERO)).entries, ["moves not shown", "does not match"]);
+  });
+
+  await check("an entry with more Moves than day numbers does not match", async () => {
+    const short = entry({ id: "game-short", moves: FOOLS, dayOf: [1, 1, 2], endDay: 2, ending: "final-move", result: "0-1" });
+    const { record, listed } = served("2026-12-01", ZERO, [short]);
+    const v = await verifyDay(record, listed, ZERO);
+    assert.deepEqual(v.entries, ["does not match"], "its hash is right, its lengths are not");
+    assert.equal(v.ok, false);
+  });
+
+  await check("RFC 6962 roots: the page's merkle.js and this file's node:crypto reading agree, 0 to 17 entries", async () => {
+    const { merkleRoot, EMPTY_ROOT } = await import(join(PUBLIC, "merkle.js"));
+    assert.equal(mth([]), EMPTY_ROOT);
+    for (let n = 0; n <= 17; n++) {
+      const hashes = Array.from({ length: n }, (_, k) => sha(`entry ${k}`)).sort();
+      assert.equal(await merkleRoot(hashes), mth(hashes), `${n} entries`);
+    }
+  });
+
+  await check("a root or count that does not match the entries served does not match", async () => {
+    const { log, records } = FIXTURES["three-days"]();
+    const day = records["2026-12-03"];
+    // A dropped entry: the served root is the sealed one, the entries no longer give it.
+    const dropped = { ...day, entries: day.entries.slice(1) };
+    const v = await verifyDay(dropped, log.days[2], log.days[1].fingerprint);
+    assert.equal(v.root, false);
+    assert.equal(v.fingerprint, false);
+    assert.equal(v.ok, false);
+    const recounted = { ...day, count: 2 };
+    const w = await verifyDay(recounted, log.days[2], log.days[1].fingerprint);
+    assert.equal(w.root, false);
+    assert.equal(w.ok, false);
+    const otherRoot = { ...log.days[2], root: log.days[1].root };
+    assert.equal((await verifyDay(day, otherRoot, log.days[1].fingerprint)).listed, false);
+  });
+
+  await check("a count or Fingerprint the listing disagrees on does not match", async () => {
+    const { log, records } = FIXTURES["three-days"]();
+    const v = await verifyDay(records["2026-12-03"], { ...log.days[2], count: 2 }, log.days[1].fingerprint);
+    assert.equal(v.count, false);
+    assert.equal(v.ok, false);
+    const w = await verifyDay(records["2026-12-03"], { ...log.days[2], fingerprint: log.days[1].fingerprint }, log.days[1].fingerprint);
+    assert.equal(w.fingerprint, true);
+    assert.equal(w.listed, false);
+    assert.equal(w.ok, false);
+  });
+
+  await check("the spec's test vector (protocol/vectors/log-entry.json) verifies", async () => {
+    assert.equal(sha(entryVector.gameId), entryVector.entry.game);
+    assert.equal(sha(entryVector.canonical), entryVector.h);
+    const e = { h: entryVector.h, ...entryVector.entry };
+    const [first, second] = entryVector.days;
+    assert.equal(first.prev, ZERO);
+    assert.equal(sha(first.canonical), first.fingerprint);
+    assert.deepEqual(dayFingerprint(first.day, first.prev, first.entries), { root: first.root, fingerprint: first.fingerprint });
+    assert.deepEqual(dayFingerprint(second.day, second.prev, second.entries), { root: second.root, fingerprint: second.fingerprint });
+    const { day: d1, prev: p1, count: c1, root: r1, fingerprint: f1 } = first;
+    const record = { day: d1, prev: p1, count: c1, root: r1, fingerprint: f1, entries: [e] };
+    const v = await verifyDay(record, { day: d1, prev: p1, count: c1, root: r1, fingerprint: f1 }, ZERO);
+    assert.deepEqual(v.entries, ["verified"]);
+    assert.equal(v.computed, first.fingerprint);
+    assert.ok(v.ok);
+    const { day: d2, prev: p2, count: c2, root: r2, fingerprint: f2 } = second;
+    const empty = { day: d2, prev: p2, count: c2, root: r2, fingerprint: f2, entries: [] };
+    const w = await verifyDay(empty, { day: d2, prev: p2, count: c2, root: r2, fingerprint: f2 }, first.fingerprint);
+    assert.equal(w.computed, second.fingerprint);
+    assert.ok(w.ok);
+  });
+
+  await check("a bad URL hash does not throw and falls back", () => {
+    assert.deepEqual(readHash("#%E0%A4%A"), { day: null, game: null });
+    assert.deepEqual(readHash("#%"), { day: null, game: null });
+    assert.deepEqual(readHash(""), { day: null, game: null });
+    assert.deepEqual(readHash("#not-a-day/zz"), { day: null, game: null });
+    assert.deepEqual(readHash("#2026-12-03/f7b3d7728729"), { day: "2026-12-03", game: "f7b3d7728729" });
+  });
+
+  await check("the page says why the log could not be read", () => {
+    assert.equal(logFailure(Object.assign(new Error("/v2/log answered 404"), { status: 404 })), "The log is not published yet.");
+    // An outage says that Games in progress are safe (PV41); a log not yet published is no outage.
+    const safe = "Games in progress are safe; they continue when ChessFax is back.";
+    assert.equal(logFailure(new TypeError("Failed to fetch")), `The log could not be reached. ${safe}`);
+    assert.equal(logFailure(Object.assign(new Error("/v2/log answered 500"), { status: 500 })), `The log could not be read: /v2/log answered 500. ${safe}`);
+    assert.equal(dayFailure(Object.assign(new Error("/v2/log/2026-12-03 answered 503"), { status: 503 })), `could not be read: /v2/log/2026-12-03 answered 503. ${safe}`);
+  });
+
+  await check("a redacted entry reads as moves not shown", async () => {
+    const e = readEntry(removed);
+    assert.equal(e.redacted, true);
+    const f = dayFigures(FIXTURES["three-days"]().records["2026-12-03"].entries.map(readEntry));
+    assert.equal(f.games, 3);
+    assert.equal(f.covered, 2);
+    assert.deepEqual(f.endings.map((r) => r[0]).sort(), ["Draw agreed", "Lost on time"]);
+  });
+
+  await check("a draw on time reads as a draw and counts under its own label", async () => {
+    const e = readEntry(loneKing);
+    assert.equal(e.endingText, "Draw: time ran out against a lone king");
+    assert.equal(e.result, "½-½");
+    assert.equal(readEntry(scandi).endingText, "Lost on time");
+    const f = dayFigures([loneKing, scandi, agreed].map(readEntry));
+    assert.deepEqual(f.endings, [["Draw agreed", 1], ["Draw: time ran out against a lone king", 1], ["Lost on time", 1]]);
+    const { record, listed } = served("2026-12-01", ZERO, [loneKing]);
+    assert.deepEqual((await verifyDay(record, listed, ZERO)).entries, ["verified"]);
+  });
+
+  await check("a log before the Relay's first heartbeat (first: null) reads well", () => {
+    const { log } = FIXTURES["before-heartbeat"]();
+    const head = latestHeading(log, new Date("2026-12-04T12:00:00Z"));
+    assert.equal(head.title, "Yesterday");
+    assert.match(head.note, /^No day has been sealed yet\. The log starts with the Relay's first heartbeat/);
+  });
+
+  await check("the empty log and an empty day read well", () => {
+    const { log } = FIXTURES.empty();
+    const head = latestHeading(log, new Date("2026-12-04T12:00:00Z"));
+    assert.equal(head.title, "Yesterday");
+    assert.match(head.note, /^No day has been sealed yet\. The log starts on 4 Dec 2026\./);
+    const f = dayFigures([]);
+    assert.deepEqual(figureList(f).map(([value, label]) => [value, label]), [
+      ["0", "Games yesterday"],
+      ["0", "Moves yesterday"],
+      ["—", "days per Game"],
+      ["—", "by checkmate"],
+    ]);
+    const oneDay = dayFigures([readEntry(agreed)]);
+    assert.equal(oneDay.daysPerGame, 1);
+    assert.deepEqual(figureList(oneDay)[2].slice(0, 2), ["1", "day per Game"], "one day, singular");
+    assert.equal(figureList(dayFigures([readEntry(fools)]), "on 3 Dec")[0][1], "Game on 3 Dec");
+    const three = FIXTURES["three-days"]().log;
+    assert.equal(latestHeading(three, new Date("2026-12-04T00:10:00Z")).title, "Yesterday, 3 Dec 2026");
+    assert.equal(latestHeading(three, new Date("2026-12-09T00:10:00Z")).title, "Latest sealed day, 3 Dec 2026");
+  });
+
+  await check("the board draws the Tool's shades, marks and coordinates", () => {
+    const g = replay(FOOLS);
+    const last = g.plies.at(-1);
+    const svg = boardSvg({ board: last.pos.board, lastMove: last, check: 4 });
+    assert.equal((svg.match(/fill="#b2b2b2"/g) ?? []).length, 2, "two last-move squares");
+    assert.equal((svg.match(/<rect [^>]*width="3.6" height="12.6"\/>/g) ?? []).length, 8, "four corners on each");
+    assert.match(svg, /<circle [^>]*r="18" [^>]*stroke="#1e1e1e" stroke-width="4.95"/, "the check ring");
+    assert.ok(!/>e<\/text>/.test(svg), "no file letter on the checked king's square (K1)");
+    assert.ok(/>a<\/text>/.test(svg) && />8<\/text>/.test(svg), "coordinates elsewhere");
+    assert.equal((svg.match(/<use /g) ?? []).length, 32);
+  });
+
+  const words = parseWordList(await readFile(join(PUBLIC, WORDLIST_FILE), "utf8"));
+
+  await check("the word list is the EFF short list 1, byte for byte", async () => {
+    const bytes = await readFile(join(PUBLIC, WORDLIST_FILE));
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), WORDLIST_SHA256);
+    assert.equal(WORDLIST_SHA256, "8f5ca830b8bffb6fe39c9736c024a00a6a6411adb3f83a9be8bfeeb6e067ae69");
+    assert.equal(words.length, 1296);
+    assert.deepEqual([words[0], words[364], words[1295]], ["acid", "ebay", "zoom"]);
+  });
+
+  // The phone checks its own copy against protocol/ (LogCodeTest), so neither side reads the other's.
+  await check("the page's word list is protocol's, byte for byte", async () => {
+    const source = await readFile(join(PROTOCOL, codeVectors.wordList));
+    const page = await readFile(join(PUBLIC, WORDLIST_FILE));
+    assert.equal(codeVectors.wordList, WORDLIST_FILE);
+    assert.equal(codeVectors.wordListSha256, WORDLIST_SHA256);
+    assert.ok(page.equals(source), "public and protocol/ differ");
+  });
+
+  await check("Log codes pass protocol's vectors", () => {
+    assert.equal(codeVectors.cases.length, 2);
+    for (const c of codeVectors.cases) {
+      assert.equal(sha(c.gameId), c.game);
+      assert.equal(parseInt(c.game.slice(0, 10), 16), c.n40);
+      assert.equal(codeNumber(c.game), c.n);
+      assert.deepEqual(digits(codeNumber(c.game)), c.indices);
+      assert.equal(logCode(c.game, words), c.code);
+    }
+    assert.equal(logCode(sha("Vq3kR8wLx2NfT6yHc0PzaJ"), words), "ebay paper spout");
+    assert.equal(codeVectors.edges.length, 4);
+    for (const e of codeVectors.edges) {
+      assert.equal(codeNumber(e.game), e.n, e.name);
+      assert.deepEqual(digits(codeNumber(e.game)), e.indices, e.name);
+      assert.equal(logCode(e.game, words), e.code, e.name);
+    }
+    assert.equal(logCode(hexOf(SPACE), words), "acid acid acid", "1296^3 wraps to the first");
+    assert.equal(codeNumber("f".repeat(64)), (2 ** 40 - 1) % SPACE);
+  });
+
+  await check("a typed Log code is normalised, and suggestions come from the list", () => {
+    assert.equal(readCode("  EBAY, paper—spout! ", words).n, 612355867);
+    assert.equal(readCode("ebay.paper/spout", words).n, 612355867);
+    assert.equal(readCode("ebay paper", words).n, null);
+    assert.equal(readCode("ebay paper spout acid", words).n, null);
+    assert.deepEqual(readCode("ebay papr spout", words).unknown, ["papr"]);
+    const yoyo = words.indexOf("yo-yo");
+    assert.ok(yoyo > 0);
+    assert.equal(readCode("yo-yo acid acid", words).n, yoyo * 1296 ** 2);
+    assert.equal(readCode("yo yo acid acid", words).n, yoyo * 1296 ** 2, "yo-yo survives the separator rule");
+    assert.equal(logCode(hexOf(yoyo * 1296 ** 2), words), "yo-yo acid acid");
+    assert.ok(suggest("eb", words).includes("ebay"));
+    assert.ok(suggest("pa", words).length && suggest("pa", words).every((w) => w.startsWith("pa")));
+    assert.deepEqual(suggest("", words), []);
+    const { records } = FIXTURES.busy();
+    const all = Object.values(records).flatMap((r) => r.entries.map((e) => ({ entry: readEntry(e), day: r.day })));
+    const target = all[all.length - 1];
+    const n = readCode(logCode(target.entry.gameHash, words), words).n;
+    const found = findByCodeStart(all, words, readCodeStart(logCode(target.entry.gameHash, words), words).test);
+    assert.ok(found.some((it) => it.entry.h === target.entry.h), "the entry is found by its code");
+    assert.ok(found.every((it) => codeNumber(it.entry.gameHash) === n), "and only entries with that code");
+  });
+
+  await check("a half-typed Log code lists the Games whose code starts that way", () => {
+    const code = ["ebay", "paper", "spout"];
+    const passes = (text) => readCodeStart(text, words).test?.(code) ?? null;
+    for (const t of ["eb", "ebay", "EBAY ", "ebay pa", "ebay, paper", "ebay paper sp", "ebay paper spout", "ebay paper spout "]) assert.equal(passes(t), true, t);
+    for (const t of ["ebb", "ebay pap ", "acid", "ebay paper spouts"]) assert.notEqual(passes(t), true, t);
+    assert.equal(readCodeStart("ebay papr", words).test, null, "a start no word has");
+    assert.deepEqual(readCodeStart("ebay papr", words).unknown, ["papr"]);
+    assert.deepEqual(readCodeStart("ebay papr ", words).unknown, ["papr"]);
+    assert.equal(readCodeStart("ebay paper spout acid", words).test, null, "more than three words");
+    assert.equal(readCodeStart("yo ", words).test(["yo-yo", "acid", "acid"]), true, "yo waits for -yo");
+    assert.equal(readCodeStart("yo yo ac", words).test(["yo-yo", "acid", "acid"]), true);
+    for (const t of ["yo-y", "yo y", "acid yo-"]) assert.ok(readCodeStart(t, words).test, `${t}: yo-yo half typed is not red`);
+    assert.equal(readCodeStart("yo-y", words).test(["yo-yo", "acid", "acid"]), true);
+    for (const t of ["-", "...", "?", " "]) assert.equal(readCodeStart(t, words).test, null, `${JSON.stringify(t)} is no start`);
+    const { records } = FIXTURES.busy();
+    const all = Object.values(records).flatMap((r) => r.entries.map((e) => ({ entry: readEntry(e), day: r.day })));
+    const target = all[all.length - 1];
+    const [first, second] = logCode(target.entry.gameHash, words).split(" ");
+    const byFirst = findByCodeStart(all, words, readCodeStart(first, words).test);
+    const byTwo = findByCodeStart(all, words, readCodeStart(`${first} ${second}`, words).test);
+    assert.ok(byFirst.some((it) => it.entry.h === target.entry.h) && byTwo.some((it) => it.entry.h === target.entry.h), "found from the first word on");
+    assert.ok(byFirst.every((it) => logCode(it.entry.gameHash, words).startsWith(first)), "and only Games starting so");
+    assert.ok(byTwo.length <= byFirst.length);
+  });
+
+  await check("find by first Moves, in the page's own reading of SAN", () => {
+    assert.deepEqual(parseSan("1. e4 e5 2. Nf3+ Nc6!?"), ["e4", "e5", "Nf3", "Nc6"]);
+    assert.deepEqual(parseSan("1...e5"), ["e5"]);
+    // One search box: Moves have a digit or castling; Log code words have neither.
+    for (const t of ["e4", "1. f3 e5", "Nf3", "O-O", "o-o-o"]) assert.equal(searchKind(t), "moves", t);
+    assert.deepEqual([0, 999, 1000, 25350, 1234567].map(num), ["0", "999", "1,000", "25,350", "1,234,567"]);
+    for (const t of ["scale ritzy wasp", "SCALE, RITZY", "yo-yo", "e"]) assert.equal(searchKind(t), "code", t);
+    assert.equal(searchKind("  "), null);
+    const { records } = FIXTURES["three-days"]();
+    const all = Object.values(records).flatMap((r) => r.entries.map((e) => ({ entry: readEntry(e), day: r.day })));
+    assert.deepEqual(findByMoves(all, ["f3", "e5", "g4", "Qh4"]).map((it) => it.entry.h), [fools.h], "no check mark needed");
+    assert.deepEqual(findByMoves(all, ["e4", "d5"]).map((it) => it.entry.h), [scandi.h]);
+    assert.equal(findByMoves(all, []).length, 4, "no Moves: every entry with Moves shown");
+    for (const t of ["e", "E ", "exd", "N", "nf", "Bx", "kx"]) assert.ok(moveStart(t), t);
+    for (const t of ["t", "tin", "ebay", "nfx3", "e e", "z"]) assert.equal(moveStart(t), null, t);
+    assert.deepEqual(findByMoveStart(all, "f").map((it) => it.entry.h), [fools.h], "f finds 1. f3");
+    const illegal = { entry: readEntry({ ...FIXTURES["three-days"]().records[Object.keys(FIXTURES["three-days"]().records)[0]].entries.find((x) => !x.redacted), moves: ["e2e5", "e7e5"] }) };
+    assert.deepEqual(findByMoveStart([illegal, ...all], "e").includes(illegal), false, "a Game whose first Move is not legal is skipped, not thrown on");
+    assert.ok(findByMoveStart(all, "n").every((it) => /^[bg]1/.test(it.entry.moves[0])), "n finds knight Moves only");
+    assert.deepEqual(findByMoveStart(all, moveStart("E")).map((it) => it.entry.h).sort(), all.filter((it) => !it.entry.redacted && it.entry.moves[0]?.startsWith("e2")).map((it) => it.entry.h).sort(), "any case");
+    assert.equal(findByMoves(all, ["a3"]).length, 0);
+  });
+
+  await check("a live Game is counted, never timed", () => {
+    const e = readEntry(live);
+    assert.equal(e.kind, "live");
+    assert.equal(e.timeControl, "Live, 5 min + 3 s per move");
+    const f = dayFigures([castles, fools, live].map(readEntry));
+    assert.equal(f.games, 3);
+    assert.deepEqual(f.kinds, { correspondence: 2, live: 1 });
+    assert.equal(f.daysPerGame, 4, "the mean of 6 and 2: the live Game is left out");
+    assert.deepEqual(figureList(f).at(-1).slice(0, 2), ["1", "live Game"]);
+    assert.equal(dayFigures([readEntry(live)]).daysPerGame, null);
+  });
+
+  const browser = await chrome();
+  if (!browser) {
+    if (process.env.CI) throw new Error("the browser checks need Chrome: set CHROME");
+    console.log("skip - the browser checks: no Chrome found (set CHROME)");
+    return results;
+  }
+  // [host] loads the page under another name (mapped to 127.0.0.1); the paths it asked for are kept.
+  let seen = [];
+  const page = async (fixture, query = "", { host = "127.0.0.1" } = {}) => {
+    const server = await serve(fixture, 0, true);
+    try {
+      const rules = host === "127.0.0.1" ? [] : [`--host-resolver-rules=MAP ${host} 127.0.0.1`];
+      return await browser(`http://${host}:${server.address().port}/${query}`, rules);
+    } finally {
+      seen = server.seen;
+      server.close();
+    }
+  };
+  const text = (html) => html.replace(/<(script|style)[\s\S]*?<\/\1>/g, " ").replace(/<[^>]+>/g, " ").replace(/&[a-z#0-9]+;/g, " ");
+  const attrs = (html) => [...html.matchAll(/(?:data-tip|aria-label|title|placeholder)="([^"]*)"/g)].map((m) => m[1]).join(" ");
+  const count = (html, re) => (html.match(re) ?? []).length;
+
+  await check("(browser) the panel opens and holds the explanation", async () => {
+    const closed = await page("busy");
+    assert.match(closed, /<aside [^>]*id="about"[^>]*inert/);
+    assert.ok(!/<body class="open"/.test(closed));
+    const html = await page("busy", "?about=1");
+    assert.match(html, /<body class="open"/);
+    assert.ok(!/<aside [^>]*id="about"[^>]*inert/.test(html), "the open panel is not inert");
+    assert.match(html, /id="what" aria-expanded="true"/);
+    for (const label of ["The phones and the Relay", "Opponent's name: never sent", "Seat secret: the Relay stores only a hash", "No chess rules", "The Relay's record", "The log entry", "sample values"]) assert.ok(html.includes(label), label);
+    assert.match(html, /<dd id="sCode">ebay paper spout<\/dd>/, "the sample's Log code, from the word list");
+  });
+
+  await check("(browser) no banned words in the page's copy", async () => {
+    const banned = /\b(permanent\w*|forever|remov\w*|delet\w*|request\w*|the day after|contact\w*|redact\w*|stays|who holds)\b/i;
+    const states = [["busy", "?about=1"], ["three-days", "?about=1#2026-12-03"], ["unpublished", ""], ["empty", ""], ["quiet", ""], ["before-heartbeat", ""], ["busy", "?code=ebay%20paper%20spout"], ["busy", "?q=e4"]];
+    for (const [fixture, query] of states) {
+      const html = await page(fixture, query);
+      const copy = text(html) + " " + attrs(html);
+      assert.ok(!banned.test(copy), `${fixture}${query}: "${copy.match(banned)?.[0]}"`);
+      // Required, not banned: ChessFax says it is independent of Light, in the panel of every state.
+      const about = html.match(/<aside [^>]*id="about"[^>]*>([\s\S]*?)<\/aside>/)?.[1] ?? "";
+      assert.ok(text(about).includes(INDEPENDENT), `${fixture}${query}: the panel says ChessFax is independent of Light`);
+    }
+    assert.match(await page("three-days", "#2026-12-03"), /Moves not shown/, "a redacted entry still shows as such");
+  });
+
+  await check("(browser) a log with no Games yet says so; one day draws the calendar, labelled, but no chart", async () => {
+    const html = await page("quiet");
+    assert.match(html, /<p class="note" id="note" aria-live="polite">No Games in the log yet\. Each online Game is added after it ends\.<\/p>/);
+    assert.ok(html.includes("No Games to replay yet."), "the caption under the board");
+    assert.ok(!html.includes("Pick a Game to replay it."));
+    assert.match(html, /<div class="viewer none" id="viewer">/, "the board is dimmed");
+    assert.match(html, /<p class="lbl callbl" id="calLabel">Days sealed<\/p>\s*<div class="calwrap" id="cal" style="[^"]*">/, "the calendar, labelled, for one sealed day");
+    assert.ok(!html.includes('class="spark"'), "no Games-per-day chart");
+    assert.match(html, /<b>—<\/b><span>days per Game<\/span>/);
+    assert.ok(!/<b>none<\/b>/.test(html));
+    const busy = await page("busy");
+    assert.match(busy, /<p class="note" id="note" aria-live="polite" hidden="">/, "with Games, no note");
+    assert.match(busy, /class="spark"/);
+    assert.match(busy, /<div class="calwrap" id="cal" style="[^"]*">/, "the calendar, shown");
+    assert.match(busy, /<div class="viewer" id="viewer">/);
+    assert.match(busy, /<div class="games more" id="games">/, "a long list fades at its foot");
+  });
+
+  await check("(browser) ?sample= shows a sample with a banner and never asks the Relay", async () => {
+    // Served by the "unpublished" fixture: the Relay has no log, so anything shown comes from the sample.
+    const html = await page("unpublished", "?sample&check=1");
+    assert.match(html, /<div class="samplebar" id="samplebar" role="status">Sample data, not real Games\. <a id="sampleLeave" href="\/\?check=1">Leave the sample<\/a><\/div>/);
+    assert.match(html, /<body class="sample/);
+    assert.match(html, /70\/70 days match/, "Check runs on the sample's own Fingerprints");
+    assert.match(html, /<b>107<\/b><span>Games, all time<\/span>/);
+    assert.ok(seen.includes("/sample/full.json"), "the sample file was read");
+    assert.deepEqual(seen.filter((p) => p === "/health" || p.startsWith("/v")), [], "no Relay request");
+    const lone = await page("unpublished", "?sample=lone-king");
+    assert.match(lone, /Draw: time ran out against a lone king/);
+    const off = await page("busy", "?sample=busy");
+    assert.match(off, /id="samplebar" role="status" hidden/, "an unknown sample is ignored");
+    assert.ok(seen.includes("/v2/log"), "and the real log is read");
+  });
+
+  await check("(browser) ?sample=huge builds two years in the browser, and they verify", async () => {
+    const t = Date.now();
+    const html = await page("unpublished", "?sample=huge&check=1");
+    const took = Date.now() - t;
+    assert.match(html, /<b>730<\/b><span>days<\/span>/, "the strip says days; Days sealed labels the calendar");
+    assert.match(html, /<b>25,350<\/b><span>Games, all time<\/span>/, "with a thousands separator");
+    assert.match(html, /<b>80<\/b><span>Games (yesterday|on 4 Dec)<\/span>/, "the last day's 80 Games");
+    assert.match(html, /730\/730 days match/, "Check over every built day");
+    assert.deepEqual(seen.filter((p) => p === "/health" || p.startsWith("/v") || p.startsWith("/sample/")), [], "nothing fetched for it");
+    assert.ok(took < 20000, `built and checked in ${took} ms`);
+  });
+
+  await check("(browser) the sample switch shows on staging and this machine, never on production", async () => {
+    const local = await page("busy", "?sample=short");
+    assert.ok(local.includes('<p class="samples" id="samples">Sample: <a href="/">Off</a> / <a href="/?sample">Full</a> / <b aria-current="page">Short</b> / <a href="/?sample=empty">Empty</a> / <a href="/?sample=lone-king">Lone king</a> / <a href="/?sample=huge">Huge</a></p>'), "the switch, in the owner's words");
+    const staging = await page("busy", "", { host: "chessfax-staging.example.test" });
+    assert.match(staging, /id="samples"/, "on a staging host");
+    assert.match(staging, /<footer class="pagefoot"><p class="samples"/, "the footer shows, holding the switch");
+    for (const host of ["chessfax.test", "chess-relay.example.test"]) {
+      const prod = await page("busy", "?sample", { host });
+      assert.ok(!/id="samples"|Sample: /.test(prod), `no switch on ${host}`);
+      assert.match(prod, /<footer class="pagefoot" hidden="">/, `an empty footer stays hidden on ${host}`);
+      assert.match(prod, /<div class="samplebar" id="samplebar" role="status">/, `the parameter still works on ${host}`);
+    }
+  });
+
+  await check("(browser) Check turns every day green on the busy fixture", async () => {
+    const html = await page("busy", "?check=1");
+    assert.equal(count(html, /<div data-day="[^"]+"[^>]*class="(?:sel )?ok"/g), 70, "every Fingerprint");
+    assert.equal(count(html, /<button type="button" data-day="[^"]+"[^>]*class="ok"/g), 70, "every day of the calendar");
+    assert.equal(count(html, /class="bad"/g), 0);
+    assert.match(html, /70\/70 days match/);
+  });
+
+  await check("(browser) Check turns a tampered day red, through the page's own wiring", async () => {
+    const html = await page("tampered", "?check=1");
+    assert.match(html, /<div data-day="2026-12-01"[^>]*class="bad"/, "its Fingerprint chip");
+    assert.match(html, /<button type="button" data-day="2026-12-01"[^>]*class="bad"/, "its calendar day");
+    assert.equal(count(html, /<div data-day="[^"]+"[^>]*class="(?:sel )?ok"/g), 2, "the other two days still match");
+    assert.match(html, /2\/3 days match/);
+    const day = await page("tampered", "#2026-12-01");
+    assert.match(day, /Entry does not match/, "the changed entry is marked in the day's list");
+  });
+
+  await check("(browser) a word list with another SHA-256 gives no Log codes", async () => {
+    const html = await page("bad-wordlist", "?about=1#2026-12-01");
+    assert.match(html, /<p class="fcap bad-c" id="wlnote" role="status">The word list could not be read\.<\/p>/);
+    assert.ok(!/<input id="q"[^>]*disabled/.test(html), "the search box still finds Moves");
+    const listed = /Log code <span class="code">/;
+    assert.ok(!listed.test(html), "no Game shows a code");
+    assert.match(html, /<dd id="sCode"><\/dd>/, "nor the panel's sample");
+    const good = await page("three-days", "#2026-12-01");
+    assert.match(good, /id="wlnote" role="status" hidden/);
+    assert.match(good, listed, "with the list, the Game shown does");
+  });
+
+  await check("(browser) find by first Moves and by Log code", async () => {
+    const q = await page("busy", "?q=1.%20f3%20e5");
+    assert.match(q, /<b id="dayName">\d+ Games?<\/b><span id="dayCount" aria-live="polite"><\/span>/, "the heading counts; the Moves are in the box");
+    assert.ok(count(q, /Barnes Opening/g) > 1);
+    const target = readEntry(FIXTURES.busy().records["2026-12-03"].entries[0]);
+    const code = logCode(target.gameHash, words);
+    const c = await page("busy", `?code=${encodeURIComponent(code.toUpperCase().replace(/ /g, ", "))}`);
+    assert.match(c, /<b id="dayName">\d+ Games?<\/b>/, "the heading counts, not the code again");
+    assert.ok(c.includes(`Log code <span class="code">${code}</span>`), "the matching Game, replayed with its code");
+    const older = await page("busy", `?code=${encodeURIComponent(code)}`);
+    assert.ok(older.includes(`Log code <span class="code">${code}</span>`), "?code= still works");
+    const first = code.split(" ")[0];
+    const half = await page("busy", `?q=${encodeURIComponent(first)}`);
+    const n = Object.values(FIXTURES.busy().records).flatMap((r) => r.entries.map(readEntry)).filter((e) => !e.redacted && logCode(e.gameHash, words).startsWith(first + " ")).length;
+    assert.match(half, new RegExp(`<b id="dayName">${n} Games?</b>`), `one word lists the ${n} Games whose code starts with it`);
+    assert.match(half, /autocorrect="off" autocapitalize="none"/, "phones leave the words as typed");
+    // One letter lists Games at once: "t" by Log code; "e" both by first Move (e4, e3) and by Log code.
+    const entries = Object.values(FIXTURES.busy().records).flatMap((r) => r.entries.map(readEntry)).filter((e) => !e.redacted);
+    const startsT = entries.filter((e) => logCode(e.gameHash, words).startsWith("t")).length;
+    assert.match(await page("busy", "?q=t"), new RegExp(`<b id="dayName">${startsT} Games?</b>`), `"t" lists the ${startsT} Games whose code starts with t`);
+    // A file letter with Games in both groups in the busy fixture.
+    const fileOf = (x) => x.moves[0].slice(0, 1);
+    const letter = [..."abcdefgh"].find((l) => entries.some((x) => x.moves[0]?.[0] === l && x.moves[0][1] === "2") && entries.some((x) => logCode(x.gameHash, words).startsWith(l)));
+    assert.ok(letter, "the busy fixture has a letter with Games in both groups");
+    const byMove = entries.filter((x) => x.moves[0]?.[1] === "2" && fileOf(x) === letter);
+    const byCode = entries.filter((x) => logCode(x.gameHash, words).startsWith(letter));
+    const both = new Set([...byMove, ...byCode].map((x) => x.h)).size;
+    const e = await page("busy", `?q=${letter}`);
+    assert.match(e, new RegExp(`<b id="dayName">${both} Games?</b>`), "each Game counted once, even in both groups");
+    assert.ok(e.includes(`<p class="glbl" aria-hidden="true">First Move \u00b7 ${byMove.length}`) && e.indexOf(">First Move \u00b7") < e.indexOf(">Log code \u00b7"), "the first Move group, then the Log code group");
+    assert.ok(e.includes(`<p class="glbl" aria-hidden="true">Log code \u00b7 ${byCode.length}`));
+    assert.match(e, /<div class="grp" role="group" aria-label="First Move, \d+ Games?/, "groups are named for screen readers");
+    const red = await page("busy", "?q=zzz");
+    assert.match(red, /<input id="q"[^>]*class="bad"/, "a start no word has turns the box red");
+    assert.ok(red.includes("not in the word list: zzz"));
+    assert.doesNotMatch(await page("busy", "?q=-"), /<b id="dayName">\d+ Games?<\/b>/, "only a separator searches nothing");
+  });
+
+  await check("(browser) the replay's caption shows the Game's Log code", async () => {
+    const code = logCode(scandi.game, words);
+    assert.match(code, /^[a-z-]+ [a-z-]+ [a-z-]+$/);
+    const html = await page("three-days", `#2026-12-03/${scandi.h.slice(0, 12)}`);
+    const status = html.slice(html.indexOf('id="status"'), html.indexOf('id="moves"'));
+    assert.ok(status.includes("Lost on time"), "the Scandinavian is the Game shown");
+    assert.ok(status.includes(`<span>Log code <span class="code">${code}</span></span>`), `its code ${code}, labelled`);
+    assert.ok(status.includes("<span>7 days per move</span>") || /<span>\d+ days? per move<\/span>/.test(status), "and its time control");
+    const vector = sha("Vq3kR8wLx2NfT6yHc0PzaJ");
+    assert.equal(logCode(vector, words), "ebay paper spout", "the code comes from the vector-checked function");
+    const bad = await page("bad-wordlist", `#2026-12-03/${scandi.h.slice(0, 12)}`);
+    assert.ok(!bad.includes('class="code"'), "no code without a checked word list");
+  });
+
+  await check("(browser) no hover text on rows, days, figures or the chart; rows show their Move count", async () => {
+    const html = await page("busy");
+    const main = html.slice(html.indexOf("<main>"), html.indexOf("</main>"));
+    const tipped = [...main.matchAll(/<(\w+)[^>]*data-tip=/g)].map((m) => m[0].slice(0, 60));
+    assert.deepEqual(tipped.filter((t) => !t.startsWith('<p class="lbl"')), [], "only the Fingerprints label keeps one");
+    assert.ok(!/class="sfig" tabindex/.test(main), "figures are not Tab stops");
+    assert.match(main, /class="spark"/, "the Games-per-day chart stays");
+    assert.match(main, /<small>\d+ Moves? · \d+ days?<\/small>/, "Move count and days on a row");
+    assert.match(main, /<button type="button" class="link ok-c" data-fp="2026-12-03">verified<\/button>/, "verified goes to the day's Fingerprint");
+    assert.match(main, /<div data-day="2026-12-03" role="button" tabindex="0" aria-label="3 Dec 2026, 6 Games, Fingerprint [0-9a-f]{64}" class="sel"/, "the day shown, outlined");
+    assert.match(main, /<p class="fpline" id="fpline">3 Dec 2026: Fingerprint <code>[0-9a-f]{64}<\/code>, day before <code>[0-9a-f]{64}<\/code><\/p>/, "its Fingerprints in full");
+    assert.ok(!/Runs in your browser/.test(main), "no privacy note on the search box");
+    assert.equal(count(main, /<input id="q"/g), 1, "one search box");
+    assert.equal(count(main, /<input id="code"/g), 0);
+  });
+
+  await check("(browser) a live Game replays without day labels", async () => {
+    const html = await page("mixed", `#2026-12-03/${live.h.slice(0, 12)}`);
+    const moves = html.slice(html.indexOf('id="moves"'), html.indexOf('id="chainrow"'));
+    assert.ok(moves.includes("exd5"), "the live Game is the one shown");
+    assert.ok(!/<small>day \d+<\/small>/.test(moves), "no day labels");
+    assert.match(html, /Live, 5 min \+ 3 s per move/);
+    assert.match(html, /<b>1<\/b><span>live Game<\/span>/, "counted");
+    assert.match(html, /<b>2<\/b><span>days per Game<\/span>/, "not timed: Fool's mate alone, 2 days");
+  });
+
+  return results;
+}
+
+/** The 64-hex `game` whose first 40 bits are [n]. */
+const hexOf = (n) => n.toString(16).padStart(10, "0") + "0".repeat(54);
+
+/** A function that loads a URL in headless Chrome and returns the DOM it drew, or null without Chrome. */
+async function chrome() {
+  const paths = [process.env.CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser"];
+  const bin = paths.find((p) => p && existsSync(p));
+  if (!bin) return null;
+  return (url, extra = []) =>
+    new Promise((resolve, reject) => {
+      const profile = mkdtempSync(join(tmpdir(), "relay-page-"));
+      const args = ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", `--user-data-dir=${profile}`, "--virtual-time-budget=10000", ...extra, "--dump-dom", url];
+      if (process.platform === "linux") args.unshift("--no-sandbox");
+      execFile(bin, args, { maxBuffer: 32 << 20, timeout: 90000 }, (err, stdout) => {
+        rmSync(profile, { recursive: true, force: true });
+        if (err) reject(err);
+        else resolve(stdout);
+      });
+    });
+}
+
+// A Position from FEN for perft: only the fields replay() keeps.
+function kiwipete() {
+  const [rows, side, castling, ep] = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq -".split(" ");
+  const board = Array(64).fill("");
+  rows.split("/").forEach((row, i) => {
+    let f = 0;
+    for (const c of row) {
+      if (/\d/.test(c)) f += Number(c);
+      else board[(7 - i) * 8 + f++] = c;
+    }
+  });
+  return { board, white: side === "w", castling, ep: ep === "-" ? -1 : 0, halfmove: 0 };
+}
+
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".txt": "text/plain; charset=utf-8", ".json": "application/json" };
+
+async function serve(name, port, quiet = false) {
+  const { log, records, wordList = (bytes) => bytes } = FIXTURES[name]();
+  const json = (res, status, body) => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+  const seen = [];
+  const server = createServer(async (req, res) => {
+    const path = new URL(req.url, "http://x").pathname;
+    seen.push(path);
+    if (path === "/health") return json(res, 200, { status: "ok", protocol: "2.0", majors: [1, 2], commit: "fda93c1e0c2d4b6a8e0f1a2b3c4d5e6f7a8b9c0d" });
+    if (path === "/v2/log") return log ? json(res, 200, log) : json(res, 404, { error: "not_found" });
+    const day = path.match(/^\/v2\/log\/(\d{4}-\d{2}-\d{2})$/);
+    if (day) return records[day[1]] ? json(res, 200, records[day[1]]) : json(res, 404, { error: "not_found" });
+    const file = path === "/" ? "index.html" : path.slice(1);
+    if (file.includes("..") || !TYPES[extname(file)]) return json(res, 404, { error: "not_found" });
+    try {
+      const read = await readFile(join(PUBLIC, file));
+      const body = file === WORDLIST_FILE ? wordList(read) : read;
+      res.writeHead(200, { "content-type": TYPES[extname(file)] });
+      res.end(body);
+    } catch {
+      json(res, 404, { error: "not_found" });
+    }
+  });
+  server.seen = seen;
+  await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
+  if (!quiet) console.log(`serving ${name} on http://127.0.0.1:${server.address().port}/`);
+  return server;
+}
+
+const args = process.argv.slice(2);
+if (args[0] === "--huge-timing") {
+  // By hand: how long the 730-day sample takes to build here, in Node (the browser is similar).
+  const t = Date.now();
+  const { log } = await hugeSample();
+  console.log(`huge: ${log.days.length} days, ${log.days.reduce((s, d) => s + d.count, 0)} Games, ${Date.now() - t} ms, heap ${Math.round(process.memoryUsage().heapUsed / 1e6)} MB`);
+} else if (args[0] === "--samples") {
+  const stale = await samples(args[1] === "--check");
+  if (stale.length) {
+    console.error(`relay-page: stale samples (run node scripts/relay-page-test.mjs --samples): ${stale.join(", ")}`);
+    process.exit(1);
+  }
+  console.log(args[1] === "--check" ? "relay-page: samples match the fixtures" : `relay-page: wrote ${FILE_SAMPLES.length} samples`);
+} else if (args[0] === "--serve") {
+  if (!FIXTURES[args[1]]) throw new Error(`fixture is one of ${Object.keys(FIXTURES).join(", ")}`);
+  await serve(args[1], Number(args[2] ?? 8787));
+} else {
+  const passed = await test();
+  console.log(`relay-page: ${passed.length} checks passed`);
+}

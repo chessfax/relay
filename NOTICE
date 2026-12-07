@@ -1,0 +1,32 @@
+ChessFax relay
+Copyright (C) 2026 Nicolas Yarosz
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU
+Affero General Public License as published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version. See LICENSE.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+Source: https://github.com/chessfax/relay
+
+History: this code began in https://github.com/yarosz/light-chess (relay/, under
+GPL-3.0-or-later), by the same author, who relicensed it here under AGPL-3.0-or-later.
+
+Pieces: public/pieces.svg is exported from the original piece drawings made for Chess, released
+under CC0 1.0 (no rights reserved). The drawings and the CC0 1.0 Universal waiver are in
+yarosz/light-chess, art/pieces/.
+
+Log codes: the EFF short word list 1 (https://www.eff.org/dice), by the Electronic Frontier
+Foundation, under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/,
+https://www.eff.org/copyright). It is served unchanged as public/eff_short_wordlist_1.txt, and
+protocol/eff_short_wordlist_1.txt is the same bytes.
+
+protocol/ is a copy of https://github.com/chessfax/protocol, under the MIT licence (protocol/LICENSE,
+protocol/NOTICE).
+
+Merkle trees: public/merkle.js implements RFC 6962 section 2.1 (Certificate Transparency) from its
+text; it includes no code from elsewhere.
+
+Development tools (not part of the deployed Worker): wrangler, vitest, @cloudflare/vitest-pool-workers,
+@cloudflare/workers-types and TypeScript, installed by npm under their own licences.
