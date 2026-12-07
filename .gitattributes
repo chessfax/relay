@@ -1,0 +1,6 @@
+# Every text file is stored and checked out with LF line endings on every machine, so a checkout on
+# Windows builds the same bundle and serves the same public/ files as one on Linux or a Mac
+# (README.md "The same bytes everywhere"). Binary files are left as they are.
+* text=auto eol=lf
+*.ico binary
+*.png binary
