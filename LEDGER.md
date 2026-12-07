@@ -90,6 +90,16 @@ nearest days, then shorter, per the owner's ruling of 2026-12-08; absent when no
 joins the oldest older Ticket at the named Time Control, or answers `409 no_ticket_waiting`.
 `/health` says `"protocol": "2.1"`. The v3 stack carries it (below).
 
+## The web client at /play, hidden, 2026-12-07 (decision log PV60; draft PR)
+
+Carried over from yarosz/light-chess draft PR #81. A browser client for Correspondence Games over
+protocol v2 in `public/play/`, with the shared rules in `public/chess.js`; README.md "The web
+client". Not on production. Staging ran light-chess PR #81's branch on 2026-12-06 (deployed by hand
+on the owner's OK), where the page played a Game to checkmate against Chess on the emulator, both
+sides showing the same Log code. Staging was redeployed since and no longer serves `/play`. Waiting on the
+owner: the six choices in PV60 (polling, `localStorage`, one rules module, Find an opponent left
+out, the notice, how it stays hidden) and the privacy paragraph to add before any announcement.
+
 ## IP addresses, phase 1, 2026-12-06 (decision log PV59)
 
 Carried over from yarosz/light-chess draft PR #83. The Relay keys its limits by an HMAC of the

@@ -76,6 +76,14 @@ jobs:
           node scripts/relay-page-test.mjs
           node scripts/relay-page-test.mjs --samples --check
           python3 scripts/relay-favicon.py --check
+      - name: The web client's tests (/play, PV60)
+        run: node scripts/relay-play-test.mjs
+      - name: The web client plays Games against a local Relay (wrangler dev)
+        run: |
+          mkdir -p .wrangler
+          npm run dev -- --port 8787 --ip 127.0.0.1 > .wrangler/dev.log 2>&1 &
+          for i in $(seq 60); do curl -sf http://127.0.0.1:8787/health > /dev/null && break; sleep 2; done
+          node scripts/play-games.mjs --web http://127.0.0.1:8787 || { cat .wrangler/dev.log; exit 1; }
 
   deploy:
     if: startsWith(github.ref, 'refs/tags/relay-v')
