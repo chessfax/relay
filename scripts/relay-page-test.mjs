@@ -209,6 +209,8 @@ async function test() {
     assert.ok(opening.startsWith(" <p>ChessFax is a relay and public archive for correspondence chess played on the Light Phone III."), "the panel opens with what ChessFax is");
     assert.ok(opening.includes('<a href="https://github.com/yarosz/light-chess">github.com/yarosz/light-chess</a>'), "the opening links the repository");
     assert.ok(opening.includes("the Game ID is replaced with its SHA-256 hash"), "and says how the Game ID is published");
+    assert.ok(html.includes('<a href="https://github.com/chessfax/relay/tree/log-witness">log-witness branch</a>'), "the Fingerprints link the witness branch in chessfax/relay");
+    assert.ok(html.includes('Source: <a href="https://github.com/chessfax/relay">github.com/chessfax/relay</a>'), "the page's source is chessfax/relay");
     assert.ok(html.includes("<title>ChessFax: Public Log</title>") && html.includes('<link rel="icon" href="favicon.ico"'));
   });
 
