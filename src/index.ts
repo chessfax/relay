@@ -130,9 +130,12 @@ async function route(request: Request, env: Env, counted: Counted): Promise<Resp
       fail("unsupported_version", `This Relay serves majors ${served.list.join(", ")}; got ${major}`, { majors: [...served.list] }),
     );
   }
-  counted.major = `v${major}` as RequestMajor;
+  // A /v3/ request is counted as "v3" only once it names a v3 route; test/v2/analytics.test.ts counts an
+  // unrouted one as "-", and a change to that file waits for a ruling (LEDGER.md).
+  if (major !== 3) counted.major = `v${major}` as RequestMajor;
   if (!hit || hit.kind === "none") return respond(fail("not_found", `No endpoint ${pathname}`));
   if (hit.kind === "method") return respond(fail("method_not_allowed", `Use ${hit.allowed.join(" or ")}`));
+  counted.major = `v${major}` as RequestMajor;
   counted.route = hit.name;
   let params: string[];
   try {
@@ -140,6 +143,7 @@ async function route(request: Request, env: Env, counted: Counted): Promise<Resp
   } catch {
     return respond(fail("bad_request", "The path has a malformed percent-escape"));
   }
+  if (major === 3) return respond(fail("not_found", `No endpoint ${pathname}`));
   const handler = LEGACY[hit.name as LegacyName];
   return handler(request, env, { major: major as Major, served }, params);
 }

@@ -24,7 +24,7 @@ describe("POST /v2/match", () => {
 
     const matched = await enter(b);
     expect(matched.json).toMatchObject({ status: "matched", timeControl: tc(3) });
-    expect(Object.keys(matched.json)).toEqual(["status", "gameId", "side", "timeControl", "startedAt", "serverTime"]);
+    expect(Object.keys(matched.json)).toEqual(["status", "v", "gameId", "side", "timeControl", "startedAt", "serverTime"]);
     const other = await status(a);
     expect(other.json).toMatchObject({ status: "matched", gameId: matched.json.gameId, startedAt: matched.json.startedAt });
     expect([other.json.side, matched.json.side].sort()).toEqual(["black", "white"]);
@@ -64,12 +64,19 @@ describe("POST /v2/match", () => {
     expect(repeat.json).toMatchObject({ status: "matched", gameId: partner.json.gameId, timeControl: tc(3) });
   });
 
-  it("pins the Game to the older Ticket's v", async () => {
-    const a = newToken();
+  it("pins the Game to the default pin, and each phone plays it with the v of its own Ticket", async () => {
+    const [a, b] = [newToken(), newToken()];
     await call("POST", "/v2/match", { ip: freshV6(), body: { v: "2.3", timeControl: tc(3), seatSecret: a } });
-    const b = await enter(newToken());
-    const read = await events2(b.json.gameId, a);
-    expect(read.json.v).toBe("2.3");
+    const matched = await call("POST", "/v2/match", { ip: freshV6(), body: { v: "2.0", timeControl: tc(3), seatSecret: b } });
+    expect(matched.json).toMatchObject({ status: "matched", v: "2.0" });
+    const secrets = { [matched.json.side]: { secret: b, v: "2.0" }, [matched.json.side === "white" ? "black" : "white"]: { secret: a, v: "2.3" } };
+    for (const [ply, side, uci] of [[1, "white", "e2e4"], [2, "black", "e7e5"]] as const) {
+      const { secret, v } = secrets[side]!;
+      const res = await call("POST", `/v2/games/${matched.json.gameId}/events`, { secret, body: { v, seq: ply, ply, kind: "move", uci, hash: "0".repeat(64) } });
+      expect(res.status).toBe(201);
+      expect(res.json.entry.v).toBe(v);
+    }
+    for (const { secret } of Object.values(secrets)) expect((await events2(matched.json.gameId, secret)).json).toMatchObject({ v: "2.0", latestSeq: 2 });
   });
 
   it("refuses a malformed body", async () => {

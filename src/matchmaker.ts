@@ -9,11 +9,12 @@
 import { DurableObject } from "cloudflare:workers";
 import { recordEvent, recordMatchmakerDay } from "./analytics";
 import { utcDay } from "./log";
+import { servedOf } from "./majors";
 import { MAX_OPEN_TICKETS, SIDES, majorOf, TICKET_TTL_MS, fail, ok, opponentOf, timeControlKey, type Reply, type Side, type TimeControl } from "./protocol";
 
 interface TicketRow {
   seat_hash: string;
-  /** The `v` the Ticket was opened with. */
+  /** The `v` the Ticket was opened with; once matched, its Game's pin. */
   v: string;
   /** The request major the Ticket was last opened or read on; null in Tickets older than the column, all opened on major 2. */
   major: number | null;
@@ -122,10 +123,13 @@ export class Matchmaker extends DurableObject<Env> {
     }
 
     // Both Tickets become matched before the first await, so no other request can take the partner.
+    // The Game gets the default pin, whichever majors the two Tickets came on ("Versions in v3").
     const gameId = this.env.GAME.newUniqueId().toString();
+    const pin = servedOf(this.env).defaultPin;
     const partnerSide = SIDES[crypto.getRandomValues(new Uint8Array(1))[0]! & 1]!;
     this.sql.exec(
-      "UPDATE tickets SET game_id = ?, side = ?, started_at = ?, expires_at = ? WHERE seat_hash = ?",
+      "UPDATE tickets SET v = ?, game_id = ?, side = ?, started_at = ?, expires_at = ? WHERE seat_hash = ?",
+      pin,
       gameId,
       partnerSide,
       now,
@@ -135,7 +139,7 @@ export class Matchmaker extends DurableObject<Env> {
     this.sql.exec(
       "INSERT INTO tickets (seat_hash, v, major, tc, created_at, expires_at, game_id, side, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       seatHash,
-      v,
+      pin,
       majorOf(v),
       tc,
       now,
@@ -177,6 +181,7 @@ export class Matchmaker extends DurableObject<Env> {
     if (!ticket.game_ready) await this.createGame(ticket.game_id);
     return ok({
       status: "matched",
+      v: ticket.v,
       gameId: ticket.game_id,
       side: ticket.side,
       timeControl: JSON.parse(ticket.tc) as TimeControl,

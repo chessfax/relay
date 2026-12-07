@@ -5,7 +5,7 @@
 import { PINS, type Dialect } from "./majors";
 
 /** The highest version the Relay speaks. */
-export const PROTOCOL = "2.0";
+export const PROTOCOL = "3.0";
 
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 86_400_000;

@@ -10,7 +10,7 @@ export type Major = 1 | 2 | 3;
 export const PINS: readonly Major[] = [1, 2, 3];
 
 /** The request majors this build serves. Retiring a major is a change here, never a setting. */
-const DEFAULT: readonly Major[] = [1, 2];
+const DEFAULT: readonly Major[] = [1, 2, 3];
 
 export interface Served {
   /** /health's `majors`, and the `majors` of an `unsupported_version`. */
