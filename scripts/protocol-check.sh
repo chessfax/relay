@@ -1,23 +1,34 @@
 #!/usr/bin/env bash
-# Fails if protocol/ is not chessfax/protocol at the tag in PROTOCOL_VERSION (minus that repository's
-# own .github/ and scripts/). The Relay's tests and the page's tests read the vectors from this copy.
-#   scripts/protocol-check.sh            compare with the tag on GitHub
-#   scripts/protocol-check.sh <dir>      compare with a local checkout of chessfax/protocol at the tag
+# Fails if the committed protocol/ is not chessfax/protocol at the tag and commit in PROTOCOL_VERSION
+# ("<tag> <commit>"), minus that repository's own .github/ and scripts/. The tests read this copy.
+#   scripts/protocol-check.sh            compare with chessfax/protocol on GitHub
+#   scripts/protocol-check.sh <dir>      compare with a local clone of chessfax/protocol
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-tag=$(tr -d '[:space:]' < PROTOCOL_VERSION)
-want=$(mktemp -d)
-trap 'rm -rf "$want"' EXIT
+read -r tag commit < PROTOCOL_VERSION
+[ -n "${commit:-}" ] || { echo "protocol: PROTOCOL_VERSION must read \"<tag> <commit>\"" >&2; exit 1; }
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/want" "$work/have"
 if [ $# -gt 0 ]; then
-  git -C "$1" archive "$tag" | tar -x -C "$want"
+  tagged=$(git -C "$1" rev-parse "$tag^{commit}")
 else
-  curl -fsSL "https://github.com/chessfax/protocol/archive/refs/tags/$tag.tar.gz" | tar -xz -C "$want" --strip-components=1
+  tagged=$(git ls-remote https://github.com/chessfax/protocol.git "refs/tags/$tag^{}" | cut -f1)
+  [ -n "$tagged" ] || tagged=$(git ls-remote https://github.com/chessfax/protocol.git "refs/tags/$tag" | cut -f1)
 fi
-rm -rf "$want/.github" "$want/scripts"
-if diff -r "$want" protocol >/dev/null; then
-  echo "protocol: protocol/ is chessfax/protocol $tag"
+[ "$tagged" = "$commit" ] || { echo "protocol: chessfax/protocol $tag is ${tagged:-missing}, not $commit (PROTOCOL_VERSION)" >&2; exit 1; }
+if [ $# -gt 0 ]; then
+  git -C "$1" archive "$commit" | tar -x -C "$work/want"
 else
-  echo "protocol: protocol/ differs from chessfax/protocol $tag:" >&2
-  diff -r "$want" protocol >&2 || true
+  curl -fsSL --retry 3 --max-time 60 "https://github.com/chessfax/protocol/archive/$commit.tar.gz" \
+    | tar -xz -C "$work/want" --strip-components=1
+fi
+rm -rf "$work/want/.github" "$work/want/scripts"
+git archive HEAD protocol | tar -x -C "$work/have"
+if diff -r "$work/want" "$work/have/protocol" >/dev/null; then
+  echo "protocol: protocol/ at HEAD is chessfax/protocol $tag ($commit)"
+else
+  echo "protocol: protocol/ at HEAD differs from chessfax/protocol $tag ($commit):" >&2
+  diff -r "$work/want" "$work/have/protocol" >&2 || true
   exit 1
 fi
