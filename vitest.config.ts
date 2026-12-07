@@ -23,6 +23,8 @@ const workerd = (bindings: Record<string, string>) =>
   });
 
 const RETIRED = "test/v3/retired/**";
+// The vector tests run in both projects: each case runs where its relayMajors are the served set.
+const VECTORS = "test/v3/vectors.test.ts";
 
 export default defineConfig({
   test: {
@@ -30,7 +32,7 @@ export default defineConfig({
     testTimeout: 20_000,
     projects: [
       { extends: true, plugins: [workerd({})], test: { name: "majors-1-2-3", include: ["test/**/*.test.ts"], exclude: [RETIRED] } },
-      { extends: true, plugins: [workerd({ SERVED_MAJORS: "1,3" })], test: { name: "majors-1-3", include: [RETIRED] } },
+      { extends: true, plugins: [workerd({ SERVED_MAJORS: "1,3" })], test: { name: "majors-1-3", include: [RETIRED, VECTORS] } },
     ],
   },
 });
