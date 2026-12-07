@@ -12,7 +12,7 @@ import { hugeSample } from "./sample.js";
 import { esc, num, plural, dayLabel, utcDay, addDays, tips, panel, strip, calendar, gameList, pickFirst, viewer, chainRow } from "./parts.js";
 
 export { dayLabel };
-const REPO = "https://github.com/yarosz/light-chess";
+const REPO = "https://github.com/chessfax/relay";
 const isDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 
 /** Where the log starts: its first day, or, before the Relay's first heartbeat (PV31), not yet. */
