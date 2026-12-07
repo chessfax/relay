@@ -548,7 +548,9 @@ watch paths below.
 6. Deploy command: `npm run deploy:workers-builds`.
 7. Build watch paths: include `src/*`, `public/*`, `protocol/*`, `wrangler.jsonc`, `package.json`,
    `package-lock.json`, `.node-version`. A push that changes only documents or workflows then does
-   not redeploy (and does not replace the AddressKey's key).
+   not redeploy (and does not replace the AddressKey's key). Cloudflare builds anyway when a push
+   has no file changes, 3000 or more, or 20 or more commits
+   (https://developers.cloudflare.com/workers/ci-cd/builds/build-watch-paths/).
 8. Non-production branch builds: off. When they are on, Workers Builds runs `wrangler versions
    upload` for other branches (Cloudflare's documentation): the version is uploaded, not deployed,
    but it becomes the newest version, and the daily check then says "could not check" (step 5),
