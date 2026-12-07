@@ -1,16 +1,14 @@
 name: relay
 
-# The Relay's own checks, and its deploy from a tagged commit (relay/README.md "Deploying").
+# The Relay's own checks, and its deploy from a tagged commit (README.md "Deploying").
 # A tag relay-v* on main deploys staging, checks it, deploys production, then checks that production
 # runs the tagged commit and still serves protocol v1. The deploy needs the repository secrets
 # CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID; without them it stops after the checks and says so.
 
 on:
   pull_request:
-    paths: ["relay/**", "protocol/**", "art/pieces/**", "scripts/boundary-check.sh", "scripts/verify-log.mjs", "scripts/relay-smoke.mjs", "scripts/relay-page-test.mjs", "scripts/export-piece-svgs.py", "scripts/relay-favicon.py", ".github/workflows/relay.yml"]
   push:
     branches: [main]
-    paths: ["relay/**", "protocol/**", "art/pieces/**", "scripts/boundary-check.sh", "scripts/verify-log.mjs", "scripts/relay-smoke.mjs", "scripts/relay-page-test.mjs", "scripts/export-piece-svgs.py", "scripts/relay-favicon.py", ".github/workflows/relay.yml"]
     tags: ["relay-v*"]
   workflow_dispatch:
 
@@ -21,34 +19,26 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: relay
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: relay/package-lock.json
+          cache-dependency-path: package-lock.json
       - run: npm ci
-      - name: Boundary (the relay reads protocol/, never tool/)
-        working-directory: .
-        run: |
-          scripts/boundary-check.sh --self-test
-          scripts/boundary-check.sh
+      - name: protocol/ is chessfax/protocol at the tag in PROTOCOL_VERSION
+        run: scripts/protocol-check.sh
       - name: Typecheck, tests in workerd, bundle (production and staging)
         run: |
           npm run check
           npx wrangler deploy --dry-run --env staging --outdir .wrangler/dry-run-staging
       - name: The Public Log verifier's self-test
-        run: node ../scripts/verify-log.mjs --self-test
-      - name: The public page's tests, and its pieces match the Tool's
-        working-directory: .
+        run: node scripts/verify-log.mjs --self-test
+      - name: The public page's tests
         run: |
           node scripts/relay-page-test.mjs
           node scripts/relay-page-test.mjs --samples --check
-          python3 scripts/export-piece-svgs.py --check
           python3 scripts/relay-favicon.py --check
 
   deploy:
@@ -80,27 +70,24 @@ jobs:
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: relay/package-lock.json
+          cache-dependency-path: package-lock.json
       - name: Install the Relay's dependencies (no credentials in this step)
         if: steps.creds.outputs.ready == 'true'
-        working-directory: relay
         run: npm ci
       - name: The Workers chessfax and chessfax-staging exist (renamed by hand first)
         if: steps.creds.outputs.ready == 'true'
-        working-directory: relay
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           # A first deploy of a renamed Worker runs the v3 transfer migration; that is done by hand,
-          # with its checks, never by a tag (relay/README.md "Renaming the Worker").
+          # with its checks, never by a tag (README.md "Renaming the Worker").
           for w in chessfax-staging chessfax; do
             npx wrangler deployments list --name "$w" > /dev/null 2>&1 \
-              || { echo "::error::no Worker $w yet: follow relay/README.md \"Renaming the Worker\" first"; exit 1; }
+              || { echo "::error::no Worker $w yet: follow README.md \"Renaming the Worker\" first"; exit 1; }
           done
       - name: Deploy staging
         if: steps.creds.outputs.ready == 'true'
-        working-directory: relay
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -119,7 +106,6 @@ jobs:
           node scripts/verify-log.mjs https://staging.chessfax.com
       - name: Deploy production
         if: steps.creds.outputs.ready == 'true'
-        working-directory: relay
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
