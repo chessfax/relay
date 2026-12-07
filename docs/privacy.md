@@ -5,9 +5,10 @@ client. Approved by the maintainer. Last revised on 2026-12-06, to say what happ
 What Chess for the Light Phone III does on the phone (Puzzles, Games against the computer, what it
 stores) is in yarosz/light-chess `docs/privacy.md`.
 
-**Online Games are public.** Chess will publish every finished online Game that has at least one
+**Online Games are public.** ChessFax will publish every finished online Game that has at least one
 move, as early as the day after it ends, in a public log. A fingerprint of each day of the log is
-also recorded on GitHub. Games started with Chess 0.6.2 or older (protocol 1) are never published,
+also recorded on GitHub. Games started with protocol 1 (for example, with Chess for the Light Phone III 0.6.2 or older) are
+never published,
 even if you finish them on a newer version. A log entry shows:
 
 - the moves and the result;
@@ -22,7 +23,7 @@ tell. If you want a Game no one else can see, play a Puzzle, the computer, or a 
 
 **How online Games work.** Online Games pass through a server, the relay, that the developer runs on
 Cloudflare (this repository). The service is called ChessFax, at https://chessfax.com
-(earlier versions of Chess use https://chess-relay.yarosz.com, the same relay).
+(earlier versions of Chess for the Light Phone III use https://chess-relay.yarosz.com, the same relay).
 
 - For each Game, the relay stores the moves and other actions (draw offers, resigning, claims), the
   time control, the time it received each one, which side each phone plays, and, after a rematch, a
@@ -31,7 +32,8 @@ Cloudflare (this repository). The service is called ChessFax, at https://chessfa
 - Each phone proves which side it plays with a secret only that phone holds. The relay keeps only a
   scrambled (hashed) copy. A rematch offer's one-time join code is kept unscrambled in the old Game
   until that Game is deleted.
-- You can give your opponent a name in Chess, like "Morphy". It is saved only on your phone and is
+- You can give your opponent a name in your ChessFax client, like "Morphy". It is saved only on your
+  device and is
   never sent to the relay or to your opponent.
 - Invite codes work once and expire after 48 hours.
 - The relay deletes each Game 30 days after the last move or other action in it, and an unused invite
@@ -43,7 +45,8 @@ Cloudflare (this repository). The service is called ChessFax, at https://chessfa
 - The relay may count totals about how it is used, such as how many Games finished each day, to check
   that it works. A total never includes an IP address, a Game or a side, and totals are kept for 3
   months.
-- When Chess checks several online Games at once, it asks about up to five of them in one request,
+- When your ChessFax client checks several online Games at once, as Chess for the Light Phone III
+  does, it asks about up to five of them in one request,
   so the relay sees that those Games are on the same phone. The relay does not store this.
 - Cloudflare's storage keeps a history from which the relay's data can be restored as it was at any
   moment in the last 30 days. Data the relay deletes can be restored for 30 days after it is
@@ -68,7 +71,7 @@ receives your phone's IP address with every request.
 **What Cloudflare keeps.** The relay runs on Cloudflare, which carries every request to it.
 
 - Cloudflare keeps a record of the requests to chessfax.com and chess-relay.yarosz.com (the address
-  Chess 0.6.x uses). The record holds each request's IP address, time and path. The path can name a
+  Chess for the Light Phone III 0.6.x uses). The record holds each request's IP address, time and path. The path can name a
   Game, an invite code or a log entry, so the record can show that an IP address used a particular
   Game. The record is a sample. At the relay's present traffic it holds every request or every
   second one. Cloudflare keeps it for 31 days, by Cloudflare's documentation, and the developer can
@@ -86,7 +89,7 @@ Nothing is sold or used for ads or tracking. The relay's code is open source in 
 If you are in the EU or the UK, data protection law (the GDPR) gives you the right to know the
 following.
 
-- **Who is responsible.** Nicolas Yarosz, the developer of Chess, who runs the relay. To ask about
+- **Who is responsible.** Nicolas Yarosz, who runs the relay and develops Chess for the Light Phone III. To ask about
   your data privately, write to privacy@chessfax.com, which Cloudflare forwards to the developer.
   For anything else, open an issue at https://github.com/chessfax/relay/issues.
 - **What is used, and why.** Your IP address, to deliver online Games and to limit abuse of the
@@ -106,8 +109,9 @@ following.
   developer knows of no way to delete Cloudflare's record before its 31 days end.
 - **The public log** publishes moves and results without names, so on its own it does not identify a
   player. Your opponent, who knows which Game was yours, can find it.
-- **On your phone.** Chess stores the secret of each Seat on your phone. A Game can't be played
-  online without it, so Chess does not ask for consent to store it.
+- **On your device.** Your ChessFax client stores the secret of each Seat on your device (Chess for
+  the Light Phone III keeps it on the phone). A Game can't be played online without it, so a client
+  does not ask for consent to store it.
 
 Questions: open an issue at https://github.com/chessfax/relay/issues. To report a security
 problem, use the private reporting form on this repository's Security tab.
