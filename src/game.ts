@@ -14,6 +14,7 @@ import { recordEvent } from "./analytics";
 import { COMMONS, publicLogOf } from "./community";
 import { GAP_MS, type Grace } from "./heartbeat";
 import { dayNumbers, type LogEntry } from "./log";
+import { gatePin } from "./majors";
 import {
   CAPPED_KINDS,
   DAY_MS,
@@ -320,9 +321,8 @@ export class CorrespondenceGame extends DurableObject<Env> {
       return meta.seats[side] === seatHash ? seated() : fail("invite_used", "This invite was already used");
     }
     if (meta.invite.hash !== inviteHash) return notFound;
-    if (majorOf(v) !== majorOf(meta.v)) {
-      return fail("version_mismatch", `This Game uses protocol ${meta.v}`, { gameV: meta.v });
-    }
+    const mismatch = gatePin(majorOf(v), meta.v);
+    if (mismatch) return mismatch;
     // The two Seats hold different secrets, or one bearer could act as either.
     if (meta.seats[meta.creatorSide] === seatHash) return fail("bad_request", "Choose a fresh seat secret");
     meta.seats[side] = seatHash;
@@ -341,9 +341,8 @@ export class CorrespondenceGame extends DurableObject<Env> {
     const meta = this.live(Date.now());
     if (!meta) return fail("game_not_found", "No such Game");
     if (meta.seats[meta.creatorSide] !== secretHash) return fail("bad_seat_secret", "Only the creator can cancel");
-    if (major !== undefined && majorOf(meta.v) !== major) {
-      return fail("version_mismatch", `This Game uses protocol ${meta.v}`, { gameV: meta.v });
-    }
+    const mismatch = major === undefined ? null : gatePin(major, meta.v);
+    if (mismatch) return mismatch;
     if (!meta.invite) return fail("invite_redeemed", "The invite was already redeemed; the Game has started");
     await this.wipe();
     return ok({ cancelled: true, gameId: meta.gameId });
@@ -357,7 +356,8 @@ export class CorrespondenceGame extends DurableObject<Env> {
     if (!meta) return fail("game_not_found", "No such Game");
     const side = this.seatOf(meta, secretHash);
     if (!side) return fail("bad_seat_secret", "This seat secret belongs to neither Seat of this Game");
-    if (majorOf(meta.v) !== major) return fail("version_mismatch", `This Game uses protocol ${meta.v}`, { gameV: meta.v });
+    const mismatch = gatePin(major, meta.v);
+    if (mismatch) return mismatch;
     const entries = this.sql
       .exec<EntryRow>("SELECT * FROM entries WHERE seq > ? ORDER BY seq", since)
       .toArray()
@@ -399,8 +399,8 @@ export class CorrespondenceGame extends DurableObject<Env> {
     );
   }
 
-  /** Appends one Game Event (protocol/protocol.md "Appending"). */
-  async append(secretHash: string, e: Append): Promise<Reply> {
+  /** Appends one Game Event (protocol/protocol.md "Appending"). [major] is the request's; v1 and v2 omit it, their `v` says it. */
+  async append(secretHash: string, e: Append, major: number = majorOf(e.v)): Promise<Reply> {
     const now = Date.now();
     await this.settleTime(now);
     const meta = this.live(now);
@@ -408,9 +408,8 @@ export class CorrespondenceGame extends DurableObject<Env> {
     const side = this.seatOf(meta, secretHash);
     if (!side) return fail("bad_seat_secret", "This seat secret belongs to neither Seat of this Game");
     if (meta.invite) return fail("game_not_started", "Nobody has redeemed the invite yet");
-    if (majorOf(e.v) !== majorOf(meta.v)) {
-      return fail("version_mismatch", `This Game uses protocol ${meta.v}`, { gameV: meta.v });
-    }
+    const mismatch = gatePin(major, meta.v, e.v);
+    if (mismatch) return mismatch;
 
     // Compare-and-swap on seq, with an identical retry answered from the log.
     if (e.seq <= meta.latestSeq) {
@@ -717,9 +716,8 @@ export class CorrespondenceGame extends DurableObject<Env> {
     if (!meta) return respond(fail("game_not_found", "No such Game"));
     const side = secretHash ? this.seatOf(meta, secretHash) : null;
     if (!side) return respond(fail("bad_seat_secret", "This seat secret belongs to neither Seat of this Game"));
-    if (majorOf(meta.v) !== Number(request.headers.get(MAJOR_HEADER))) {
-      return respond(fail("version_mismatch", `This Game uses protocol ${meta.v}`, { gameV: meta.v }));
-    }
+    const mismatch = gatePin(Number(request.headers.get(MAJOR_HEADER)), meta.v);
+    if (mismatch) return respond(mismatch);
     if (meta.invite) return respond(fail("game_not_started", "Nobody has redeemed the invite yet"));
 
     for (const old of this.ctx.getWebSockets(side)) {

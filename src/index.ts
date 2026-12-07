@@ -7,22 +7,22 @@
 // join, so a retry is idempotent (W9).
 
 import { AddressKey, clientKeys } from "./address-key";
-import { recordEvent, recordRequest, type RequestMajor, type RouteName } from "./analytics";
+import { recordEvent, recordRequest, type RequestMajor } from "./analytics";
 import { COMMUNITIES, community, matchmakerOf, publicLogOf } from "./community";
 import { CorrespondenceGame, MAJOR_HEADER, respond } from "./game";
 import { Heartbeat } from "./heartbeat";
+import { bearerHash, body, gameStub, limited, ticketHash } from "./http";
+import { isRefusedPlainHttp } from "./limits";
 import { PublicLog, utcDay } from "./log";
+import { PINS, servedOf, type Dialect, type Major } from "./majors";
 import { Matchmaker } from "./matchmaker";
+import * as ops from "./ops";
 import { PAGE_HEADERS } from "./page";
 import {
   CONTACT_INVITE_ID,
   DAY_MS,
-  GAME_ID,
-  MAJORS,
-  MAX_BODY_BYTES,
   PROTOCOL,
   ProtocolError,
-  TOKEN,
   fail,
   ok,
   parseAppend,
@@ -34,68 +34,17 @@ import {
   parseSync,
   type Reply,
 } from "./protocol";
-import { isRefusedPlainHttp } from "./limits";
-import { displayInviteCode, newInviteCode, newToken, normalizeInviteCode, sha256Hex } from "./secrets";
+import { normalizeInviteCode, sha256Hex } from "./secrets";
+import { SURVIVES_RETIREMENT, resolve, type NamesOf, type RouteName } from "./wire";
 
 export { AddressKey, CorrespondenceGame, Heartbeat, Matchmaker, PublicLog };
-
-/** How many fresh Invite Codes to try before giving up on a collision (40-bit codes: never in practice). */
-const CODE_ATTEMPTS = 5;
 
 // The main module exports only handlers and Durable Object classes: workerd refuses anything else.
 /** The Public Log's sealing and the Matchmaker summary; every other trigger is the 5-minute Heartbeat. */
 const DAILY_CRON = "5 0 * * *";
 
-type Handler = (request: Request, env: Env, major: number, params: string[]) => Promise<Response>;
-
-interface Route {
-  pattern: RegExp;
-  majors: readonly number[];
-  methods: Record<string, { name: RouteName; handler: Handler }>;
-}
-
-const BOTH = [1, 2];
-const V2 = [2];
-
-const ROUTES: Route[] = [
-  { pattern: /^\/games$/, majors: BOTH, methods: { POST: { name: "games_create", handler: createGame } } },
-  { pattern: /^\/invites\/([^/]+)\/redeem$/, majors: BOTH, methods: { POST: { name: "invite_redeem", handler: redeemCode } } },
-  { pattern: /^\/games\/([^/]+)\/join$/, majors: BOTH, methods: { POST: { name: "game_join", handler: redeemToken } } },
-  { pattern: /^\/games\/([^/]+)\/invite$/, majors: BOTH, methods: { DELETE: { name: "invite_cancel", handler: cancelInvite } } },
-  {
-    pattern: /^\/games\/([^/]+)\/events$/,
-    majors: BOTH,
-    methods: { GET: { name: "events_read", handler: readEvents }, POST: { name: "events_append", handler: appendEvent } },
-  },
-  { pattern: /^\/games\/([^/]+)\/live$/, majors: BOTH, methods: { GET: { name: "live", handler: live } } },
-  { pattern: /^\/sync$/, majors: BOTH, methods: { POST: { name: "sync", handler: sync } } },
-  {
-    pattern: /^\/match$/,
-    majors: V2,
-    methods: {
-      POST: { name: "match_open", handler: openTicket },
-      GET: { name: "match_read", handler: readTicket },
-      DELETE: { name: "match_cancel", handler: cancelTicket },
-    },
-  },
-  {
-    pattern: /^\/contact-invites\/([^/]+)$/,
-    majors: V2,
-    methods: {
-      PUT: { name: "contact_invite_open", handler: openContactInvite },
-      GET: { name: "contact_invite_read", handler: readContactInvite },
-      DELETE: { name: "contact_invite_cancel", handler: cancelContactInvite },
-    },
-  },
-  {
-    pattern: /^\/contact-invites\/([^/]+)\/redeem$/,
-    majors: V2,
-    methods: { POST: { name: "contact_invite_redeem", handler: redeemContactInvite } },
-  },
-  { pattern: /^\/log$/, majors: V2, methods: { GET: { name: "log_index", handler: logIndex } } },
-  { pattern: /^\/log\/([^/]+)$/, majors: V2, methods: { GET: { name: "log_day", handler: logDay } } },
-  { pattern: /^\/log\/([^/]+)\/([^/]+)$/, majors: V2, methods: { GET: { name: "log_entry", handler: logEntry } } },
-];
+/** A v1 or v2 handler: the request, its Dialect, and its path parameters, decoded. */
+type Handler = (request: Request, env: Env, d: Dialect, params: string[]) => Promise<Response>;
 
 /** What a request is counted as in Analytics Engine; route() fills it in as it routes. */
 interface Counted {
@@ -167,33 +116,32 @@ async function route(request: Request, env: Env, counted: Counted): Promise<Resp
   if (pathname === "/health") {
     counted.route = "health";
     if (request.method !== "GET") return respond(fail("method_not_allowed", "Use GET"));
-    return Response.json({ status: "ok", protocol: PROTOCOL, majors: MAJORS, commit: env.RELAY_COMMIT || "unknown" });
+    return Response.json({ status: "ok", protocol: PROTOCOL, majors: servedOf(env).list, commit: env.RELAY_COMMIT || "unknown" });
   }
   const versioned = /^\/v(\d+)(\/.*)$/.exec(pathname);
   if (!versioned) return page(request, env, counted);
+  const served = servedOf(env);
   const major = Number(versioned[1]);
-  if (!MAJORS.includes(major)) {
+  const rest = versioned[2]!;
+  const hit = PINS.includes(major as Major) ? resolve(major as Major, request.method, rest) : null;
+  const survives = hit?.kind === "found" && SURVIVES_RETIREMENT[major as Major]?.includes(hit.name);
+  if (!served.has(major) && !survives) {
     return respond(
-      fail("unsupported_version", `This Relay serves majors ${MAJORS.join(", ")}; got ${major}`, { majors: [...MAJORS] }),
+      fail("unsupported_version", `This Relay serves majors ${served.list.join(", ")}; got ${major}`, { majors: [...served.list] }),
     );
   }
   counted.major = `v${major}` as RequestMajor;
-  const rest = versioned[2]!;
-  for (const { pattern, majors, methods } of ROUTES) {
-    const match = majors.includes(major) ? pattern.exec(rest) : null;
-    if (!match) continue;
-    const method = methods[request.method];
-    if (!method) return respond(fail("method_not_allowed", `Use ${Object.keys(methods).join(" or ")}`));
-    counted.route = method.name;
-    let params: string[];
-    try {
-      params = match.slice(1).map(decodeURIComponent);
-    } catch {
-      return respond(fail("bad_request", "The path has a malformed percent-escape"));
-    }
-    return method.handler(request, env, major, params);
+  if (!hit || hit.kind === "none") return respond(fail("not_found", `No endpoint ${pathname}`));
+  if (hit.kind === "method") return respond(fail("method_not_allowed", `Use ${hit.allowed.join(" or ")}`));
+  counted.route = hit.name;
+  let params: string[];
+  try {
+    params = hit.params.map(decodeURIComponent);
+  } catch {
+    return respond(fail("bad_request", "The path has a malformed percent-escape"));
   }
-  return respond(fail("not_found", `No endpoint ${pathname}`));
+  const handler = LEGACY[hit.name as LegacyName];
+  return handler(request, env, { major: major as Major, served }, params);
 }
 
 /**
@@ -213,187 +161,72 @@ async function page(request: Request, env: Env, counted: Counted): Promise<Respo
   return served;
 }
 
-/**
- * The JSON body, at most MAX_BODY_BYTES (R5). Content-Length is checked first, and the bytes are
- * counted as they are read, because a chunked body has no Content-Length.
- */
-async function body(request: Request): Promise<unknown> {
-  const tooLarge = () => new ProtocolError(fail("body_too_large", `A request body is at most ${MAX_BODY_BYTES} bytes`));
-  const declared = Number(request.headers.get("Content-Length") ?? 0);
-  if (declared > MAX_BODY_BYTES) throw tooLarge();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  if (request.body) {
-    const reader = request.body.getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > MAX_BODY_BYTES) {
-        await reader.cancel();
-        throw tooLarge();
-      }
-      chunks.push(value);
-    }
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  try {
-    return JSON.parse(new TextDecoder().decode(bytes));
-  } catch {
-    throw new ProtocolError(fail("bad_request", "The body must be JSON"));
-  }
-}
-
-function gameStub(env: Env, gameId: string): DurableObjectStub<CorrespondenceGame> {
-  const notFound = new ProtocolError(fail("game_not_found", "No such Game"));
-  if (!GAME_ID.test(gameId)) throw notFound;
-  try {
-    return env.GAME.get(env.GAME.idFromString(gameId));
-  } catch {
-    throw notFound;
-  }
-}
-
-async function bearerHash(request: Request): Promise<string> {
-  const secret = /^Bearer (\S+)$/.exec(request.headers.get("Authorization") ?? "")?.[1];
-  if (!secret) throw new ProtocolError(fail("bad_seat_secret", "Send the seat secret as Authorization: Bearer <secret>"));
-  return sha256Hex(secret);
-}
-
-/** Adds the secrets (known only here, never stored) to a successful Durable Object reply. */
-function withSecrets(reply: Reply, secrets: Record<string, string>): Response {
-  if (reply.status >= 300) return respond(reply);
-  return respond({ status: reply.status, body: { ...(reply.body as object), ...secrets } });
-}
-
-/**
- * Counts one request against [perClient] under its client key (L1), then against [wide] under its
- * wide key (L5), both from [clientKeys], so a limiter never sees an address. Null when both let it
- * go on, else the `429 rate_limited` reply, with Retry-After set to the limiters' 60-second period.
- * The narrow limit goes first, so a request it refuses is not also charged to the /48: one busy /64
- * spends at most its own 10 of its /48's 100 a minute.
- */
-async function limited(
-  keys: { client: string; wide: string },
-  perClient: RateLimit,
-  wide: RateLimit,
-  what: string,
-): Promise<Response | null> {
-  const passed = (await perClient.limit({ key: keys.client })).success && (await wide.limit({ key: keys.wide })).success;
-  if (passed) return null;
-  return respond(fail("rate_limited", `Too many ${what}; wait a minute`), { "Retry-After": "60" });
-}
-
-async function createGame(request: Request, env: Env, major: number): Promise<Response> {
+async function createGame(request: Request, env: Env, d: Dialect): Promise<Response> {
   // Counted before the body is read, like a redemption (L2, L5).
   const refused = await limited(await clientKeys(request, env), env.CREATE_LIMITER, env.CREATE_WIDE_LIMITER, "Games created");
   if (refused) return refused;
-  const req = parseCreate(await body(request), major);
-  const seatSecret = newToken();
-  const seatHash = await sha256Hex(seatSecret);
-  if (req.invite === "token") {
-    const joinToken = newToken();
-    const stub = env.GAME.get(env.GAME.newUniqueId());
-    const reply = await stub.create(req, seatHash, await sha256Hex(joinToken));
-    return withSecrets(reply!, { seatSecret, joinToken });
-  }
-  for (let attempt = 0; attempt < CODE_ATTEMPTS; attempt++) {
-    const code = newInviteCode();
-    const stub = env.GAME.getByName(`invite:${code}`);
-    const reply = await stub.create(req, seatHash, await sha256Hex(code));
-    if (reply) return withSecrets(reply, { seatSecret, inviteCode: displayInviteCode(code) });
-  }
-  throw new Error("no free Invite Code after several attempts");
+  return ops.createGame(env, parseCreate(await body(request), d));
 }
 
-async function redeemCode(request: Request, env: Env, major: number, [rawCode]: string[]): Promise<Response> {
+async function redeemCode(request: Request, env: Env, d: Dialect, [rawCode]: string[]): Promise<Response> {
   // Counted before the code is read, so malformed guesses cost the same as wrong ones (F11, L5).
   const refused = await limited(await clientKeys(request, env), env.REDEEM_LIMITER, env.REDEEM_WIDE_LIMITER, "invite redemptions");
   if (refused) return refused;
-  const req = parseSeatRequest(await body(request), major, false);
+  const req = parseSeatRequest(await body(request), d, false);
   const code = normalizeInviteCode(rawCode!);
   if (!code) return respond(fail("bad_request", "An Invite Code is 8 characters, such as ABCD-EFGH"));
   const stub = env.GAME.getByName(`invite:${code}`);
   return respond(await stub.redeem(req.v, await sha256Hex(code), await sha256Hex(req.seatSecret)));
 }
 
-async function redeemToken(request: Request, env: Env, major: number, [gameId]: string[]): Promise<Response> {
-  const req = parseSeatRequest(await body(request), major, true);
+async function redeemToken(request: Request, env: Env, d: Dialect, [gameId]: string[]): Promise<Response> {
+  const req = parseSeatRequest(await body(request), d, true);
   const stub = gameStub(env, gameId!);
   return respond(await stub.redeem(req.v, await sha256Hex(req.joinToken!), await sha256Hex(req.seatSecret)));
 }
 
-async function cancelInvite(request: Request, env: Env, major: number, [gameId]: string[]): Promise<Response> {
+async function cancelInvite(request: Request, env: Env, d: Dialect, [gameId]: string[]): Promise<Response> {
   const secretHash = await bearerHash(request);
-  return respond(await gameStub(env, gameId!).cancel(secretHash, major));
+  return respond(await gameStub(env, gameId!).cancel(secretHash, d.major));
 }
 
-async function readEvents(request: Request, env: Env, major: number, [gameId]: string[]): Promise<Response> {
+async function readEvents(request: Request, env: Env, d: Dialect, [gameId]: string[]): Promise<Response> {
   const since = parseSince(new URL(request.url).searchParams.get("since"));
   const secretHash = await bearerHash(request);
-  return respond(await gameStub(env, gameId!).read(secretHash, since, major));
+  return respond(await gameStub(env, gameId!).read(secretHash, since, d.major));
 }
 
-async function appendEvent(request: Request, env: Env, major: number, [gameId]: string[]): Promise<Response> {
+async function appendEvent(request: Request, env: Env, d: Dialect, [gameId]: string[]): Promise<Response> {
   const secretHash = await bearerHash(request);
-  const entry = parseAppend(await body(request), major);
+  const entry = parseAppend(await body(request), d);
   return respond(await gameStub(env, gameId!).append(secretHash, entry));
 }
 
-async function live(request: Request, env: Env, major: number, [gameId]: string[]): Promise<Response> {
+async function live(request: Request, env: Env, d: Dialect, [gameId]: string[]): Promise<Response> {
   if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
     return respond(fail("upgrade_required", "This endpoint is a WebSocket"), { Upgrade: "websocket", Connection: "Upgrade" });
   }
   const stub = gameStub(env, gameId!);
   const headers = new Headers(request.headers);
-  headers.set(MAJOR_HEADER, String(major));
+  headers.set(MAJOR_HEADER, String(d.major));
   return stub.fetch(new Request(request, { headers }));
 }
 
-async function sync(request: Request, env: Env, major: number): Promise<Response> {
-  const items = parseSync(await body(request), major);
-  const results = await Promise.all(
-    items.map(async ({ gameId, seatSecret, since }) => {
-      let reply: Reply;
-      try {
-        reply = await gameStub(env, gameId).read(await sha256Hex(seatSecret), since, major);
-      } catch (e) {
-        if (!(e instanceof ProtocolError)) throw e;
-        reply = e.reply;
-      }
-      return reply.status === 200
-        ? { gameId, ok: true, game: reply.body }
-        : { gameId, ok: false, ...(reply.body as object) };
-    }),
-  );
-  return Response.json({ results });
+async function sync(request: Request, env: Env, d: Dialect): Promise<Response> {
+  return ops.sync(env, parseSync(await body(request), d), d.major);
 }
 
 // ---- v2: Find an opponent -------------------------------------------------------------------
 
 const matchmaker = (env: Env, request: Request) => matchmakerOf(env, community(request.url));
 
-async function openTicket(request: Request, env: Env, major: number): Promise<Response> {
+async function openTicket(request: Request, env: Env, d: Dialect): Promise<Response> {
   const keys = await clientKeys(request, env);
   const refused = await limited(keys, env.MATCH_LIMITER, env.MATCH_WIDE_LIMITER, "matchmaking requests");
   if (refused) return refused;
-  const req = parseMatch(await body(request), major);
+  const req = parseMatch(await body(request), d);
   const reply: Reply = await matchmaker(env, request).enter(req.v, await sha256Hex(req.seatSecret), req.timeControl, keys.client);
   return respond(reply, reply.status === 429 ? { "Retry-After": "60" } : {});
-}
-
-/** A Ticket's bearer: the seat secret the phone chose, 43 base64url characters, hashed. */
-async function ticketHash(request: Request): Promise<string> {
-  const secret = /^Bearer (\S+)$/.exec(request.headers.get("Authorization") ?? "")?.[1];
-  if (!secret || !TOKEN.test(secret)) {
-    throw new ProtocolError(fail("bad_seat_secret", "Send the Ticket's seat secret as Authorization: Bearer <secret>"));
-  }
-  return sha256Hex(secret);
 }
 
 async function readTicket(request: Request, env: Env): Promise<Response> {
@@ -411,27 +244,27 @@ function contactInvite(env: Env, id: string): DurableObjectStub<CorrespondenceGa
   return env.GAME.getByName(`contact:${id}`);
 }
 
-async function openContactInvite(request: Request, env: Env, major: number, [id]: string[]): Promise<Response> {
+async function openContactInvite(request: Request, env: Env, d: Dialect, [id]: string[]): Promise<Response> {
   const refused = await limited(await clientKeys(request, env), env.CREATE_LIMITER, env.CREATE_WIDE_LIMITER, "Games created");
   if (refused) return refused;
   const stub = contactInvite(env, id!);
-  const req = parseContactInvite(await body(request), major);
+  const req = parseContactInvite(await body(request), d);
   return respond(await stub.createContact(req, await sha256Hex(req.seatSecret), await sha256Hex(id!)));
 }
 
-async function readContactInvite(_request: Request, env: Env, _major: number, [id]: string[]): Promise<Response> {
+async function readContactInvite(_request: Request, env: Env, _d: Dialect, [id]: string[]): Promise<Response> {
   return respond(await contactInvite(env, id!).inviteInfo(await sha256Hex(id!)));
 }
 
-async function redeemContactInvite(request: Request, env: Env, major: number, [id]: string[]): Promise<Response> {
+async function redeemContactInvite(request: Request, env: Env, d: Dialect, [id]: string[]): Promise<Response> {
   const stub = contactInvite(env, id!);
-  const req = parseSeatRequest(await body(request), major, false);
+  const req = parseSeatRequest(await body(request), d, false);
   return respond(await stub.redeem(req.v, await sha256Hex(id!), await sha256Hex(req.seatSecret)));
 }
 
-async function cancelContactInvite(request: Request, env: Env, major: number, [id]: string[]): Promise<Response> {
+async function cancelContactInvite(request: Request, env: Env, d: Dialect, [id]: string[]): Promise<Response> {
   const stub = contactInvite(env, id!);
-  return respond(await stub.cancel(await bearerHash(request), major));
+  return respond(await stub.cancel(await bearerHash(request), d.major));
 }
 
 // ---- v2: the Public Log ----------------------------------------------------------------------
@@ -442,16 +275,39 @@ async function logIndex(request: Request, env: Env): Promise<Response> {
   return respond(ok(await publicLogOf(env, community(request.url)).index()), CACHED);
 }
 
-async function logDay(request: Request, env: Env, _major: number, [day]: string[]): Promise<Response> {
+async function logDay(request: Request, env: Env, _d: Dialect, [day]: string[]): Promise<Response> {
   const served = /^\d{4}-\d{2}-\d{2}$/.test(day!) ? await publicLogOf(env, community(request.url)).day(day!) : null;
   if (!served) return respond(fail("not_found", `No sealed log day ${day}`));
   return respond(ok(served), CACHED);
 }
 
 /** One entry of a sealed day with its inclusion proof (ADR 0007): a link to one Game that proves itself. */
-async function logEntry(request: Request, env: Env, _major: number, [day, h]: string[]): Promise<Response> {
+async function logEntry(request: Request, env: Env, _d: Dialect, [day, h]: string[]): Promise<Response> {
   const proved =
     /^\d{4}-\d{2}-\d{2}$/.test(day!) && /^[0-9a-f]{64}$/.test(h!) ? await publicLogOf(env, community(request.url)).entry(day!, h!) : null;
   if (!proved) return respond(fail("not_found", `No entry ${h} in a sealed log day ${day}`));
   return respond(ok(proved), CACHED);
 }
+
+type LegacyName = NamesOf<1> | NamesOf<2>;
+
+const LEGACY: Record<LegacyName, Handler> = {
+  games_create: createGame,
+  invite_redeem: redeemCode,
+  game_join: redeemToken,
+  invite_cancel: cancelInvite,
+  events_read: readEvents,
+  events_append: appendEvent,
+  live,
+  sync,
+  match_open: openTicket,
+  match_read: readTicket,
+  match_cancel: cancelTicket,
+  contact_invite_open: openContactInvite,
+  contact_invite_read: readContactInvite,
+  contact_invite_redeem: redeemContactInvite,
+  contact_invite_cancel: cancelContactInvite,
+  log_index: logIndex,
+  log_day: logDay,
+  log_entry: logEntry,
+};

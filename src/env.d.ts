@@ -2,6 +2,8 @@
 // types` does not see it; /health answers "unknown" without it.
 interface Env {
   RELAY_COMMIT?: string;
+  /** Tests only (src/majors.ts servedOf): narrows the served request majors, such as "1,3". */
+  SERVED_MAJORS?: string;
   /** Bound in wrangler.jsonc (chessfax, chessfax_staging); optional so the Worker runs without it. */
   ANALYTICS?: AnalyticsEngineDataset;
 }
@@ -9,5 +11,6 @@ interface Env {
 declare namespace Cloudflare {
   interface Env {
     ANALYTICS?: AnalyticsEngineDataset;
+    SERVED_MAJORS?: string;
   }
 }

@@ -3,31 +3,11 @@
 // A write that fails is dropped, never surfaced: counting must not cost a phone its request.
 
 import type { EndReason } from "./protocol";
+import type { RouteName } from "./wire";
 
-export type RequestMajor = "v1" | "v2" | "-";
+export type RequestMajor = "v1" | "v2" | "v3" | "-";
 
-export type RouteName =
-  | "health"
-  | "page"
-  | "games_create"
-  | "invite_redeem"
-  | "game_join"
-  | "invite_cancel"
-  | "events_read"
-  | "events_append"
-  | "sync"
-  | "live"
-  | "match_open"
-  | "match_read"
-  | "match_cancel"
-  | "contact_invite_open"
-  | "contact_invite_read"
-  | "contact_invite_redeem"
-  | "contact_invite_cancel"
-  | "log_index"
-  | "log_day"
-  | "log_entry"
-  | "unknown";
+export type { RouteName };
 
 export type AnalyticsEvent =
   | "game_created"
