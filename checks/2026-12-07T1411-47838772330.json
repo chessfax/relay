@@ -1,0 +1,115 @@
+{
+  "result": "pass, with items not checked",
+  "url": "https://chessfax.com",
+  "commit": "55cff235fb8f611883a71c8205f1a0dfc98479bb",
+  "toolchain": {
+    "wrangler": "4.142.0",
+    "esbuild": "0.28.1",
+    "node": "22.23.5"
+  },
+  "built_modules": {
+    "index.js": "2bf78683f80c7338d848342ee7ec247597bfb6632c42cb0e00167d40afc5fb1f"
+  },
+  "verified_version": "7b67875a-817a-47e3-85cf-a450ba9cb222",
+  "checked_at": "2026-12-07T14:11:02.922Z",
+  "run_url": "https://github.com/chessfax/relay/actions/runs/47838772330",
+  "checker_commit": "b9b9bb601504ae893e21365ef757d87b06e6e983",
+  "mode": "API",
+  "items": [
+    {
+      "status": "pass",
+      "name": "The commit /health reports is on main",
+      "detail": "55cff235fb8f611883a71c8205f1a0dfc98479bb is an ancestor of origin/main"
+    },
+    {
+      "status": "pass",
+      "name": "/health named the same commit for the whole run, and the build is of that commit",
+      "detail": "before 55cff235fb8f611883a71c8205f1a0dfc98479bb, after 55cff235fb8f611883a71c8205f1a0dfc98479bb, built 55cff235fb8f611883a71c8205f1a0dfc98479bb"
+    },
+    {
+      "status": "pass",
+      "name": "Every file of the commit's public/ is served unchanged (18 files)",
+      "detail": "all the same"
+    },
+    {
+      "status": "pass",
+      "name": "Every served file has the headers the commit's public/_headers gives it",
+      "detail": "all 18 files"
+    },
+    {
+      "status": "pass",
+      "name": "The deployment: one version takes all traffic, and the download is that version",
+      "detail": "deployment 249906e9-5cdb-42e5-bb8c-86148ceb6585 at 2026-12-07T04:23:21.780711Z: 7b67875a-817a-47e3-85cf-a450ba9cb222 at 100%"
+    },
+    {
+      "status": "pass",
+      "name": "The running code is the build of 55cff235fb8f611883a71c8205f1a0dfc98479bb",
+      "detail": "index.js: built 2bf78683f80c7338d848342ee7ec247597bfb6632c42cb0e00167d40afc5fb1f, running 2bf78683f80c7338d848342ee7ec247597bfb6632c42cb0e00167d40afc5fb1f"
+    },
+    {
+      "status": "pass",
+      "name": "The hostnames belong to this Worker, and only they do",
+      "detail": "chessfax.com, chess-relay.yarosz.com -> chessfax"
+    },
+    {
+      "status": "pass",
+      "name": "No Worker route on the hostnames' zones",
+      "detail": "none on chessfax.com, yarosz.com"
+    },
+    {
+      "status": "pass",
+      "name": "No workers.dev address",
+      "detail": "enabled: false, previews_enabled: false"
+    },
+    {
+      "status": "pass",
+      "name": "The deployed version's bindings are the ones wrangler.jsonc declares",
+      "detail": "14 bindings, the same; none points at another Worker"
+    },
+    {
+      "status": "pass",
+      "name": "Compatibility date and flags are the ones wrangler.jsonc declares",
+      "detail": "running 2026-08-01 [], declared 2026-08-01 []"
+    },
+    {
+      "status": "pass",
+      "name": "Cron schedules are the ones wrangler.jsonc declares",
+      "detail": "running [\"*/5 * * * *\",\"5 0 * * *\"], declared [\"*/5 * * * *\",\"5 0 * * *\"]"
+    },
+    {
+      "status": "pass",
+      "name": "The deployed version's _headers, run_worker_first and migration tag are the commit's",
+      "detail": "the same; migration tag v4"
+    },
+    {
+      "status": "pass",
+      "name": "Logpush for the Worker is off",
+      "detail": "logpush: false"
+    },
+    {
+      "status": "pass",
+      "name": "The Worker has no tail consumers",
+      "detail": "tail_consumers: null"
+    },
+    {
+      "status": "pass",
+      "name": "Workers Logs and traces are off",
+      "detail": "observability: null"
+    },
+    {
+      "status": "pass",
+      "name": "No live tail session is open",
+      "detail": "0 open"
+    },
+    {
+      "status": "not checked",
+      "name": "Every deployment since the previous record ran verified code",
+      "detail": "Not checked: there is no earlier record that verified a version."
+    },
+    {
+      "status": "pass",
+      "name": "No Logpush job is on, on the account or the zones",
+      "detail": "no jobs"
+    }
+  ]
+}
