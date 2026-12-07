@@ -1,5 +1,6 @@
 // What the Worker checks before it routes a request: the scheme (plain HTTP is refused, protocol/protocol.md
-// "Conventions") and the keys the rate limits count under (F11, L1, L2, L5).
+// "Conventions") and how a client's address is grouped for the rate limits (F11, L1, L2, L5). A
+// grouped address is never a key itself: src/address-key.ts HMACs it first.
 
 /** The key every request with a missing or unreadable `CF-Connecting-IP` shares. */
 export const UNKNOWN_CLIENT = "unknown";

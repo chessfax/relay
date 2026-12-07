@@ -642,3 +642,18 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
     wrangler's output.
   - Not changed: the Relay itself. The page's sample switch still shows only on hostnames starting
     `chessfax-staging.` and on localhost, so not on staging.chessfax.com.
+
+## IP addresses: scrambled in the Relay, and a true statement (2026-12-06)
+- PV59 RULING (judge session for the owner, 2026-12-06; AMENDS docs/privacy.md of PV48): the Relay
+  keys every rate limit and the Matchmaker's daily count by an HMAC-SHA256 of the grouped address
+  (IPv4 whole, IPv6 /64 and /48) under a random key that the one `AddressKey` Durable Object holds in
+  memory only, replaced on the first call of each UTC day and whenever the object is evicted.
+  `clientKeys` in src/address-key.ts is the only reader of `CF-Connecting-IP`. The Matchmaker's
+  stored daily salt is removed. Why: a SQLite-backed Durable Object's storage can be restored to any
+  point in the last 30 days (Cloudflare's point-in-time recovery), so a key written there, even if
+  deleted, could be read back for 30 days; a Worker secret combined with the day could be
+  recomputed. docs/privacy.md now names Find an opponent, the scrambling, what Cloudflare records
+  (request record and blocked-request record, 31 days by Cloudflare's documentation), the batched
+  sync, the 30-day storage history, and a GDPR Article 13 section with privacy@chessfax.com as the
+  private contact. Wording approved by the judge session; the owner sets the approval date. Open
+  with the owner: a promise not to look up addresses in Cloudflare's record.

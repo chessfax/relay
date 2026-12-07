@@ -9,6 +9,15 @@
 - The Public Log's daily witness: the `log-witness` branch here carries the branch of the same name
   from light-chess (every day witnessed there, unchanged) and continues it.
 
+## IP addresses, phase 1, 2026-12-06 (decision log PV59)
+
+Carried over from yarosz/light-chess draft PR #83. The Relay keys its limits by an HMAC of the
+grouped address under a key held only in memory by the `AddressKey` Durable Object
+(src/address-key.ts, migration v4); docs/privacy.md says what the Relay and Cloudflare do with
+addresses. Not deployed: the statement is true only from the deploy that carries it. The "Remove
+visitor IP headers" test was not run: staging (staging.chessfax.com) is on the production zone
+chessfax.com, and the setting applies to the whole zone. Phases 2 to 4 are not started.
+
 ## Next
 
 - Phase 1 of the address privacy work: the draft PR carried over from light-chess #83.

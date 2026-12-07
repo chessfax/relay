@@ -1,10 +1,9 @@
 # ChessFax privacy
 
 What ChessFax, the relay at https://chessfax.com, does with what it receives. It covers every
-client. The text below is the statement approved by the maintainer on 2026-12-04 and revised on
-2026-12-06, moved here unchanged from yarosz/light-chess `docs/privacy.md` except for where things
-are. What Chess for the Light Phone III does on the phone (Puzzles, Games against the computer, what
-it stores) is in that repository's `docs/privacy.md`.
+client. Approved by the maintainer. Last revised on 2026-12-06, to say what happens to IP addresses.
+What Chess for the Light Phone III does on the phone (Puzzles, Games against the computer, what it
+stores) is in yarosz/light-chess `docs/privacy.md`.
 
 **Online Games are public.** Chess will publish every finished online Game that has at least one
 move, as early as the day after it ends, in a public log. A fingerprint of each day of the log is
@@ -32,21 +31,83 @@ Cloudflare (this repository). The service is called ChessFax, at https://chessfa
 - Each phone proves which side it plays with a secret only that phone holds. The relay keeps only a
   scrambled (hashed) copy. A rematch offer's one-time join code is kept unscrambled in the old Game
   until that Game is deleted.
-- You can give your opponent a name in Chess, like "Dad". It is saved only on your phone and is never
-  sent to the relay or to your opponent.
+- You can give your opponent a name in Chess, like "Morphy". It is saved only on your phone and is
+  never sent to the relay or to your opponent.
 - Invite codes work once and expire after 48 hours.
 - The relay deletes each Game 30 days after the last move or other action in it, and an unused invite
   48 hours after it was made. Deleting a Game doesn't take it out of the log.
 - While both phones have the same Game open, the relay tells each phone that the other has it open.
   It keeps no record of this.
-- The relay keeps no request logs. When you create a Game or enter a code, it uses your IP address as
-  the key of a one-minute counter that limits how often that can be done, and writes it nowhere else.
-  Cloudflare carries the traffic and handles IP addresses under its own privacy policy.
+- The relay keeps no request logs. Cloudflare's logging for the relay (Workers Logs, Logpush and
+  Tail) is turned off.
 - The relay may count totals about how it is used, such as how many Games finished each day, to check
   that it works. A total never includes an IP address, a Game or a side, and totals are kept for 3
   months.
+- When Chess checks several online Games at once, it asks about up to five of them in one request,
+  so the relay sees that those Games are on the same phone. The relay does not store this.
+- Cloudflare's storage keeps a history from which the relay's data can be restored as it was at any
+  moment in the last 30 days. Data the relay deletes can be restored for 30 days after it is
+  deleted.
+
+**Your IP address.** This section is about online Games only. Puzzles and Games against the computer
+never contact the relay, so no server receives your address from them. Like any server, the relay
+receives your phone's IP address with every request.
+
+- When you create a Game, enter a code, or look for an opponent (**Find an opponent**), the relay
+  uses your address to limit how often that can be done. It first scrambles the address with a
+  secret key. The key is random, is kept only in the relay's memory, is never written to storage,
+  and is replaced at the latest at the end of each day (UTC). Once the key is replaced, nobody,
+  including the developer, can turn a scrambled address back into your address.
+- The scrambled address is the key of a one-minute counter. For an IPv6 address, the relay scrambles
+  the group the address belongs to (its /64 and its /48), not the whole address.
+- Find an opponent also counts how many requests come from each scrambled address in one day, to see
+  whether one source sends most of them. The relay deletes these counts after it has written the
+  day's total, shortly after midnight UTC. The total has no address in it.
+- The relay uses your address for nothing else and stores it nowhere.
+
+**What Cloudflare keeps.** The relay runs on Cloudflare, which carries every request to it.
+
+- Cloudflare keeps a record of the requests to chessfax.com and chess-relay.yarosz.com (the address
+  Chess 0.6.x uses). The record holds each request's IP address, time and path. The path can name a
+  Game, an invite code or a log entry, so the record can show that an IP address used a particular
+  Game. The record is a sample. At the relay's present traffic it holds every request or every
+  second one. Cloudflare keeps it for 31 days, by Cloudflare's documentation, and the developer can
+  see it in Cloudflare's dashboard. The developer looks at this record only to investigate abuse of
+  the relay or a fault in it. If that changes, this statement will say so first.
+- Cloudflare also blocks an IP address that sends more than 60 requests in 10 seconds, and it
+  records the IP address of each request it blocks. Cloudflare's documentation gives 31 days for
+  that record too.
+- Cloudflare carries the traffic and handles IP addresses under its own privacy policy.
 
 Nothing is sold or used for ads or tracking. The relay's code is open source in this repository.
 
-Questions: open an issue at https://github.com/chessfax/relay/issues. To report a security problem,
-use the private reporting form on this repository's Security tab.
+## For players in the EU and the UK
+
+If you are in the EU or the UK, data protection law (the GDPR) gives you the right to know the
+following.
+
+- **Who is responsible.** Nicolas Yarosz, the developer of Chess, who runs the relay. To ask about
+  your data privately, write to privacy@chessfax.com, which Cloudflare forwards to the developer.
+  For anything else, open an issue at https://github.com/chessfax/relay/issues.
+- **What is used, and why.** Your IP address, to deliver online Games and to limit abuse of the
+  relay. The legal basis is legitimate interest (GDPR Article 6(1)(f)). The interest is keeping the
+  relay working for everyone: without a limit, one sender could fill it with Games, invite guesses
+  or opponent requests.
+- **Who receives it.** Cloudflare, Inc., which hosts the relay and processes the data for the
+  developer.
+- **Transfer to the United States.** Cloudflare is a US company. Its [Data Processing
+  Addendum](https://www.cloudflare.com/cloudflare-customer-dpa/) relies on the EU-U.S. Data Privacy
+  Framework, and on the EU Standard Contractual Clauses if its certification lapses.
+- **How long it is kept.** The relay keeps the scrambled address for at most one day. Cloudflare
+  keeps its request record and its record of blocked requests for 31 days.
+- **Your rights.** You have the right to see your data, to have it corrected or erased, and to
+  object to its use. You can also complain to your data protection authority. The relay holds
+  nothing that identifies you, so the developer usually has nothing to hand over or erase. The
+  developer knows of no way to delete Cloudflare's record before its 31 days end.
+- **The public log** publishes moves and results without names, so on its own it does not identify a
+  player. Your opponent, who knows which Game was yours, can find it.
+- **On your phone.** Chess stores the secret of each Seat on your phone. A Game can't be played
+  online without it, so Chess does not ask for consent to store it.
+
+Questions: open an issue at https://github.com/chessfax/relay/issues. To report a security
+problem, use the private reporting form on this repository's Security tab.
