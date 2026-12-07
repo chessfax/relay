@@ -9,11 +9,14 @@
 import { DurableObject } from "cloudflare:workers";
 import { recordEvent, recordMatchmakerDay } from "./analytics";
 import { utcDay } from "./log";
-import { MAX_OPEN_TICKETS, SIDES, TICKET_TTL_MS, fail, ok, opponentOf, timeControlKey, type Reply, type Side, type TimeControl } from "./protocol";
+import { MAX_OPEN_TICKETS, SIDES, majorOf, TICKET_TTL_MS, fail, ok, opponentOf, timeControlKey, type Reply, type Side, type TimeControl } from "./protocol";
 
 interface TicketRow {
   seat_hash: string;
+  /** The `v` the Ticket was opened with. */
   v: string;
+  /** The request major the Ticket was last opened or read on; null in Tickets older than the column, all opened on major 2. */
+  major: number | null;
   tc: string;
   created_at: number;
   /** A waiting Ticket's expiry, or how long a matched one is kept for its phone to read. */
@@ -47,6 +50,9 @@ export class Matchmaker extends DurableObject<Env> {
       started_at INTEGER,
       game_ready INTEGER NOT NULL DEFAULT 0
     )`);
+    if (!sql.exec<{ name: string }>("PRAGMA table_info(tickets)").toArray().some((c) => c.name === "major")) {
+      sql.exec("ALTER TABLE tickets ADD COLUMN major INTEGER");
+    }
     sql.exec("CREATE INDEX IF NOT EXISTS tickets_waiting ON tickets (tc, created_at) WHERE game_id IS NULL");
     // The first v2 build kept one undated salt and its counts; staging may still hold them.
     sql.exec("DROP TABLE IF EXISTS sources");
@@ -69,6 +75,13 @@ export class Matchmaker extends DurableObject<Env> {
     return this.sql.exec<TicketRow>("SELECT * FROM tickets WHERE seat_hash = ?", seatHash).toArray()[0] ?? null;
   }
 
+  /** Records the request major a Ticket was opened or read on, writing only a change. */
+  private heard(ticket: TicketRow, major: number): void {
+    if (ticket.major === major) return;
+    this.sql.exec("UPDATE tickets SET major = ? WHERE seat_hash = ?", major, ticket.seat_hash);
+    ticket.major = major;
+  }
+
   private purge(now: number): void {
     this.sql.exec("DELETE FROM tickets WHERE expires_at <= ?", now);
   }
@@ -78,7 +91,10 @@ export class Matchmaker extends DurableObject<Env> {
     const now = Date.now();
     this.purge(now);
     const existing = this.ticket(seatHash);
-    if (existing) return this.answer(existing, now);
+    if (existing) {
+      this.heard(existing, majorOf(v));
+      return this.answer(existing, now);
+    }
     const open = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM tickets WHERE game_id IS NULL").one().n;
     if (open >= MAX_OPEN_TICKETS) return fail("matchmaker_full", "Too many players are waiting; try again later");
 
@@ -93,9 +109,10 @@ export class Matchmaker extends DurableObject<Env> {
       .toArray()[0];
     if (!partner) {
       this.sql.exec(
-        "INSERT INTO tickets (seat_hash, v, tc, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO tickets (seat_hash, v, major, tc, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
         seatHash,
         v,
+        majorOf(v),
         tc,
         now,
         now + TICKET_TTL_MS,
@@ -116,9 +133,10 @@ export class Matchmaker extends DurableObject<Env> {
       partner.seat_hash,
     );
     this.sql.exec(
-      "INSERT INTO tickets (seat_hash, v, tc, created_at, expires_at, game_id, side, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO tickets (seat_hash, v, major, tc, created_at, expires_at, game_id, side, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       seatHash,
       v,
+      majorOf(v),
       tc,
       now,
       now + TICKET_TTL_MS,
@@ -130,12 +148,13 @@ export class Matchmaker extends DurableObject<Env> {
     return this.answer(this.ticket(seatHash)!, now);
   }
 
-  /** The Ticket of [seatHash]: waiting or matched, or `ticket_not_found`. */
-  async status(seatHash: string): Promise<Reply> {
+  /** The Ticket of [seatHash], read on request [major]: waiting or matched, or `ticket_not_found`. */
+  async status(seatHash: string, major: number): Promise<Reply> {
     const now = Date.now();
     this.purge(now);
     const ticket = this.ticket(seatHash);
     if (!ticket) return fail("ticket_not_found", "No such Ticket, or it expired");
+    this.heard(ticket, major);
     return this.answer(ticket, now);
   }
 
@@ -170,9 +189,10 @@ export class Matchmaker extends DurableObject<Env> {
   private async createGame(gameId: string): Promise<void> {
     const tickets = this.sql.exec<TicketRow>("SELECT * FROM tickets WHERE game_id = ? ORDER BY created_at, rowid", gameId).toArray();
     const seats = Object.fromEntries(tickets.map((t) => [t.side!, t.seat_hash])) as Record<Side, string>;
+    const majors = Object.fromEntries(tickets.map((t) => [t.side!, t.major ?? 2])) as Record<Side, number>;
     const first = tickets[0]!;
     const stub = this.env.GAME.get(this.env.GAME.idFromString(gameId));
-    await stub.createMatched(first.v, JSON.parse(first.tc) as TimeControl, seats, first.started_at!);
+    await stub.createMatched(first.v, JSON.parse(first.tc) as TimeControl, seats, first.started_at!, majors);
     this.sql.exec("UPDATE tickets SET game_ready = 1 WHERE game_id = ?", gameId);
   }
 

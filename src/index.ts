@@ -229,8 +229,8 @@ async function openTicket(request: Request, env: Env, d: Dialect): Promise<Respo
   return respond(reply, reply.status === 429 ? { "Retry-After": "60" } : {});
 }
 
-async function readTicket(request: Request, env: Env): Promise<Response> {
-  return respond(await matchmaker(env, request).status(await ticketHash(request)));
+async function readTicket(request: Request, env: Env, d: Dialect): Promise<Response> {
+  return respond(await matchmaker(env, request).status(await ticketHash(request), d.major));
 }
 
 async function cancelTicket(request: Request, env: Env): Promise<Response> {

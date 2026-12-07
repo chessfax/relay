@@ -38,3 +38,8 @@ export function recordEvent(env: Env, event: AnalyticsEvent): void {
 export function recordMatchmakerDay(env: Env, day: string, tickets: number, sources: number, topShare: number): void {
   write(env, { blobs: ["matchmaker_daily", day], doubles: [tickets, sources, topShare], indexes: ["matchmaker_daily"] });
 }
+
+/** One open Game's Seats by the request major each was last heard on: what retiring a major reads. */
+export function recordSeatMajor(env: Env, [s1, s2, s3]: [number, number, number]): void {
+  write(env, { blobs: ["seat_major"], doubles: [s1, s2, s3], indexes: ["seat_major"] });
+}

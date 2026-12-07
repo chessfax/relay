@@ -10,11 +10,11 @@
 // needs (asking the Heartbeat) comes before an operation's own reads, which then start over.
 
 import { DurableObject } from "cloudflare:workers";
-import { recordEvent } from "./analytics";
+import { recordEvent, recordSeatMajor } from "./analytics";
 import { COMMONS, publicLogOf } from "./community";
 import { GAP_MS, type Grace } from "./heartbeat";
-import { dayNumbers, type LogEntry } from "./log";
-import { gatePin } from "./majors";
+import { dayNumbers, nextUtcMidnight, utcDay, type LogEntry } from "./log";
+import { PINS, gatePin, servedOf, type Major } from "./majors";
 import {
   CAPPED_KINDS,
   DAY_MS,
@@ -42,6 +42,7 @@ import {
   type Side,
   type TimeControl,
 } from "./protocol";
+import { SeatLedger } from "./seat-ledger";
 import { sha256Hex } from "./secrets";
 
 /** How soon the alarm retries sending a finished Game to the Public Log after a failed send. */
@@ -122,6 +123,10 @@ export class CorrespondenceGame extends DurableObject<Env> {
     return this.ctx.storage.sql;
   }
 
+  private get ledger(): SeatLedger {
+    return new SeatLedger(this.sql);
+  }
+
   // Tables are created by create(), never by a read: a guessed Invite Code must leave nothing behind.
   private exists(): boolean {
     return this.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").toArray().length > 0;
@@ -171,10 +176,14 @@ export class CorrespondenceGame extends DurableObject<Env> {
     await this.ctx.storage.deleteAll();
   }
 
-  private seatOf(meta: Meta, secretHash: string): Side | null {
-    if (meta.seats.white === secretHash) return "white";
-    if (meta.seats.black === secretHash) return "black";
-    return null;
+  /**
+   * The Seat whose secret hashes to [secretHash], or null. With [major], the request's, it also notes
+   * the major the Seat was heard on, before any later check refuses the request.
+   */
+  private seatOf(meta: Meta, secretHash: string, major?: number): Side | null {
+    const side = meta.seats.white === secretHash ? "white" : meta.seats.black === secretHash ? "black" : null;
+    if (side && PINS.includes(major as Major)) this.ledger.note(side, major as Major);
+    return side;
   }
 
   /** Creates the tables and stores [meta]. The v2 columns are there in every Game created since major 2. */
@@ -241,15 +250,19 @@ export class CorrespondenceGame extends DurableObject<Env> {
 
   // ---- RPC, called by the Worker ----------------------------------------------------------
 
-  /** Creates the Game. Returns null if this Durable Object already holds one (an Invite Code collision). */
-  async create(req: CreateRequest, seatHash: string, inviteHash: string): Promise<Reply | null> {
+  /**
+   * Creates the Game, pinned `req.v`, for a request on [major] (a v3 create may pin another major).
+   * Returns null if this Durable Object already holds one (an Invite Code collision).
+   */
+  async create(req: CreateRequest, seatHash: string, inviteHash: string, major: number = majorOf(req.v)): Promise<Reply | null> {
     if (this.exists()) return null;
     const now = Date.now();
     const meta = this.newMeta(req.v, req.daysPerMove, req.timeControl, req.side, now);
     meta.invite = { kind: req.invite, hash: inviteHash, expiresAt: now + INVITE_TTL_MS };
     meta.seats[req.side] = seatHash;
     this.store(meta);
-    await this.ctx.storage.setAlarm(meta.deleteAt);
+    this.ledger.note(req.side, major as Major);
+    await this.arm(meta);
     recordEvent(this.env, "game_created");
     return ok(this.created(meta, now), 201);
   }
@@ -271,14 +284,14 @@ export class CorrespondenceGame extends DurableObject<Env> {
    * that secret answers the same Game (`200`), and another secret gets `invite_used` while the
    * Game lasts. An expired invite's Game is gone, so its id can be used again.
    */
-  async createContact(req: CreateRequest, seatHash: string, inviteHash: string): Promise<Reply> {
+  async createContact(req: CreateRequest, seatHash: string, inviteHash: string, major: number = majorOf(req.v)): Promise<Reply> {
     const now = Date.now();
     const expired = this.readMeta();
     // Wiped in full before the id is used again: live() leaves the rest of a wipe running.
     if (expired?.invite && now >= expired.invite.expiresAt) await this.ctx.blockConcurrencyWhile(() => this.wipe());
     const meta = this.live(now);
-    if (!meta) return (await this.create(req, seatHash, inviteHash))!;
-    if (meta.seats[meta.creatorSide] === seatHash) return ok(this.created(meta, now));
+    if (!meta) return (await this.create(req, seatHash, inviteHash, major))!;
+    if (this.seatOf(meta, seatHash, major) === meta.creatorSide) return ok(this.created(meta, now));
     return fail("invite_used", "This Contact Invite is already in use");
   }
 
@@ -291,14 +304,24 @@ export class CorrespondenceGame extends DurableObject<Env> {
     return ok({ timeControl: meta.timeControl, side: opponentOf(meta.creatorSide), inviteExpiresAt: meta.invite.expiresAt });
   }
 
-  /** Creates a Game the Matchmaker paired, already started. Idempotent: the Matchmaker retries it. */
-  async createMatched(v: string, timeControl: TimeControl, seats: Record<Side, string>, startedAt: number): Promise<void> {
+  /**
+   * Creates a Game the Matchmaker paired, already started, each Seat heard on its Ticket's [majors].
+   * Idempotent: the Matchmaker retries it.
+   */
+  async createMatched(
+    v: string,
+    timeControl: TimeControl,
+    seats: Record<Side, string>,
+    startedAt: number,
+    majors: Record<Side, number> = { white: majorOf(v), black: majorOf(v) },
+  ): Promise<void> {
     if (this.exists()) return;
     const meta = this.newMeta(v, timeControl.days, timeControl, "white", startedAt);
     meta.seats = { ...seats };
     meta.startedAt = startedAt;
     meta.deleteAt = startedAt + RETENTION_MS;
     this.store(meta);
+    for (const side of ["white", "black"] as const) this.ledger.note(side, majors[side] as Major);
     await this.arm(meta);
     recordEvent(this.env, "game_created");
   }
@@ -318,7 +341,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
       ok({ v: meta.v, gameId: meta.gameId, side, ...this.timing(meta), startedAt: meta.startedAt, serverTime: now });
     if (!meta.invite) {
       if (meta.usedInviteHash !== inviteHash) return notFound;
-      return meta.seats[side] === seatHash ? seated() : fail("invite_used", "This invite was already used");
+      return this.seatOf(meta, seatHash, majorOf(v)) === side ? seated() : fail("invite_used", "This invite was already used");
     }
     if (meta.invite.hash !== inviteHash) return notFound;
     const mismatch = gatePin(majorOf(v), meta.v);
@@ -331,6 +354,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
     meta.startedAt = now;
     meta.deleteAt = now + RETENTION_MS;
     this.writeMeta(meta);
+    this.ledger.note(side, majorOf(v) as Major);
     await this.arm(meta);
     recordEvent(this.env, "invite_redeemed");
     return seated();
@@ -340,7 +364,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
   async cancel(secretHash: string, major?: number): Promise<Reply> {
     const meta = this.live(Date.now());
     if (!meta) return fail("game_not_found", "No such Game");
-    if (meta.seats[meta.creatorSide] !== secretHash) return fail("bad_seat_secret", "Only the creator can cancel");
+    if (this.seatOf(meta, secretHash, major) !== meta.creatorSide) return fail("bad_seat_secret", "Only the creator can cancel");
     const mismatch = major === undefined ? null : gatePin(major, meta.v);
     if (mismatch) return mismatch;
     if (!meta.invite) return fail("invite_redeemed", "The invite was already redeemed; the Game has started");
@@ -354,7 +378,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
     const deadline = await this.settleTime(now);
     const meta = this.live(now);
     if (!meta) return fail("game_not_found", "No such Game");
-    const side = this.seatOf(meta, secretHash);
+    const side = this.seatOf(meta, secretHash, major);
     if (!side) return fail("bad_seat_secret", "This seat secret belongs to neither Seat of this Game");
     const mismatch = gatePin(major, meta.v);
     if (mismatch) return mismatch;
@@ -405,7 +429,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
     await this.settleTime(now);
     const meta = this.live(now);
     if (!meta) return fail("game_not_found", "No such Game");
-    const side = this.seatOf(meta, secretHash);
+    const side = this.seatOf(meta, secretHash, major);
     if (!side) return fail("bad_seat_secret", "This seat secret belongs to neither Seat of this Game");
     if (meta.invite) return fail("game_not_started", "Nobody has redeemed the invite yet");
     const mismatch = gatePin(major, meta.v, e.v);
@@ -585,8 +609,10 @@ export class CorrespondenceGame extends DurableObject<Env> {
    * Game to the Public Log. A Game not yet sent is kept until the log acknowledges it (PV24).
    */
   async alarm(): Promise<void> {
-    if (!this.readMeta()) return;
+    const woken = this.readMeta();
+    if (!woken) return;
     const now = Date.now();
+    this.countIfDue(woken, now);
     await this.settleTime(now);
     await this.publish();
     const meta = this.readMeta();
@@ -602,12 +628,21 @@ export class CorrespondenceGame extends DurableObject<Env> {
     await this.arm(meta);
   }
 
-  /** The one alarm serves retention, the v2 time decision and a pending publish: the soonest of them. */
   private async arm(meta: Meta): Promise<void> {
-    let at = meta.deleteAt;
-    if (meta.timeControl && meta.startedAt !== null && !meta.closed) at = Math.min(at, meta.timeCheckAt ?? deadlineOf(meta));
-    if (meta.published === false) at = Math.min(at, meta.publishAt ?? Date.now());
-    await this.ctx.storage.setAlarm(at);
+    await this.ctx.storage.setAlarm(alarmAt(meta, Date.now(), servedOf(this.env).countsSeatMajors));
+  }
+
+  /**
+   * Writes the open Game's `seat_major` data point once per UTC day, from its alarm, which every open
+   * Game holds no later than the next UTC midnight while the Relay counts (alarmAt).
+   */
+  private countIfDue(meta: Meta, now: number): void {
+    if (!servedOf(this.env).countsSeatMajors || meta.closed) return;
+    const day = utcDay(now);
+    const ledger = this.ledger;
+    if (ledger.countedDay() === day) return;
+    recordSeatMajor(this.env, ledger.tally(meta.seats, majorOf(meta.v)));
+    ledger.markCounted(day);
   }
 
   // ---- Time and the end of a v2 Game -------------------------------------------------------
@@ -714,9 +749,10 @@ export class CorrespondenceGame extends DurableObject<Env> {
     await this.settleTime(now);
     const meta = this.live(now);
     if (!meta) return respond(fail("game_not_found", "No such Game"));
-    const side = secretHash ? this.seatOf(meta, secretHash) : null;
+    const major = Number(request.headers.get(MAJOR_HEADER));
+    const side = secretHash ? this.seatOf(meta, secretHash, major) : null;
     if (!side) return respond(fail("bad_seat_secret", "This seat secret belongs to neither Seat of this Game"));
-    const mismatch = gatePin(Number(request.headers.get(MAJOR_HEADER)), meta.v);
+    const mismatch = gatePin(major, meta.v);
     if (mismatch) return respond(mismatch);
     if (meta.invite) return respond(fail("game_not_started", "Nobody has redeemed the invite yet"));
 
@@ -800,6 +836,23 @@ export class CorrespondenceGame extends DurableObject<Env> {
   }
 }
 
+/**
+ * When the Game's one alarm fires: the soonest of retention, the v2 time decision, a pending publish,
+ * and, while the Relay counts Seat majors, the next UTC midnight for an open Game (its daily
+ * `seat_major` point). Nothing else sets the alarm, so no one of these can replace another.
+ */
+export function alarmAt(
+  meta: Pick<Meta, "deleteAt" | "timeControl" | "startedAt" | "closed" | "timeCheckAt" | "published" | "publishAt" | "lastMoveAt" | "daysPerMove">,
+  now: number,
+  countsSeatMajors: boolean,
+): number {
+  let at = meta.deleteAt;
+  if (meta.timeControl && meta.startedAt !== null && !meta.closed) at = Math.min(at, meta.timeCheckAt ?? deadlineOf(meta));
+  if (meta.published === false) at = Math.min(at, meta.publishAt ?? now);
+  if (countsSeatMajors && !meta.closed) at = Math.min(at, nextUtcMidnight(now));
+  return at;
+}
+
 /** The header the Worker sets on a /live request it forwards: the path's major. */
 export const MAJOR_HEADER = "X-Relay-Major";
 
@@ -833,7 +886,7 @@ async function withTimeout(promise: Promise<boolean>, ms: number): Promise<boole
 }
 
 /** When the side to move's time runs out: daysPerMove after the latest Move, or after the start (C2). */
-function deadlineOf(meta: Meta): number {
+function deadlineOf(meta: Pick<Meta, "lastMoveAt" | "startedAt" | "daysPerMove">): number {
   return (meta.lastMoveAt ?? meta.startedAt!) + meta.daysPerMove * DAY_MS;
 }
 

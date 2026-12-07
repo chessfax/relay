@@ -52,6 +52,8 @@ export const canonicalDay = (r: DayRecord): string => JSON.stringify({ day: r.da
 /** The UTC date of [ms], as YYYY-MM-DD. */
 export const utcDay = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 export const dayNumber = (ms: number): number => Math.floor(ms / DAY_MS);
+/** The first UTC midnight after [ms]. */
+export const nextUtcMidnight = (ms: number): number => (dayNumber(ms) + 1) * DAY_MS;
 export const nextDay = (day: string): string => utcDay(Date.parse(`${day}T00:00:00Z`) + DAY_MS);
 
 /** The `days` and `endDay` of an entry: UTC day numbers counted from the first Move's day as 1. */
