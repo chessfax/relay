@@ -294,6 +294,7 @@ migration. Do it by "Renaming the Worker" below, not by the plain commands, and 
 ```sh
 npm ci
 npm run check                       # typecheck, tests, dry-run bundle
+npm run bundle                      # the bundle's SHA-256, and the wrangler and esbuild that built it
 npx wrangler login                  # or export CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
 npx wrangler whoami                 # confirm the account before deploying
 npx wrangler deploy --env staging --var RELAY_COMMIT:$(git rev-parse HEAD)   # staging first
@@ -303,6 +304,42 @@ curl https://chessfax.com/health
 curl https://chess-relay.yarosz.com/health   # the same commit
 # expect: {"status":"ok","protocol":"2.0","majors":[1,2],"commit":"<the commit>"}
 ```
+
+Always run wrangler through `npx` or `npm run` after `npm ci`, never a `wrangler` found on PATH
+(see "The same bytes everywhere" below).
+
+### How deploys happen today
+
+Every deploy of `chessfax` and `chessfax-staging` so far was made by hand, from a checkout on the
+maintainer's machine, with the commands above. The `relay` workflow has a deploy job for a tag
+`relay-v*`, but the repository holds no Cloudflare secrets, so that job stops after the checks and
+deploys nothing. No commit, merge or tag in this repository deploys anything. `/health` reports
+the commit that was passed as `RELAY_COMMIT` at the last deploy; it is the deployer's statement, not
+a check. Production runs 55cff23 (deployed 2026-12-06).
+
+### The same bytes everywhere
+
+A commit must build to the same Worker bundle on any machine, so that anyone can rebuild the
+running code from this repository and compare it. `npm run bundle` builds the production bundle with
+the wrangler in `package-lock.json` and prints the SHA-256 of each module it would upload, with the
+wrangler, esbuild and Node versions that built it. The `relay` workflow prints the same lines on
+every pull request (Ubuntu); on a Mac the result is the same. On 2026-12-06 the bundle of 55cff23,
+built on a Mac, had the same SHA-256 as the code `chessfax` runs, downloaded through the Cloudflare
+API: `2bf78683f80c7338d848342ee7ec247597bfb6632c42cb0e00167d40afc5fb1f`.
+
+The rule: build and deploy only with the repository's own wrangler. `npm ci`, then `npx wrangler`
+or `npm run`. A `wrangler` installed globally is a different version with a different esbuild, and
+esbuild versions do not emit the same JavaScript for the same TypeScript. Found on 2026-12-06: a
+rebuild of light-chess ae86046 with a global wrangler 4.24.3 (esbuild 0.25.4) differed from the
+deployed code by one line. The deployed code, built with the pinned wrangler 4.142.0 (esbuild
+0.28.1), declares the class field `reply;` in `ProtocolError` (`constructor(readonly reply: Reply)`
+in src/protocol.ts); esbuild 0.25.4 leaves that declaration out. Both builds behave the same. The
+pinned wrangler gives the deployed bytes exactly.
+
+`.node-version` pins Node 22, the version every deploy so far used. esbuild is a native binary, so
+the Node version does not change the bundle, but wrangler 4.142.0 refuses Node 20, and a build
+service that defaults to another Node (Workers Builds uses Node 24 unless told otherwise) reads this
+file.
 
 After the first deploy, in the Cloudflare dashboard, confirm that Workers Logs, Logpush and Tail
 are off for `chessfax` (C6: the Relay logs nothing). `observability.enabled: false` in

@@ -1,9 +1,11 @@
 name: relay
 
-# The Relay's own checks, and its deploy from a tagged commit (README.md "Deploying").
-# A tag relay-v* on main deploys staging, checks it, deploys production, then checks that production
-# runs the tagged commit and still serves protocol v1. The deploy needs the repository secrets
-# CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID; without them it stops after the checks and says so.
+# The Relay's own checks on every pull request and push to main, and a deploy job for a tag relay-v*
+# on main (README.md "Deploying").
+# This workflow deploys nothing today. The deploy job needs the repository secrets
+# CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID, and the repository holds neither, so even a tag
+# stops after the checks with a warning. Production and staging are deployed by hand from a checkout
+# (README.md "Deploying", "How deploys happen today").
 
 on:
   pull_request:
@@ -33,6 +35,8 @@ jobs:
         run: |
           npm run check
           npx wrangler deploy --dry-run --env staging --outdir .wrangler/dry-run-staging
+      - name: The production bundle's SHA-256 and the wrangler and esbuild that built it
+        run: node scripts/bundle.mjs | tee -a "$GITHUB_STEP_SUMMARY"
       - name: The Public Log verifier's self-test
         run: node scripts/verify-log.mjs --self-test
       - name: public/ holds no stray hidden file (only _headers)

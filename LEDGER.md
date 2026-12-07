@@ -3,8 +3,8 @@
 ## State (2026-12-06)
 
 - This repository was split from yarosz/light-chess at f981530 (`relay/` with its history), with the
-  scripts, workflows, ADRs, rulings and the service's privacy statement moved in. Production still
-  runs light-chess ae86046, deployed by hand; nothing was deployed from here.
+  scripts, workflows, ADRs, rulings and the service's privacy statement moved in. Production runs
+  55cff23 from this repository, deployed by hand on 2026-12-06 (README.md "How deploys happen today").
 - `protocol/` is chessfax/protocol v2.0.0.
 - The Public Log's daily witness: the `log-witness` branch here carries the branch of the same name
   from light-chess (every day witnessed there, unchanged) and continues it.
@@ -17,6 +17,13 @@ grouped address under a key held only in memory by the `AddressKey` Durable Obje
 addresses. Not deployed: the statement is true only from the deploy that carries it. The "Remove
 visitor IP headers" test was not run: staging (staging.chessfax.com) is on the production zone
 chessfax.com, and the setting applies to the whole zone. Phases 2 to 4 are not started.
+
+## Phase 4, reproducible build, 2026-12-06
+
+The one-line difference between a rebuild and the deployed code was a global wrangler (4.24.3,
+esbuild 0.25.4) used for the rebuild; the pinned wrangler gives the deployed bytes exactly. `npm run
+bundle` prints the bundle's SHA-256 and toolchain; the `relay` workflow prints it on every pull
+request. Still to come: the daily public check, and Workers Builds (the owner connects it).
 
 ## Next
 
