@@ -15,6 +15,7 @@
     "dev": "node scripts/dev-config.mjs && wrangler dev --local --config .wrangler/wrangler.dev.json --persist-to .wrangler/state",
     "bundle": "node scripts/bundle.mjs",
     "deploy": "node scripts/deploy.mjs",
+    "deploy:workers-builds": "node scripts/deploy.mjs workers-builds",
     "check": "npm run typecheck && npm test && wrangler deploy --dry-run --env= --outdir .wrangler/dry-run && wrangler deploy --dry-run --env staging --outdir .wrangler/dry-run-staging"
   },
   "devDependencies": {

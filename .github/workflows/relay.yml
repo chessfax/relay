@@ -65,6 +65,8 @@ jobs:
         run: node scripts/verify-log.mjs --self-test
       - name: public/ holds no stray hidden file (only _headers)
         run: scripts/public-files-check.sh
+      - name: The daily check's self-test
+        run: node scripts/running-check.mjs --self-test
       - name: The public page's tests
         run: |
           node scripts/relay-page-test.mjs

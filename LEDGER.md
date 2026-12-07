@@ -25,7 +25,7 @@ esbuild 0.25.4) used for the rebuild; the pinned wrangler gives the deployed byt
 bundle` prints the bundle's SHA-256 and toolchain; the `relay` workflow prints it on every pull
 request and fails if two clean builds differ. `npm run deploy` is the only deploy command: it refuses
 a wrangler or esbuild other than the lockfile's, a changed working tree, and a production commit not
-on origin/main. Still to come: the daily public check, and Workers Builds (the owner connects it).
+on origin/main. The daily check: see below.
 
 ## Next
 

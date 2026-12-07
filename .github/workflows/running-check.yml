@@ -1,0 +1,118 @@
+name: running-check
+
+# Once a day, check that https://chessfax.com runs the public code of the commit it reports at
+# /health, and that the Worker's logging settings are off (README.md "The daily check"). It builds
+# that commit with its own pinned wrangler, downloads the running code with a read-only Cloudflare
+# token, compares them and every file of public/, reads the logging settings and the zones' plans,
+# and records the result as checks/<time>-<run id>.json on the branch running-check. Commits go
+# through GitHub's API, so GitHub signs them. A fail is recorded, then fails the run.
+#
+# Needs the repository secrets CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_READ_TOKEN; until both exist
+# the run says so and checks nothing. CLOUDFLARE_LOGPUSH_TOKEN is optional (README.md).
+
+on:
+  schedule:
+    - cron: "30 1 * * *"
+  workflow_dispatch:
+    inputs:
+      change_build:
+        description: "Append a byte to the build before comparing, to see the check fail (not recorded)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency: running-check
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: The read-only token is present
+        id: creds
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$CLOUDFLARE_READ_TOKEN" ]; then
+            msg="Not checked: the repository secrets CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_READ_TOKEN do not exist yet (README.md \"The daily check\"). Nothing was compared."
+            echo "::warning::$msg"
+            echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: The commit production reports
+        if: steps.creds.outputs.ready == 'true'
+        id: health
+        run: |
+          set -euo pipefail
+          commit=$(curl -fsS https://chessfax.com/health | jq -r .commit)
+          echo "chessfax.com reports commit $commit"
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::/health reports \"$commit\", not a commit"; exit 1; }
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.creds.outputs.ready == 'true'
+        with:
+          path: checker
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: steps.creds.outputs.ready == 'true'
+        with:
+          ref: ${{ steps.health.outputs.commit }}
+          path: deployed
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        if: steps.creds.outputs.ready == 'true'
+        with:
+          node-version: "22"
+      - name: Install the deployed commit's dependencies (no credentials in this step)
+        if: steps.creds.outputs.ready == 'true'
+        working-directory: deployed
+        run: npm ci
+      - name: Build, download, compare, read the settings
+        if: steps.creds.outputs.ready == 'true'
+        id: check
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
+          CLOUDFLARE_LOGPUSH_TOKEN: ${{ secrets.CLOUDFLARE_LOGPUSH_TOKEN }}
+          CHANGE_BUILD: ${{ inputs.change_build && 'yes' || '' }}
+        run: |
+          set +e
+          args=(--root deployed --outdir "$RUNNER_TEMP/built" --record result.json)
+          [ -n "$CHANGE_BUILD" ] && args+=(--change-build)
+          node checker/scripts/running-check.mjs "${args[@]}"
+          echo "status=$?" >> "$GITHUB_OUTPUT"
+      - name: Record the result on running-check
+        if: steps.creds.outputs.ready == 'true' && !inputs.change_build && hashFiles('result.json') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          if ! gh api "$repo/git/ref/heads/running-check" >/dev/null 2>&1; then
+            readme=$(gh api -X POST "$repo/git/blobs" -f encoding=utf-8 \
+              -f content="The daily running-check results (README.md \"The daily check\")." --jq .sha)
+            tree=$(gh api -X POST "$repo/git/trees" -f "tree[][path]=README.md" -f "tree[][mode]=100644" \
+              -f "tree[][type]=blob" -f "tree[][sha]=$readme" --jq .sha)
+            commit=$(gh api -X POST "$repo/git/commits" -f message="running-check results branch" -f tree="$tree" --jq .sha)
+            gh api -X POST "$repo/git/refs" -f ref=refs/heads/running-check -f sha="$commit" >/dev/null
+          fi
+          stamp=$(date -u +%Y-%m-%dT%H%M)
+          result=$(jq -r .result result.json)
+          gh api -X PUT "$repo/contents/checks/$stamp-$GITHUB_RUN_ID.json" \
+            -f branch=running-check \
+            -f message="Check $stamp: $result for ${{ steps.health.outputs.commit }}" \
+            -f content="$(base64 -w0 < result.json)" >/dev/null
+          echo "recorded checks/$stamp-$GITHUB_RUN_ID.json: $result"
+      - name: Pass or fail
+        if: steps.creds.outputs.ready == 'true'
+        run: |
+          case "${{ steps.check.outputs.status }}" in
+            0) echo "pass" ;;
+            1) echo "::error::fail: see the summary"; exit 1 ;;
+            *) echo "::error::the check could not run (exit ${{ steps.check.outputs.status }}); nothing was recorded"; exit 1 ;;
+          esac
