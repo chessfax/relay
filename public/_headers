@@ -5,3 +5,10 @@
   X-Frame-Options: DENY
   Referrer-Policy: no-referrer
   Strict-Transport-Security: max-age=31536000
+# The web client (decision log PV57) is hidden: nothing links to it, and search engines are asked not to
+# list it or follow its links. robots.txt names nothing: a Disallow would publish the path, and a crawler
+# that obeyed it would never read this header. /play itself redirects to /play/.
+/play
+  X-Robots-Tag: noindex, nofollow
+/play/*
+  X-Robots-Tag: noindex, nofollow

@@ -1,0 +1,53 @@
+/* The web client's page, on top of ../page.css (its ground, greys, fonts and top bar). Nothing
+   inline: the CSP refuses inline styles. */
+main.play { max-width: 1080px; }
+.play h2 { font-size: 16px; font-weight: 600; margin: 0 0 12px; }
+.soft { color: var(--soft); font-size: 14px; }
+.notice { max-width: 68ch; margin: 0 0 8px; }
+.notice.soft { margin-bottom: 24px; }
+
+.starts { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin-bottom: 32px; }
+.start { background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 18px; display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+.start fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+.start legend { margin-bottom: 6px; width: 100%; }
+.start label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.start input[type="radio"] { accent-color: #d8d8d8; }
+.codein { background: var(--bg); border: 1px solid var(--edge); border-radius: 6px; padding: 8px 10px; font-family: var(--mono); font-size: 18px; letter-spacing: 0.08em; text-transform: uppercase; width: 100%; max-width: 16ch; }
+.codein:focus { outline: none; border-color: var(--ink); }
+
+.act { background: var(--ink); color: #000; border: 1px solid var(--ink); border-radius: 999px; padding: 7px 16px; cursor: pointer; font-size: 14px; font-weight: 600; }
+.act.ghost { background: none; color: var(--ink); border-color: var(--edge); font-weight: 400; }
+.act:hover, .act:focus-visible { outline: 2px solid var(--soft); outline-offset: 2px; }
+.act:disabled { opacity: 0.5; cursor: default; }
+
+.listhead { margin-top: 8px; }
+.glist { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
+.glist li { border-bottom: 1px solid var(--rule); padding: 12px 2px; }
+.glist a { text-decoration: none; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; }
+.glist a:hover .gstatus, .glist a:focus-visible .gstatus { text-decoration: underline; }
+.gstatus { margin-left: auto; }
+
+/* One Game. */
+.glayout { display: grid; grid-template-columns: minmax(0, 560px) minmax(240px, 1fr); gap: 28px; align-items: start; }
+@media (max-width: 760px) { .glayout { grid-template-columns: 1fr; } }
+.opp { margin: 6px 0; color: var(--soft); font-size: 14px; }
+.board-input { position: relative; width: 100%; aspect-ratio: 1; }
+.board-input svg.board { display: block; width: 100%; height: 100%; }
+.board-input .coords { font-family: var(--sans); }
+.hits { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr); }
+.hits button { background: none; border: 0; padding: 0; margin: 0; cursor: pointer; }
+.hits button:disabled { cursor: default; }
+.hits button:focus-visible { outline: 3px solid #1e1e1e; outline-offset: -4px; }
+.status { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
+.gside > .lbl { margin-top: 18px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0; }
+.ask { margin: 0 6px 0 0; font-weight: 600; }
+.promo { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+.invite, .logcode { background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 14px 16px; margin: 14px 0; }
+.invite p, .logcode p { margin: 0 0 6px; }
+.bigcode { font-family: var(--mono); font-size: 24px; letter-spacing: 0.06em; }
+.gmoves { margin: 8px 0 18px; padding-left: 2.2em; font-variant-numeric: tabular-nums; columns: 2; column-gap: 24px; }
+.gmoves li { white-space: pre; }
+.gmoves li.none { list-style: none; margin-left: -2.2em; }
+a.what { text-decoration: none; }
+.forget { color: var(--soft); font-size: 13px; }

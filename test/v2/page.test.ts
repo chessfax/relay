@@ -63,8 +63,15 @@ describe("the page", () => {
 describe("assets-first routing", () => {
   it("gives every file in public/_headers exactly the headers page() sets", () => {
     const rules = parseHeaders(headersFile);
-    expect([...rules.keys()]).toEqual(["/*"]);
+    expect([...rules.keys()]).toEqual(["/*", "/play", "/play/*"]);
     expect(rules.get("/*")).toEqual(PAGE_HEADERS);
+  });
+
+  it("asks search engines not to list the hidden web client, and only it (PV60)", () => {
+    const rules = parseHeaders(headersFile);
+    expect(rules.get("/play")).toEqual({ "X-Robots-Tag": "noindex, nofollow" });
+    expect(rules.get("/play/*")).toEqual({ "X-Robots-Tag": "noindex, nofollow" });
+    expect(PAGE_HEADERS["X-Robots-Tag"]).toBeUndefined();
   });
 
   it("runs the Worker first for /health and /v<n>/ in both environments", () => {

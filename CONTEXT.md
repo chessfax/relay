@@ -149,6 +149,13 @@ features that are on. The Relay keeps it, with the day it arrived and nothing el
 to read for 90 days (`POST /v3/feedback`, docs/feedback.md, PV78). Not part of the protocol.
 _Avoid_: bug report, crash report, telemetry
 
+**Web client**:
+The browser client at https://chessfax.com/play, hidden (no link, `noindex`): a client of the Relay
+beside the Tool and the Playdate client, checking every Game Event with its own rules
+(`public/chess.js`, held to the Tool's by the rules conformance vectors) and keeping its Seats in the
+browser (PV60). On the page it is "Play", and its user is a player like any other.
+_Avoid_: web app, website (for it), web version
+
 **Commons**:
 The default community at https://chessfax.com: one Public Log with its day chain, and one
 Matchmaker pool. Every Game and every request is in the Commons today (`community(url)` in the
