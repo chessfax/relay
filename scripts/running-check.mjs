@@ -144,7 +144,15 @@ function comparable(b, worker) {
   }
 }
 
-const canon = (o) => JSON.stringify(o, Object.keys(o).sort());
+/** JSON with every object's keys sorted, at every depth, so equal values give equal strings. */
+export function canon(v) {
+  if (Array.isArray(v)) return `[${v.map(canon).join(",")}]`;
+  if (v && typeof v === "object") {
+    const keys = Object.keys(v).filter((k) => v[k] !== undefined).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v) ?? "null";
+}
 const describe = (b) => `${b.type} ${b.name}${b.class_name ? ` (${b.class_name}${b.script_name ? ` in ${b.script_name}` : ""})` : ""}${b.service ? ` -> ${b.service}` : ""}`;
 
 /**
@@ -179,6 +187,9 @@ export function judge(facts) {
     `before ${before}, after ${after}, built ${facts.built.commit}`,
   );
 
+  if (facts.hasRedirects) {
+    add(COULD_NOT, "The commit has no public/_redirects", "The commit has public/_redirects. Workers Static Assets reads it as configuration, and this check does not compare it (scripts/public-files-check.sh refuses one).");
+  }
   const rules = parseHeadersFile(facts.headersFile ?? "");
   const badAssets = facts.assets.filter((a) => a.local !== a.served);
   add(
@@ -214,6 +225,9 @@ export function judge(facts) {
     if (need(api.newestVersion, "the newest version") !== versions[0].version_id) {
       throw new CouldNotCheck(`${detail}; the newest uploaded version is ${api.newestVersion}, and the script download serves the newest, so the downloaded code may not be the deployed version's`);
     }
+    if (need(api.newestVersionAfter, "the newest version after the download") !== api.newestVersion) {
+      throw new CouldNotCheck(`${detail}; the newest uploaded version was ${api.newestVersion} before the download and ${api.newestVersionAfter} after it, so the downloaded code may be either`);
+    }
     if (api.deploymentAfter !== d.id) throw new CouldNotCheck(`${detail}; the deployment changed to ${api.deploymentAfter} during the run`);
     add(PASS, "The deployment: one version takes all traffic, and the download is that version", detail);
   });
@@ -231,12 +245,16 @@ export function judge(facts) {
 
   guard("The hostnames belong to this Worker, and only they do", () => {
     const domains = need(api.domains, "the custom domains");
-    const ours = domains.filter((d) => d.service === facts.worker);
+    const total = need(api.domainsTotal, "the custom domains' total_count");
+    if (total !== domains.length) throw new CouldNotCheck(`the custom domain list holds ${domains.length} of ${total}, and the API has no page parameter for it`);
+    for (const d of domains) if (typeof need(d.enabled, `enabled of ${d.hostname}`) !== "boolean") throw new CouldNotCheck(`enabled of a custom domain is ${JSON.stringify(d.enabled)}`);
+    const ours = domains.filter((d) => d.service === facts.worker && d.enabled);
     const problems = [];
     for (const h of facts.hostnames) {
       const d = domains.find((x) => x.hostname === h);
       if (!d) problems.push(`${h}: no custom domain`);
-      else if (d.service !== facts.worker || d.environment !== "production") problems.push(`${h}: bound to another Worker or environment`);
+      else if (d.service !== facts.worker) problems.push(`${h}: bound to another Worker`);
+      else if (d.enabled !== true) problems.push(`${h}: custom domain not enabled`);
     }
     for (const d of ours) if (!facts.hostnames.includes(d.hostname)) problems.push(`${d.hostname}: also bound to ${facts.worker}`);
     add(problems.length ? FAIL : PASS, "The hostnames belong to this Worker, and only they do", problems.join("; ") || `${facts.hostnames.join(", ")} -> ${facts.worker}`);
@@ -324,8 +342,17 @@ export function judge(facts) {
     const o = need(api.scriptSettings?.observability, "observability");
     if (o === null) return add(PASS, "Workers Logs and traces are off", "observability: null");
     if (typeof o !== "object" || typeof o.enabled !== "boolean") throw new CouldNotCheck(`observability is ${JSON.stringify(o)}`);
-    const on = o.enabled || o.logs?.enabled === true || o.traces?.enabled === true;
-    add(on ? FAIL : PASS, "Workers Logs and traces are off", `observability: ${JSON.stringify(o)}`);
+    const parts = ["logs", "traces", "agents", "issues"].filter((k) => o[k] != null);
+    for (const k of parts) {
+      if (typeof o[k] !== "object" || typeof o[k].enabled !== "boolean") throw new CouldNotCheck(`observability.${k} is ${JSON.stringify(o[k])}`);
+      if (o[k].destinations !== undefined && !Array.isArray(o[k].destinations)) throw new CouldNotCheck(`observability.${k}.destinations is ${JSON.stringify(o[k].destinations)}`);
+    }
+    const on = [
+      ...(o.enabled ? ["observability"] : []),
+      ...parts.filter((k) => o[k].enabled),
+      ...parts.filter((k) => o[k].destinations?.length).map((k) => `${k} destinations`),
+    ];
+    add(on.length ? FAIL : PASS, "Workers Logs and traces are off", `${on.length ? `on: ${on.join(", ")}; ` : ""}observability: ${JSON.stringify(o)}`);
   });
   guard("No live tail session is open", () => {
     if (api.tails === "forbidden") {
@@ -336,17 +363,26 @@ export function judge(facts) {
   });
 
   guard("Every deployment since the previous record ran verified code", () => {
-    if (!facts.previous) return add(NOT_CHECKED, "Every deployment since the previous record ran verified code", "Not checked: there is no earlier record that verified a version.");
-    const known = new Set([facts.previous.verified_version, api.verifiedVersion].filter(Boolean));
-    const since = need(api.history, "the deployment history").filter((d) => d.created_on > facts.previous.checked_at);
-    const bad = since.filter((d) => d.versions.length !== 1 || d.versions[0].percentage !== 100 || !known.has(d.versions[0].version_id));
-    add(
-      bad.length ? FAIL : PASS,
-      "Every deployment since the previous record ran verified code",
-      bad.length
-        ? bad.map((d) => `${d.created_on}: ${d.versions.map((v) => `${v.version_id} at ${v.percentage}% (says ${api.commitOf?.[v.version_id] ?? "?"})`).join(", ")}`).join("; ")
-        : `${since.length} deployment(s) since ${facts.previous.checked_at}, each of a verified version`,
-    );
+    const name = "Every deployment since the previous record ran verified code";
+    if (!facts.previous) return add(NOT_CHECKED, name, "Not checked: there is no earlier record that verified a version.");
+    const prev = facts.previous;
+    const history = need(api.history, "the deployment history");
+    if (!history.length || history.at(-1).created_on > prev.checked_at) {
+      throw new CouldNotCheck(`the deployment history Cloudflare lists starts at ${history.at(-1)?.created_on ?? "(none)"}, after the previous record (${prev.checked_at}), so it may be cut short`);
+    }
+    const codes = api.codes ?? {};
+    const expected = { ...facts.built.modules, ...(facts.headersFile != null ? { _headers: sha256(Buffer.from(facts.headersFile, "utf8")) } : {}) };
+    const sameCode = (id) => codes[id] != null && (canon(codes[id]) === canon(expected) || (codes[prev.verified_version] != null && canon(codes[id]) === canon(codes[prev.verified_version])));
+    const verified = (id) => id === api.verifiedVersion || id === prev.verified_version || sameCode(id);
+    const since = history.filter((d) => d.created_on > prev.checked_at);
+    const whole = (d) => d.versions.length === 1 && d.versions[0].percentage === 100;
+    const unread = since.filter((d) => whole(d) && !verified(d.versions[0].version_id) && codes[d.versions[0].version_id] == null);
+    const bad = since.filter((d) => !whole(d) || (!verified(d.versions[0].version_id) && codes[d.versions[0].version_id] != null));
+    const show = (list) => list.map((d) => `${d.created_on}: ${d.versions.map((v) => `${v.version_id} at ${v.percentage}% (says ${api.commitOf?.[v.version_id] ?? "?"})`).join(", ")}`).join("; ");
+    if (bad.length) return add(FAIL, name, `not of the verified code: ${show(bad)}`);
+    if (unread.length) throw new CouldNotCheck(`the code of these versions could not be read: ${show(unread)}`);
+    const same = since.filter((d) => sameCode(d.versions[0].version_id) && d.versions[0].version_id !== api.verifiedVersion && d.versions[0].version_id !== prev.verified_version);
+    add(PASS, name, `${since.length} deployment(s) since ${prev.checked_at}, each of a verified version${same.length ? ` or of another version with the same modules and _headers (${same.map((d) => d.versions[0].version_id).join(", ")})` : ""}`);
   });
 
   if (api.logpush == null) {
@@ -368,6 +404,7 @@ export function report(facts, items, extra = {}) {
     url: facts.url,
     commit: facts.commit,
     toolchain: facts.built?.toolchain ?? null,
+    built_modules: facts.built?.modules ?? null,
     verified_version:
       items.some((i) => i.name.startsWith("The running code is the build") && i.status === PASS) &&
       items.some((i) => i.name.startsWith("The deployment:") && i.status === PASS)
@@ -385,6 +422,7 @@ export function markdown(r) {
     `## ${HEADLINE[r.result] ?? r.result}: ${r.url} runs commit ${r.commit}`,
     "",
     ...(r.toolchain ? [`Built with wrangler ${r.toolchain.wrangler}, esbuild ${r.toolchain.esbuild}, Node ${r.toolchain.node}.`, ""] : []),
+    ...(r.built_modules ? [...Object.entries(r.built_modules).map(([n, h]) => `- built \`${n}\`: ${h}`), ""] : []),
     ...(r.reason ? [`${r.reason}`, ""] : []),
     "| Result | Check | Detail |",
     "|---|---|---|",
@@ -437,8 +475,13 @@ function replayClient(answers) {
 }
 
 /** What the Cloudflare API says, in the shape `judge` reads. */
-export async function readApi(get, { account, worker, hostnames, logpushGet }) {
+export async function readApi(get, { account, worker, hostnames, logpushGet, previous = null }) {
   const W = `/accounts/${account}/workers/scripts/${worker}`;
+  const newest = async () => need((await get(`${W}/versions?per_page=1`)).result?.items, "versions")[0]?.id;
+  const codeOf = async (id) => {
+    const modules = need((await get(`/accounts/${account}/workers/workers/${worker}/versions/${id}?include=modules`)).result?.modules, `the modules of version ${id}`);
+    return Object.fromEntries(modules.map((m) => [m.name, sha256(Buffer.from(need(m.content_base64, `the content of ${m.name} in ${id}`), "base64"))]));
+  };
   const deployments = async () => {
     const all = [];
     for (let page = 1; ; page++) {
@@ -454,13 +497,15 @@ export async function readApi(get, { account, worker, hostnames, logpushGet }) {
   const history = newestFirst(await deployments());
   const deployment = history[0];
   const deployed = deployment?.versions?.length === 1 ? deployment.versions[0].version_id : null;
-  const versions = need((await get(`${W}/versions?per_page=1`)).result?.items, "versions");
+  const newestVersion = await newest();
   const versionAnswer = deployed ? need((await get(`${W}/versions/${deployed}`)).result, "the version") : null;
   const download = await get(W, { raw: true });
   const running = download.modules ?? (await modulesFromDownload(download.body, download.contentType));
+  const newestVersionAfter = await newest();
   const after = newestFirst(await deployments())[0];
 
-  const domains = need((await get(`/accounts/${account}/workers/domains`)).result, "custom domains");
+  const domainsAnswer = await get(`/accounts/${account}/workers/domains`);
+  const domains = need(domainsAnswer.result, "custom domains");
   const zoneIds = {};
   for (const h of hostnames) {
     const d = domains.find((x) => x.hostname === h);
@@ -486,6 +531,24 @@ export async function readApi(get, { account, worker, hostnames, logpushGet }) {
     }
   }
 
+  const codes = {};
+  if (previous) {
+    const unknown = history
+      .filter((d) => d.created_on > previous.checked_at && d.versions?.length === 1)
+      .map((d) => d.versions[0].version_id)
+      .filter((id) => id !== deployed && id !== previous.verified_version);
+    const ids = [...new Set(unknown)];
+    if (ids.length && previous.verified_version) ids.push(previous.verified_version);
+    for (const id of ids) {
+      try {
+        codes[id] = await codeOf(id);
+      } catch (e) {
+        if (!(e instanceof ApiError) && !(e instanceof CouldNotCheck)) throw e;
+        codes[id] = null;
+      }
+    }
+  }
+
   let logpush = null;
   if (logpushGet) {
     const jobs = async (path) => (await logpushGet(path)).result.map((j) => ({ id: j.id, dataset: j.dataset, enabled: j.enabled }));
@@ -497,7 +560,8 @@ export async function readApi(get, { account, worker, hostnames, logpushGet }) {
   return {
     deployment,
     deploymentAfter: after?.id,
-    newestVersion: versions[0]?.id,
+    newestVersion,
+    newestVersionAfter,
     verifiedVersion: deployed,
     version: versionAnswer && {
       bindings: r?.bindings,
@@ -506,7 +570,8 @@ export async function readApi(get, { account, worker, hostnames, logpushGet }) {
       assets: r?.script_runtime?.assets,
     },
     running,
-    domains: domains.map((d) => ({ hostname: d.hostname, service: d.service, environment: d.environment, zone_name: d.zone_name })),
+    domains: domains.map((d) => ({ hostname: d.hostname, service: d.service, enabled: d.enabled, zone_name: d.zone_name })),
+    domainsTotal: domainsAnswer.result_info?.total_count,
     routes,
     subdomain: (await get(`${W}/subdomain`)).result,
     settings: (await get(`${W}/settings`)).result,
@@ -515,6 +580,7 @@ export async function readApi(get, { account, worker, hostnames, logpushGet }) {
     tails,
     history,
     commitOf,
+    codes,
     logpush,
   };
 }
@@ -552,7 +618,7 @@ async function readAssets(url, repo, commit) {
   const assets = [];
   for (const file of repo.files(commit, "public")) {
     const path = file.slice("public/".length);
-    if (path.split("/").pop().startsWith("_")) continue;
+    if (path === "_headers" || path === "_redirects") continue;
     const local = sha256(repo.file(commit, file));
     const urlPath = path.replace(/(^|\/)index\.html$/, "$1").split("/").map(encodeURIComponent).join("/");
     const res = await fetch(`${url}/${urlPath}`, { headers: { "accept-encoding": "identity" }, redirect: "manual" });
@@ -562,7 +628,22 @@ async function readAssets(url, repo, commit) {
   return assets;
 }
 
-/** The build job's hand-over, checked for shape: it comes from a job that ran the deployed commit's tools. */
+const MODULE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}){0,4}$/;
+const TOOL_VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}(-[0-9A-Za-z.]{1,40})?$/;
+
+/**
+ * The build job's hand-over, checked before anything of it reaches the record: it comes from a job
+ * that ran the deployed commit's tools, so every string must match a pattern.
+ */
+export function parseBuilt(built) {
+  const hashes = Object.entries(built?.modules ?? {});
+  const ok = COMMIT.test(built?.commit ?? "") && hashes.length > 0 && hashes.length <= 50 &&
+    hashes.every(([n, h]) => MODULE_NAME.test(n) && !n.split("/").includes("..") && typeof h === "string" && /^[0-9a-f]{64}$/.test(h)) &&
+    ["wrangler", "esbuild", "node"].every((k) => TOOL_VERSION.test(String(built?.toolchain?.[k] ?? "")) && typeof built.toolchain[k] === "string");
+  if (!ok) throw new CouldNotCheck("the build job's result is not {commit: 40 hex, modules: {name: sha256}, toolchain: {wrangler, esbuild, node: x.y.z}}");
+  return { commit: built.commit, modules: Object.fromEntries(hashes), toolchain: { wrangler: built.toolchain.wrangler, esbuild: built.toolchain.esbuild, node: built.toolchain.node } };
+}
+
 function readBuilt(file) {
   let built;
   try {
@@ -570,11 +651,7 @@ function readBuilt(file) {
   } catch (e) {
     throw new CouldNotCheck(`the build job's result is not readable JSON (${e.message})`);
   }
-  const hashes = Object.entries(built?.modules ?? {});
-  const ok = COMMIT.test(built?.commit ?? "") && hashes.length > 0 && hashes.every(([n, h]) => typeof n === "string" && /^[0-9a-f]{64}$/.test(h)) &&
-    ["wrangler", "esbuild", "node"].every((k) => typeof built?.toolchain?.[k] === "string");
-  if (!ok) throw new CouldNotCheck("the build job's result is not {commit, modules: {name: sha256}, toolchain}");
-  return { commit: built.commit, modules: Object.fromEntries(hashes), toolchain: { wrangler: built.toolchain.wrangler, esbuild: built.toolchain.esbuild, node: built.toolchain.node } };
+  return parseBuilt(built);
 }
 
 const arg = (argv, name, fallback) => {
@@ -594,6 +671,7 @@ async function runOnce(argv, opts) {
 
   facts.config = parseJsonc(repo.file(before, "wrangler.jsonc").toString("utf8"));
   facts.headersFile = repo.file(before, "public/_headers").toString("utf8");
+  facts.hasRedirects = repo.files(before, "public/_redirects").length > 0;
   if (noApi) {
     const head = repo.head();
     if (head !== before) throw new CouldNotCheck(`the checkout is ${head}, /health reports ${before}: check out that commit first`);
@@ -606,7 +684,7 @@ async function runOnce(argv, opts) {
     const account = answers ? JSON.parse(readFileSync(answers, "utf8")).account : process.env.CLOUDFLARE_ACCOUNT_ID;
     const logpushGet = process.env.CLOUDFLARE_LOGPUSH_TOKEN ? apiClient(process.env.CLOUDFLARE_LOGPUSH_TOKEN) : null;
     facts.health = { before: await readHealth(url) };
-    facts.api = await readApi(get, { account, worker, hostnames, logpushGet });
+    facts.api = await readApi(get, { account, worker, hostnames, logpushGet, previous: facts.previous });
   }
   facts.assets = await readAssets(url, repo, before);
   facts.health = { before: noApi ? before : facts.health.before, after: await readHealth(url) };
@@ -656,12 +734,14 @@ async function selfTest() {
   { "name": "w", "compatibility_date": "2026-08-01", /* block */ "triggers": { "crons": ["*/5 * * * *"] },
     "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/health", "/v*"] },
     "durable_objects": { "bindings": [ { "name": "GAME", "class_name": "Game" }, ] },
+    "ratelimits": [ { "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } } ],
     "migrations": [ { "tag": "v1" } ], "url": "https://x//y" }`);
   const headersFile = "# c\n/*\n  X-Frame-Options: DENY\n";
   const bindings = [
     { type: "durable_object_namespace", name: "GAME", class_name: "Game", namespace_id: "n" },
     { type: "assets", name: "ASSETS" },
     { type: "plain_text", name: "RELAY_COMMIT", text: commit },
+    { name: "LIMITER", namespace_id: "1001", simple: { period: 60, limit: 10 }, type: "ratelimit" },
   ];
   const deployment = { id: "d1", created_on: "2026-12-06T00:00:00Z", versions: [{ version_id: "v1", percentage: 100 }] };
   const good = {
@@ -671,24 +751,28 @@ async function selfTest() {
     assets: [{ path: "index.html", local: "1", served: "1", headers: { "x-frame-options": "DENY" } }],
     previous: { checked_at: "2026-12-05T00:00:00Z", verified_version: "v0" },
     api: {
-      deployment, deploymentAfter: "d1", newestVersion: "v1", verifiedVersion: "v1",
+      deployment, deploymentAfter: "d1", newestVersion: "v1", newestVersionAfter: "v1", verifiedVersion: "v1",
       version: { bindings, compatibility_date: "2026-08-01", migration_tag: "v1", assets: { raw_headers: headersFile, raw_run_worker_first: ["/health", "/v*"] } },
       running: { "index.js": "a".repeat(64) },
       domains: [
-        { hostname: "relay.example", service: "w", environment: "production" },
-        { hostname: "old.example", service: "w", environment: "production" },
-        { hostname: "other.example", service: "other", environment: "production" },
+        { hostname: "relay.example", service: "w", enabled: true },
+        { hostname: "old.example", service: "w", enabled: true },
+        { hostname: "other.example", service: "other", enabled: true },
       ],
+      domainsTotal: 3,
       routes: { "relay.example": [], "old.example": [] },
       subdomain: { enabled: false, previews_enabled: false },
       settings: { compatibility_date: "2026-08-01", compatibility_flags: [] },
       scriptSettings: { logpush: false, tail_consumers: null, observability: null },
       schedules: [{ cron: "*/5 * * * *" }],
       tails: [], history: [deployment, { ...deployment, id: "d0", created_on: "2026-12-04T00:00:00Z", versions: [{ version_id: "v0", percentage: 100 }] }],
-      commitOf: { v1: commit, v0: "b".repeat(40) }, logpush: null,
+      commitOf: { v1: commit, v0: "b".repeat(40) }, codes: {}, logpush: null,
     },
   };
   const api = (patch) => ({ ...good, api: { ...good.api, ...patch } });
+  const d0 = good.api.history[1];
+  const between = { id: "dx", created_on: "2026-12-05T12:00:00Z", versions: [{ version_id: "vx", percentage: 100 }] };
+  const sameCode = { ...good.built.modules, _headers: sha256(Buffer.from(headersFile, "utf8")) };
   const without = (obj, key) => Object.fromEntries(Object.entries(obj).filter(([k]) => k !== key));
   const cases = [
     ["everything the same, Logpush jobs unreadable", good, PASS_PARTLY],
@@ -703,15 +787,22 @@ async function selfTest() {
     ["a missing page header", { ...good, assets: [{ ...good.assets[0], headers: {} }] }, FAIL],
     ["a second version in the deployment", api({ deployment: { ...deployment, versions: [{ version_id: "v1", percentage: 90 }, { version_id: "v9", percentage: 10 }] } }), FAIL],
     ["a newer version uploaded, not deployed", api({ newestVersion: "v2" }), COULD_NOT],
+    ["a version uploaded during the download", api({ newestVersionAfter: "v2" }), COULD_NOT],
     ["the deployment changed during the run", api({ deploymentAfter: "d2" }), COULD_NOT],
-    ["a hostname bound to another Worker", api({ domains: [good.api.domains[0], { ...good.api.domains[1], service: "evil" }] }), FAIL],
-    ["a hostname with no custom domain", api({ domains: [good.api.domains[0]] }), FAIL],
-    ["an extra hostname bound to the Worker", api({ domains: [...good.api.domains, { hostname: "x.example", service: "w", environment: "production" }] }), FAIL],
+    ["a hostname bound to another Worker", api({ domains: [good.api.domains[0], { ...good.api.domains[1], service: "evil" }], domainsTotal: 2 }), FAIL],
+    ["a hostname with no custom domain", api({ domains: [good.api.domains[0]], domainsTotal: 1 }), FAIL],
+    ["an extra hostname bound to the Worker", api({ domains: [...good.api.domains, { hostname: "x.example", service: "w", enabled: true }], domainsTotal: 4 }), FAIL],
+    ["an extra hostname bound to the Worker, not enabled", api({ domains: [...good.api.domains, { hostname: "x.example", service: "w", enabled: false }], domainsTotal: 4 }), PASS_PARTLY],
+    ["a Relay hostname's custom domain not enabled", api({ domains: [good.api.domains[0], { ...good.api.domains[1], enabled: false }, good.api.domains[2]] }), FAIL],
+    ["a custom domain's enabled absent", api({ domains: [good.api.domains[0], without(good.api.domains[1], "enabled"), good.api.domains[2]] }), COULD_NOT],
+    ["more custom domains than the list holds", api({ domainsTotal: 4 }), COULD_NOT],
+    ["the custom domains' total absent", api({ domainsTotal: undefined }), COULD_NOT],
     ["a route present", api({ routes: { "relay.example": [{ id: "r", pattern: "relay.example/*", script: "evil" }], "old.example": [] } }), FAIL],
     ["a workers.dev address", api({ subdomain: { enabled: true } }), FAIL],
     ["a Durable Object of another Worker", api({ version: { ...good.api.version, bindings: [...bindings.slice(1), { ...bindings[0], script_name: "evil" }] } }), FAIL],
     ["a service binding", api({ version: { ...good.api.version, bindings: [...bindings, { type: "service", name: "S", service: "evil" }] } }), FAIL],
     ["a missing binding", api({ version: { ...good.api.version, bindings: bindings.slice(1) } }), FAIL],
+    ["a changed rate limit (simple.limit)", api({ version: { ...good.api.version, bindings: [...bindings.slice(0, 3), { ...bindings[3], simple: { limit: 1000, period: 60 } }] } }), FAIL],
     ["RELAY_COMMIT not the commit", api({ version: { ...good.api.version, bindings: [...bindings.slice(0, 2), { ...bindings[2], text: "unknown" }] } }), FAIL],
     ["another compatibility date", api({ settings: { ...good.api.settings, compatibility_date: "2025-01-01" } }), FAIL],
     ["a compatibility flag", api({ settings: { ...good.api.settings, compatibility_flags: ["nodejs_compat"] } }), FAIL],
@@ -728,10 +819,21 @@ async function selfTest() {
     ["only traces on", api({ scriptSettings: { ...good.api.scriptSettings, observability: { enabled: false, traces: { enabled: true } } } }), FAIL],
     ["observability absent", api({ scriptSettings: without(good.api.scriptSettings, "observability") }), COULD_NOT],
     ["observability with no enabled field", api({ scriptSettings: { ...good.api.scriptSettings, observability: { logs: {} } } }), COULD_NOT],
+    ["everything in observability off", api({ scriptSettings: { ...good.api.scriptSettings, observability: { enabled: false, logs: { enabled: false, invocation_logs: false, destinations: [] }, traces: { enabled: false }, agents: null, issues: { enabled: false } } } }), PASS_PARTLY],
+    ["agents on", api({ scriptSettings: { ...good.api.scriptSettings, observability: { enabled: false, agents: { enabled: true } } } }), FAIL],
+    ["issues on", api({ scriptSettings: { ...good.api.scriptSettings, observability: { enabled: false, issues: { enabled: true } } } }), FAIL],
+    ["a logs destination", api({ scriptSettings: { ...good.api.scriptSettings, observability: { enabled: false, logs: { enabled: false, destinations: ["export"] } } } }), FAIL],
+    ["observability.traces with no enabled field", api({ scriptSettings: { ...good.api.scriptSettings, observability: { enabled: false, traces: {} } } }), COULD_NOT],
     ["settings absent", api({ settings: undefined }), COULD_NOT],
     ["a live tail", api({ tails: [{ id: "t" }] }), FAIL],
     ["tails unreadable", api({ tails: "forbidden" }), PASS_PARTLY],
-    ["an unverified deployment between two runs", api({ history: [deployment, { id: "dx", created_on: "2026-12-05T12:00:00Z", versions: [{ version_id: "vx", percentage: 100 }] }] }), FAIL],
+    ["an unverified deployment between two runs", api({ history: [deployment, between, d0], codes: { vx: { "index.js": "f".repeat(64) } } }), FAIL],
+    ["a deployment between two runs whose code could not be read", api({ history: [deployment, between, d0], codes: { vx: null } }), COULD_NOT],
+    ["a redeploy of the same code between two runs", api({ history: [deployment, between, d0], codes: { vx: sameCode } }), PASS_PARTLY],
+    ["a deployment of the previous record's code between two runs", api({ history: [deployment, between, d0], codes: { vx: { "index.js": "f".repeat(64) }, v0: { "index.js": "f".repeat(64) } } }), PASS_PARTLY],
+    ["a split deployment between two runs", api({ history: [deployment, { ...between, versions: [{ version_id: "v1", percentage: 50 }, { version_id: "v0", percentage: 50 }] }, d0] }), FAIL],
+    ["a history cut short (oldest listed after the previous record)", api({ history: [deployment] }), COULD_NOT],
+    ["a commit with public/_redirects", { ...good, hasRedirects: true }, COULD_NOT],
     ["no previous record", { ...good, previous: null }, PASS_PARTLY],
     ["a zone Logpush job on", api({ logpush: { account: [], zones: { z: [{ id: 2, dataset: "http_requests", enabled: true }] } } }), FAIL],
     ["the public half only", { ...good, api: null }, PASS_PARTLY],
@@ -753,6 +855,60 @@ async function selfTest() {
   const jsonc = config.url === "https://x//y" && config.durable_objects.bindings.length === 1;
   if (!jsonc) failed++;
   console.log(`${jsonc ? "ok  " : "FAIL"} wrangler.jsonc comments and trailing commas are read, "//" inside a string kept`);
+
+  const nested = canon({ b: { y: [1, { d: 2, c: 3 }], x: 2 }, a: 1 }) === canon({ a: 1, b: { x: 2, y: [1, { c: 3, d: 2 }] } }) &&
+    canon({ simple: { limit: 10, period: 60 } }) !== canon({ simple: { limit: 1000, period: 60 } });
+  if (!nested) failed++;
+  console.log(`${nested ? "ok  " : "FAIL"} the binding comparison sorts and compares nested keys`);
+
+  const handOver = { commit, modules: { "index.js": "a".repeat(64) }, toolchain: { wrangler: "4.142.0", esbuild: "0.28.1", node: "22.21.1" } };
+  const refused = (b) => {
+    try {
+      parseBuilt(b);
+      return false;
+    } catch (e) {
+      return e instanceof CouldNotCheck;
+    }
+  };
+  for (const [name, b, bad] of [
+    ["a well-formed hand-over", handOver, false],
+    ["a module name with a newline", { ...handOver, modules: { "index.js\n## Pass": "a".repeat(64) } }, true],
+    ["a module name with a table bar", { ...handOver, modules: { "a|b.js": "a".repeat(64) } }, true],
+    ["a module name with ..", { ...handOver, modules: { "x/../y.js": "a".repeat(64) } }, true],
+    ["a tool version with markup", { ...handOver, toolchain: { ...handOver.toolchain, wrangler: "4.142.0 <b>" } }, true],
+    ["a tool version with a newline", { ...handOver, toolchain: { ...handOver.toolchain, node: "22.0.0\n::error::x" } }, true],
+    ["a tool version that is a number", { ...handOver, toolchain: { ...handOver.toolchain, esbuild: 28 } }, true],
+  ]) {
+    const ok = refused(b) === bad;
+    if (!ok) failed++;
+    console.log(`${ok ? "ok  " : "FAIL"} the hand-over check ${bad ? "refuses" : "accepts"} ${name}`);
+  }
+
+  const fixture = JSON.parse(readFileSync(new URL("./running-check-fixture.json", import.meta.url), "utf8"));
+  const fixtureConfig = {
+    compatibility_date: "2026-08-01",
+    assets: { binding: "ASSETS", run_worker_first: ["/health", "/v*"] },
+    durable_objects: { bindings: [["GAME", "CorrespondenceGame"], ["HEARTBEAT", "Heartbeat"], ["PUBLIC_LOG", "PublicLog"], ["MATCHMAKER", "Matchmaker"], ["ADDRESS_KEY", "AddressKey"]].map(([name, class_name]) => ({ name, class_name })) },
+    migrations: [{ tag: "v3" }, { tag: "v4" }],
+    triggers: { crons: ["*/5 * * * *", "5 0 * * *"] },
+    analytics_engine_datasets: [{ binding: "ANALYTICS", dataset: "relay" }],
+    ratelimits: [["REDEEM_LIMITER", 1001, 10], ["CREATE_LIMITER", 1002, 10], ["REDEEM_WIDE_LIMITER", 1003, 100], ["CREATE_WIDE_LIMITER", 1004, 100], ["MATCH_LIMITER", 1005, 10], ["MATCH_WIDE_LIMITER", 1006, 100]]
+      .map(([name, id, limit]) => ({ name, namespace_id: String(id), simple: { limit, period: 60 } })),
+  };
+  const replayed = await readApi(replayClient(fixture), { account: fixture.account, worker: fixture.worker, hostnames: fixture.hostnames, previous: fixture.previous });
+  const fromFixture = {
+    url: "https://relay.example", worker: fixture.worker, hostnames: fixture.hostnames, commit: fixture.commit, onMain: true,
+    built: fixture.built, health: { before: fixture.commit, after: fixture.commit }, config: fixtureConfig, headersFile: fixture.headers_file,
+    assets: [], previous: fixture.previous, api: replayed,
+  };
+  const fixtureItems = judge(fromFixture);
+  const fixtureOk = overall(fixtureItems) === PASS_PARTLY && fixtureItems.filter((i) => i.status === NOT_CHECKED).map((i) => i.name).join() === "Logpush jobs on the account and the zones" &&
+    /same modules and _headers/.test(fixtureItems.find((i) => i.name.startsWith("Every deployment since")).detail);
+  if (!fixtureOk) {
+    failed++;
+    for (const i of fixtureItems.filter((i) => i.status !== PASS)) console.log(`     ${i.status}: ${i.name}: ${i.detail}`);
+  }
+  console.log(`${fixtureOk ? "ok  " : "FAIL"} the recorded production answers (scripts/running-check-fixture.json) read and judge as a pass, with only Logpush jobs not checked, and the deployment between two runs is of the previous record's code`);
 
   const js = "var x = 1;\nexport default { fetch() { return new Response(\"é\") } };\n";
   const multipart = `--B\r\nContent-Disposition: form-data; name="index.js"; filename="index.js"\r\nContent-Type: application/javascript+module\r\n\r\n${js}\r\n--B--\r\n`;
