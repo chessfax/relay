@@ -7,12 +7,15 @@ own time, and passes them between the two Seats. It has no chess logic. The wire
 contract the Kotlin client implements, is [`protocol/protocol.md`](protocol/protocol.md), a pinned copy of
 [chessfax/protocol](https://github.com/chessfax/protocol).
 
-It serves two majors. v1 is the protocol of Chess 0.6.x and stays exactly as it was. v2 adds a typed
+It serves three majors. v1 is the protocol of Chess 0.6.x and stays exactly as it was. v2 adds a typed
 Time Control, losing on time without a claim (the Relay decides when a Deadline has passed, with
 Outage Grace from a Heartbeat, and a phone then supplies the Result with `timeResult`), `result` and
 `ended`, Find an opponent, Contacts, and the Public Log of finished v2 Games. A Game closed by time
 enters the Public Log once a `timeResult` is stored, or 3 days after the close with the projected
-Result. Each Game is pinned to the major it was created with.
+Result. Each Game is pinned to the major it was created with. v3 changes the requests, not the Game:
+fixed paths with every id in the body, a one-use ticket for the live socket, and the Public Log read
+by `POST`, so the path of a v3 request names no Game. A v3 request acts on a Game of any pin, and a
+Game keeps its pin (protocol.md "Versions in v3").
 
 | File | What it holds |
 |---|---|
@@ -118,7 +121,7 @@ approximate, and hibernation eviction of an idle Durable Object with open socket
 in both environments. A request for a file in `public/` is served by Workers Static Assets without
 running the Worker: it costs nothing and does not count toward the Workers Free plan's 100,000
 requests a day, so one page view costs only the Worker requests of the page's own API calls (it
-reads `/health` and `/v2/log`, and a day's `/v2/log/<day>`) and the browser's `/favicon.ico`, not
+reads `/health` and `GET /v3/log`, and a day's `POST /v3/log/day`) and the browser's `/favicon.ico`, not
 one per file. `/health` and every
 `/v<n>/` path run the Worker first, so no file can shadow the API, and a path with no file falls
 through to the Worker, which answers `not_found` JSON.
@@ -159,7 +162,7 @@ counts along and the page stays responsive); later ones take about 0.2 s, and th
 140 MB.
 
 While a sample is shown, a banner says "Sample data, not real Games." with a link back. The page
-asks the Relay nothing (no `/health`, no `/v2/log`). Check runs on the sample's own Fingerprints.
+asks the Relay nothing (no `/health`, no `/v3/log`). Check runs on the sample's own Fingerprints.
 On staging's workers.dev address (a hostname starting `chessfax-staging.`; not yet
 staging.chessfax.com) and on localhost, the footer has a switch
 (Off / Full / Short / Empty / Lone king / Huge). Production draws no link or control: the parameter
@@ -218,12 +221,22 @@ give `2xx` to `5xx`.
 ## Staging
 
 `wrangler deploy --env staging` deploys a second Worker, `chessfax-staging`, with its own Durable
-Objects and rate-limit namespaces (`2001` to `2006`). Its address is https://staging.chessfax.com, a
+Objects and rate-limit namespaces (`2001` to `2008`). Its address is https://staging.chessfax.com, a
 custom domain bound to it in the dashboard like chessfax.com (wrangler creates no DNS); it also
 answers at its workers.dev address, which carries the account name and is written nowhere here.
 Production keeps `workers_dev: false` and no `routes`.
 Bindings are not inherited by an environment, so `env.staging` repeats every one; change both
 places together.
+
+What the staging check of protocol v3 needs (protocol.md "The Public Log (v3)", migration-v3.md):
+
+- Run it on https://staging.chessfax.com, not the workers.dev address: the Workers Cache API that
+  answers the log reads works on custom domains only.
+- `GET /v3/log?` (a bare `?`) must get `400 bad_request`. Send it with a client that keeps the `?`
+  on the wire, such as `curl`; Node's `fetch` drops an empty query, so `relay-smoke.mjs` sends it
+  with `node:http`.
+- `relay-smoke.mjs` reads `GET /v3/log`, its latest sealed day and that day's first Game through
+  `POST /v3/log/entry`; with no sealed day yet it reads only the index.
 
 Every test Game goes to staging or a local `wrangler dev` (decision log PV58): debug and benchmark
 builds of the Tool talk to https://staging.chessfax.com (a debug build's `-Prelay.url` may name a
@@ -262,7 +275,12 @@ are bound to the Worker separately, outside this repo, so wrangler never creates
 `wrangler.jsonc` has no `routes`: `chess-relay.yarosz.com` by the maintainer's infrastructure code,
 `chessfax.com` through the Cloudflare API (2026-12-05). Each zone has a WAF rate-limiting rule for
 its host (60 requests per 10 s per IP and data center, then a 10 s block), limited to the API paths:
-`/v*` except `/v2/log*`, and `/health`. The page's files and log reads are not limited at the WAF.
+`/v*` except `/v2/log*` and `/v3/log*`, and `/health`. The page's files and log reads are not limited at the WAF.
+The `/v3/log*` exception is new with protocol v3: add it to both zones' rules before the deploy that
+serves v3 reaches production, or the page's Check, which reads every day, is blocked after 60 days.
+`POST /v3/log/entry` and `POST /v3/find` have the Worker's own limits instead, two rate-limiting
+bindings keyed by the scrambled address as the others are: `LOG_LIMITER`, 30 requests per 60 s per
+address (an IPv6 /64), and `LOG_WIDE_LIMITER`, 300 per 60 s per IPv6 /48 (`src/limits.ts`).
 Both rules, and the http to https redirect for page paths, live in the dashboard, not in this repo. `workers_dev` is `false`,
 so the Worker has no address on workers.dev: only the two custom domains.
 
@@ -282,7 +300,7 @@ migration. Do it by "Renaming the Worker" below, not by the plain commands, and 
 - No Worker secrets. The Relay holds none: seat secrets are generated per Game and stored only as
   SHA-256 digests. `RELAY_COMMIT` is a plain variable passed with `--var` at deploy time; `/health`
   answers `"unknown"` without it.
-- The rate limiters' `namespace_id`s (`"1001"` to `"1006"`, and `"2001"` to `"2006"` for staging):
+- The rate limiters' `namespace_id`s (`"1001"` to `"1008"`, and `"2001"` to `"2008"` for staging):
   two bindings with the same id share counts, even in different Workers, so no other Worker in the
   account may use them. The renamed Workers kept the old ones' ids on purpose.
 - Workers Analytics Engine enabled on the account (it is, since 2026-12-05). Without it a deploy
@@ -302,7 +320,7 @@ node scripts/relay-smoke.mjs https://staging.chessfax.com --commit $(git rev-par
 npm run deploy -- production        # applies pending migrations
 curl https://chessfax.com/health
 curl https://chess-relay.yarosz.com/health   # the same commit
-# expect: {"status":"ok","protocol":"2.0","majors":[1,2],"commit":"<the commit>"}
+# expect: {"status":"ok","protocol":"3.0","majors":[1,2,3],"commit":"<the commit>"}
 ```
 
 `npm run deploy` (scripts/deploy.mjs) refuses to deploy unless the installed wrangler, and the

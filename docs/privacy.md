@@ -71,16 +71,39 @@ receives your phone's IP address with every request.
 **What Cloudflare keeps.** The relay runs on Cloudflare, which carries every request to it.
 
 - Cloudflare keeps a record of the requests to chessfax.com and chess-relay.yarosz.com (the address
-  Chess for the Light Phone III 0.6.x uses). The record holds each request's IP address, time and path. The path can name a
-  Game, an invite code or a log entry, so the record can show that an IP address used a particular
-  Game. The record is a sample. At the relay's present traffic it holds every request or every
-  second one. Cloudflare keeps it for 31 days, by Cloudflare's documentation, and the developer can
-  see it in Cloudflare's dashboard. The developer looks at this record only to investigate abuse of
-  the relay or a fault in it. If that changes, this statement will say so first.
+  Chess for the Light Phone III 0.6.x uses). What it shows is below. The developer can see it in
+  Cloudflare's dashboard, and looks at it only to investigate abuse of the relay or a fault in it.
+  If that changes, this statement will say so first.
 - Cloudflare also blocks an IP address that sends more than 60 requests in 10 seconds, and it
   records the IP address of each request it blocks. Cloudflare's documentation gives 31 days for
   that record too.
 - Cloudflare carries the traffic and handles IP addresses under its own privacy policy.
+
+**What Cloudflare's record of requests shows.** Cloudflare, which hosts ChessFax, keeps a record of
+requests, its default analytics record, for at least 31 days (its documentation says "at least 31
+days" for HTTP request analytics on every plan). The record is sampled: when there are many
+requests it keeps a share of them. For a request from a client that speaks protocol v3, that
+record holds no Game id, Invite Code, join token, Contact Invite id, Log Day, Entry Hash, Log code
+or seat secret. This keeps those ids out of the record, not away from Cloudflare: Cloudflare
+carries every request and can read it in transit. The record still holds:
+
+- your address and the time of the request, to the second;
+- the kind of request (for example "an append"), from its fixed path;
+- the status of the answer, and the size of the request and of the answer;
+- your user agent, which tells which kind of client you use;
+- for a sync, roughly how many Games it carried, from the size of the answer;
+- for the live connection, when it opened and how long it stayed open;
+- for a read of one whole day of the Public Log, which day, from the size of the answer;
+- for a check of one Game in the Public Log, roughly how long that Game was, from the size of the
+  answer, since the entry holds its Moves;
+- for a search of the Public Log, roughly how many Games it found and how long they were, from the
+  size of the answer;
+- for an old link to the public page with `?q=` or `?code=`, the code in that link;
+- while your Opponent's phone still uses protocol 1 or 2 (Chess 0.7.0 or earlier), your
+  Opponent's requests, which name the Game, and whose times alternate with yours.
+
+Two addresses that act on the same Game within seconds of each other can also be linked by their
+times alone.
 
 Nothing is sold or used for ads or tracking. The relay's code is open source in this repository.
 

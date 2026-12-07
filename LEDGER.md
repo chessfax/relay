@@ -27,9 +27,34 @@ request and fails if two clean builds differ. `npm run deploy` is the only deplo
 a wrangler or esbuild other than the lockfile's, a changed working tree, and a production commit not
 on origin/main. Still to come: the daily public check, and Workers Builds (the owner connects it).
 
+## Protocol v3, 2026-12-07 (not deployed)
+
+`protocol/` is chessfax/protocol v3.0.0-rc.1. The Relay serves request majors 1, 2 and 3
+(src/majors.ts), every route named once in src/wire.ts; the v3 routes run "Order of checks (v3)"
+(src/v3/). A second test project runs the same build with major 2 retired (`SERVED_MAJORS`, tests
+only). The page, its samples and `relay-smoke.mjs` read the log through v3; a search is `#q=`, and an
+old `?q=` or `?code=` link is moved into the fragment. Order of the migration: this is step 2
+(staging only).
+
+Open before production:
+
+- The WAF rules of both zones need the `/v3/log*` exception next to `/v2/log*` (README.md
+  "Deploying"), or the page's Check is blocked on a log of more than 60 days.
+- docs/privacy.md carries migration-v3.md's text about Cloudflare's record; the maintainer approves
+  it and its "Last revised" line. The EU section still says "31 days" where the new text says "at
+  least 31 days".
+- The `seat_major` point is written by each open Game's midnight alarm only, not at the end of a
+  request, so `test/v2/analytics.test.ts` is unchanged; a `/v3/` path with no route counts as major
+  `"-"` for the same reason. Both wait for a ruling.
+- The live socket's `Sec-WebSocket-Protocol: chessfax.v3` answer is tested through `SELF.fetch`
+  only: check a real browser upgrade on staging.
+- `scripts/verify-log.mjs` keeps reading `/v2/log` until step 5 (the production deploy).
+
 ## Next
 
 - Phase 1 of the address privacy work: the draft PR carried over from light-chess #83.
 - The pull requests the release session carries over from light-chess (#81, the web client at /play;
   #74, protocol 2.1).
 - Deploys from this repository (Workers Builds) and a public daily check of what runs.
+- Protocol v3: deploy to staging, run the vectors and the bare-`?` check there (migration-v3.md steps
+  2 to 4), then the items above.

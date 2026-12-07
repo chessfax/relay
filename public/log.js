@@ -49,7 +49,7 @@ async function entryMatches(e) {
 }
 
 /**
- * Checks one served day as scripts/verify-log.mjs does. [listed] is the day's row in `/v2/log`
+ * Checks one served day as scripts/verify-log.mjs does. [listed] is the day's row in `/v3/log`
  * ({day, prev, count, root, fingerprint}), [before] the Fingerprint of the day before (ZERO for the first day),
  * [expected] the date this day must have so that no sealed day is missing (expectedDay).
  * Each entry is "verified", "does not match" or "moves not shown" (a redacted entry keeps only its

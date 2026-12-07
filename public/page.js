@@ -101,10 +101,34 @@ export function readHash(hash) {
   return { day: isDay(day) ? day : null, game: /^[0-9a-f]{4,64}$/.test(game ?? "") ? game : null };
 }
 
+/** A search's own address: `#q=` and the text, so the browser never sends it. */
+export const searchHash = (text) => `#q=${encodeURIComponent(text)}`;
+
+/**
+ * The search an address asks for, from `#q=` or an older link's `?q=` or `?code=`; for an older link,
+ * [replace] is the same address with that query moved into the fragment.
+ */
+export function searchOf(href) {
+  const url = new URL(href);
+  if (url.hash.startsWith("#q=")) {
+    try {
+      return { q: decodeURIComponent(url.hash.slice(3)) || null, replace: null };
+    } catch {
+      return { q: null, replace: null };
+    }
+  }
+  const params = new URLSearchParams(url.search);
+  if (!params.has("q") && !params.has("code")) return { q: null, replace: null };
+  const q = params.get("q") || params.get("code") || null;
+  // The other parameters (?sample, ?check=1, ?about=1) are kept as written.
+  const rest = url.search.slice(1).split("&").filter((p) => p && !/^(q|code)(=|$)/.test(p)).join("&");
+  return { q, replace: `${url.pathname}${rest ? `?${rest}` : ""}${q ? searchHash(q) : url.hash}` };
+}
+
 /** Said with every error that may be an outage (PV41): a Game in progress waits on the phones, not on this page. */
 export const GAMES_SAFE = "Games in progress are safe; they continue when ChessFax is back.";
 
-/** What the page says when `/v2/log` cannot be read. A fetch that never answers throws a TypeError. */
+/** What the page says when `/v3/log` cannot be read. A fetch that never answers throws a TypeError. */
 export function logFailure(err) {
   if (err.status === 404) return "The log is not published yet.";
   if (err instanceof TypeError) return `The log could not be reached. ${GAMES_SAFE}`;
@@ -166,15 +190,22 @@ export const findByCodeStart = (items, words, test) =>
 /** The sample being shown ({log, records}), or null for the Relay's own log. */
 let sampleData = null;
 
-async function getJson(path) {
+const LOG = "/v3/log", LOG_DAY = "/v3/log/day";
+
+const missing = (path) => Object.assign(new Error(`${path} answered 404`), { status: 404 });
+
+/** GET [path], or POST [body] to it as JSON. Ids go in the body, never in the path (v3). */
+async function relayJson(path, body = null) {
   if (sampleData) {
-    // A sample answers the log's paths from its own file and never asks the Relay anything.
-    if (path === "/v2/log") return sampleData.log ?? Promise.reject(Object.assign(new Error(`${path} answered 404`), { status: 404 }));
-    const day = path.match(/^\/v2\/log\/(\d{4}-\d{2}-\d{2})$/)?.[1];
-    if (day && sampleData.records[day]) return structuredClone(sampleData.records[day]);
-    throw Object.assign(new Error(`${path} answered 404`), { status: 404 });
+    // A sample answers the log's reads from its own file and never asks the Relay anything.
+    if (path === LOG && sampleData.log) return sampleData.log;
+    if (path === LOG_DAY && sampleData.records[body.day]) return structuredClone(sampleData.records[body.day]);
+    throw missing(path);
   }
-  const r = await fetch(path, { headers: { accept: "application/json" } });
+  const init = body
+    ? { method: "POST", headers: { accept: "application/json", "content-type": "application/json" }, body: JSON.stringify(body) }
+    : { headers: { accept: "application/json" } };
+  const r = await fetch(path, init);
   if (!r.ok) throw Object.assign(new Error(`${path} answered ${r.status}`), { status: r.status });
   return r.json();
 }
@@ -188,7 +219,7 @@ async function loadDay(day) {
   if (state.days.has(day)) return state.days.get(day);
   const listing = state.log.days;
   const i = listing.findIndex((d) => d.day === day);
-  const record = await getJson(`/v2/log/${day}`);
+  const record = await relayJson(LOG_DAY, { v: "3.0", day });
   const check = canVerify() ? await verifyDay(record, listing[i], i === 0 ? ZERO : listing[i - 1].fingerprint, expectedDay(state.log, i)) : null;
   const loaded = { day, record, check, entries: record.entries.map(readEntry) };
   state.days.set(day, loaded);
@@ -255,7 +286,8 @@ function showList(title, count, items, opts = {}) {
   $("dayCount").innerHTML = count;
   gameList($("games"), items, ({ entry, day, code, at }) => {
     ui.viewer.show(entry, at ?? opts.at ?? null, code);
-    history.replaceState(null, "", `#${day}/${entry.h.slice(0, 12)}`);
+    // While a search is in the box the address keeps it (#q=); a Game picked from a day names itself.
+    if (!searchKind($("q").value)) history.replaceState(null, "", `#${day}/${entry.h.slice(0, 12)}`);
   }, opts);
 }
 
@@ -398,7 +430,11 @@ function wireSearch() {
     q.classList.remove("bad");
     sugg.innerHTML = "";
     // Only separators ("-", "?") is nothing typed yet.
-    if (!kind || !/[\p{L}\p{N}]/u.test(text)) return back();
+    if (!kind || !/[\p{L}\p{N}]/u.test(text)) {
+      history.replaceState(null, "", location.pathname + location.search);
+      return back();
+    }
+    history.replaceState(null, "", searchHash(text));
     if (kind === "moves") byMoves(text);
     else byCode(text);
   });
@@ -495,6 +531,8 @@ async function main() {
   const about = panel({ button: $("what"), panel: $("about"), scrim: $("scrim"), close: $("close") });
   ui.viewer = viewer({ board: $("board"), slider: $("slider"), prev: $("prev"), next: $("next"), status: $("status"), moves: $("moves") });
   const params = new URLSearchParams(location.search);
+  const asked = searchOf(location.href);
+  if (asked.replace) history.replaceState(null, "", asked.replace);
   if (params.get("about") === "1") about.set(true);
   const sampleName = sampleOf(location.search);
   if (showsSampleSwitch(location.hostname)) sampleSwitch(sampleName);
@@ -521,7 +559,7 @@ async function main() {
     document.body.classList.add("sample");
     $("commit").textContent = "not read (sample data)";
   }
-  if (!sampleData) getJson("/health")
+  if (!sampleData) relayJson("/health")
     .then((h) => {
       const sha = typeof h.commit === "string" && /^[0-9a-f]{7,40}$/.test(h.commit) ? h.commit : null;
       $("commit").innerHTML = sha ? `<a href="${REPO}/commit/${sha}">${sha.slice(0, 7)}</a>` : esc(h.commit ?? "unknown");
@@ -531,7 +569,7 @@ async function main() {
   if (!state.words) $("wlnote").hidden = false;
   sample();
   try {
-    state.log = await getJson("/v2/log");
+    state.log = await relayJson(LOG);
   } catch (err) {
     $("note").textContent = logFailure(err);
     return;
@@ -579,10 +617,9 @@ async function main() {
   } catch {
     // The strip keeps the all-time figures; the day's list says why the day could not be read.
   }
-  // ?q= and the older ?code= both fill the one search box.
-  const asked = params.get("q") || params.get("code");
-  if (asked) {
-    $("q").value = asked;
+  // #q=, and an older link's ?q= or ?code=, fill the one search box.
+  if (asked.q) {
+    $("q").value = asked.q;
     $("q").dispatchEvent(new Event("input"));
   }
   if (params.get("check") === "1") runCheck();

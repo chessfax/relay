@@ -64,7 +64,7 @@ async function makeEntry(id, rnd) {
 }
 
 /**
- * The stress sample as {log, records}, the shapes `/v2/log` and `/v2/log/<day>` serve: [days] sealed
+ * The stress sample as {log, records}, the shapes `GET /v3/log` and `POST /v3/log/day` serve: [days] sealed
  * days ending on [last], built from [seed], each with [times] as many Games (a stress test of size). [progress] hears (days built, days) now and then, between
  * which the browser gets a turn to draw.
  */

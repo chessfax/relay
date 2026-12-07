@@ -36,7 +36,7 @@ const { replay, startPosition, legalMoves, playMove } = await import(join(PUBLIC
 const { verifyDay, expectedDay, readEntry, dayFigures, ZERO, openingOf } = await import(join(PUBLIC, "log.js"));
 const { boardSvg } = await import(join(PUBLIC, "board.js"));
 const { num } = await import(join(PUBLIC, "parts.js"));
-const { latestHeading, figureList, searchKind, readHash, logFailure, dayFailure, parseSan, findByMoves, findByCodeStart, moveStart, findByMoveStart, SAMPLES, FILE_SAMPLES, showsSampleSwitch, sampleHref, sampleOf } = await import(join(PUBLIC, "page.js"));
+const { latestHeading, figureList, searchKind, readHash, logFailure, dayFailure, parseSan, findByMoves, findByCodeStart, moveStart, findByMoveStart, SAMPLES, FILE_SAMPLES, showsSampleSwitch, sampleHref, sampleOf, searchOf, searchHash } = await import(join(PUBLIC, "page.js"));
 const { hugeSample } = await import(join(PUBLIC, "sample.js"));
 const { WORDLIST_FILE, WORDLIST_SHA256, parseWordList, logCode, codeNumber, digits, readCode, readCodeStart, suggest, SPACE } = await import(join(PUBLIC, "logcode.js"));
 
@@ -439,6 +439,19 @@ async function test() {
     assert.deepEqual(readHash("#2026-12-03/f7b3d7728729"), { day: "2026-12-03", game: "f7b3d7728729" });
   });
 
+  await check("a search lives in the fragment; an older ?q= or ?code= link moves there", () => {
+    assert.equal(searchHash("ebay paper spout"), "#q=ebay%20paper%20spout", "protocol.md's example");
+    assert.deepEqual(readHash(searchHash("e4")), { day: null, game: null }, "#q= is not a day");
+    assert.deepEqual(searchOf("https://chessfax.com/#q=ebay%20paper%20spout"), { q: "ebay paper spout", replace: null });
+    assert.deepEqual(searchOf("https://chessfax.com/?q=1.%20f3%20e5"), { q: "1. f3 e5", replace: "/#q=1.%20f3%20e5" });
+    assert.deepEqual(searchOf("https://chessfax.com/?code=ebay%20paper%20spout"), { q: "ebay paper spout", replace: "/#q=ebay%20paper%20spout" });
+    assert.deepEqual(searchOf("https://chessfax.com/?q=e4&code=ebay"), { q: "e4", replace: "/#q=e4" }, "?q= before ?code=");
+    assert.deepEqual(searchOf("https://chessfax.com/?sample&q=e4&check=1#2026-12-01"), { q: "e4", replace: "/?sample&check=1#q=e4" }, "the other parameters stay as written");
+    assert.deepEqual(searchOf("https://chessfax.com/?q=#2026-12-01"), { q: null, replace: "/#2026-12-01" }, "an empty ?q= leaves the address");
+    assert.deepEqual(searchOf("https://chessfax.com/?check=1#2026-12-01"), { q: null, replace: null });
+    assert.deepEqual(searchOf("https://chessfax.com/#q=%E0%A4%A"), { q: null, replace: null });
+  });
+
   await check("the page says why the log could not be read", () => {
     assert.equal(logFailure(Object.assign(new Error("/v2/log answered 404"), { status: 404 })), "The log is not published yet.");
     // An outage says that Games in progress are safe (PV41); a log not yet published is no outage.
@@ -709,7 +722,7 @@ async function test() {
     assert.match(lone, /Draw: time ran out against a lone king/);
     const off = await page("busy", "?sample=busy");
     assert.match(off, /id="samplebar" role="status" hidden/, "an unknown sample is ignored");
-    assert.ok(seen.includes("/v2/log"), "and the real log is read");
+    assert.ok(seen.includes("/v3/log"), "and the real log is read");
   });
 
   await check("(browser) ?sample=huge builds two years in the browser, and they verify", async () => {
@@ -804,6 +817,10 @@ async function test() {
     assert.match(red, /<input id="q"[^>]*class="bad"/, "a start no word has turns the box red");
     assert.ok(red.includes("not in the word list: zzz"));
     assert.doesNotMatch(await page("busy", "?q=-"), /<b id="dayName">\d+ Games?<\/b>/, "only a separator searches nothing");
+    const frag = await page("busy", "#q=1.%20f3%20e5");
+    assert.ok(count(frag, /Barnes Opening/g) > 1, "#q= searches as ?q= did");
+    const asked = seen.filter((u) => u === "/health" || u.startsWith("/v"));
+    assert.ok(asked.length > 1 && asked.every((u) => ["/health", "/v3/log", "/v3/log/day"].includes(u)), `the Relay is asked only GET /v3/log and POST /v3/log/day, with no query: ${asked.join(", ")}`);
   });
 
   await check("(browser) the replay's caption shows the Game's Log code", async () => {
@@ -886,6 +903,13 @@ function kiwipete() {
 
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".txt": "text/plain; charset=utf-8", ".json": "application/json" };
 
+const readBody = (req) => new Promise((resolve, reject) => {
+  let body = "";
+  req.on("data", (c) => (body += c));
+  req.on("end", () => resolve(body));
+  req.on("error", reject);
+});
+
 async function serve(name, port, quiet = false) {
   const { log, records, wordList = (bytes) => bytes } = FIXTURES[name]();
   const json = (res, status, body) => {
@@ -895,11 +919,16 @@ async function serve(name, port, quiet = false) {
   const seen = [];
   const server = createServer(async (req, res) => {
     const path = new URL(req.url, "http://x").pathname;
-    seen.push(path);
-    if (path === "/health") return json(res, 200, { status: "ok", protocol: "2.0", majors: [1, 2], commit: "fda93c1e0c2d4b6a8e0f1a2b3c4d5e6f7a8b9c0d" });
-    if (path === "/v2/log") return log ? json(res, 200, log) : json(res, 404, { error: "not_found" });
-    const day = path.match(/^\/v2\/log\/(\d{4}-\d{2}-\d{2})$/);
-    if (day) return records[day[1]] ? json(res, 200, records[day[1]]) : json(res, 404, { error: "not_found" });
+    seen.push(req.url);
+    if (path === "/health") return json(res, 200, { status: "ok", protocol: "3.0", majors: [1, 2, 3], commit: "fda93c1e0c2d4b6a8e0f1a2b3c4d5e6f7a8b9c0d" });
+    if (req.method === "GET" && path === "/v3/log") return log ? json(res, 200, log) : json(res, 404, { error: "not_found" });
+    if (req.method === "POST" && path === "/v3/log/day") {
+      let day = null;
+      try {
+        day = JSON.parse(await readBody(req)).day;
+      } catch {}
+      return records[day] ? json(res, 200, records[day]) : json(res, 404, { error: "not_found" });
+    }
     const file = path === "/" ? "index.html" : path.slice(1);
     if (file.includes("..") || !TYPES[extname(file)]) return json(res, 404, { error: "not_found" });
     try {
