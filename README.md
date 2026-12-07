@@ -35,6 +35,8 @@ Game keeps its pin (protocol.md "Versions in v3").
 | `public/merkle.js` | A Log Day's Merkle root and inclusion proofs (RFC 6962), the one copy that the page, `src/log.ts` and `scripts/verify-log.mjs` import (`tsconfig.json` sets `allowJs` for it). |
 | `public/favicon.ico` | The page's icon, the header's mark at 32x32, written by `scripts/relay-favicon.py` (`--check` in CI). |
 | `scripts/play-games.mjs` | Plays real v2 Games end to end against a Relay (see below). |
+| `scripts/relay-v3-check.mjs` | Checks a Relay that serves v3: a Game through `/v3/`, the live socket, v2 and v3 clients on one Game, the log reads. Refuses production. `--ticket-idle 5,30` tries an unused ticket after each wait. |
+| `scripts/board.mjs` | The small board both scripts use to hash a position after each Move. |
 | `scripts/dev-config.mjs` | Writes the config `npm run dev` runs (see "Renaming the Worker"). |
 | `test/` | Vitest suites that run inside workerd through `@cloudflare/vitest-pool-workers`: the v1 suites at the top, one v2 suite per section in `test/v2/`. |
 | `wrangler.jsonc` | The Worker, its Durable Objects and migrations, crons, rate limits, and `env.staging`. |

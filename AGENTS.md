@@ -20,7 +20,7 @@ serves.
   change chessfax/protocol, tag it, and copy the tag in. `scripts/protocol-check.sh` guards it.
 - `scripts/`: `verify-log.mjs` (verifies the Public Log; the daily `log-witness` workflow runs it),
   `relay-smoke.mjs` (checks a deployed Relay), `relay-page-test.mjs` (the page's tests),
-  `relay-favicon.py`, `play-games.mjs`, `dev-config.mjs`, `protocol-check.sh`, `public-files-check.sh`,
+  `relay-favicon.py`, `play-games.mjs`, `relay-v3-check.mjs` (checks a v3 Relay on staging), `board.mjs`, `dev-config.mjs`, `protocol-check.sh`, `public-files-check.sh`,
   `bundle.mjs` (builds the bundle and prints its SHA-256), `deploy.mjs` (`npm run deploy`, the only
   way to deploy).
 
