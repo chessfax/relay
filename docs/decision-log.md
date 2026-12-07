@@ -1,10 +1,11 @@
 # Settled decisions: the Relay and the protocol
 
-Copied on 2026-12-06 from yarosz/light-chess `docs/design/decision-log.md` at f981530: every
-section holding a PV ruling, and the sections of the Relay's own series (Branch C's network
-rulings, the Relay build and edge-case rulings, its address, its limits). The ids are unchanged.
-Ids cited here but not defined here (R, B, A, T, V and the like) are in light-chess's log.
-New rulings about ChessFax are added here, from PV60 on.
+Copied on 2026-12-06 from yarosz/light-chess `docs/design/decision-log.md` at f981530, with ids
+unchanged: every section holding a PV ruling; the sections "Branch C: v3 network", "Relay build
+decisions", "Relay edge-case rulings", "The Relay's address" (W11) and "Relay limits and plain
+HTTP"; and, from "v3 PR 2 (expert rulings)", the rulings W1, W7, W8, W9 and W10, which the
+protocol or the Relay cite. Every other id cited here (R, B, A, T, V, the other W rulings and the
+like) is in light-chess's log. New rulings about ChessFax are added here, from PV60 on.
 
 ## Branch C: v3 network (expert rulings, 2026-09-27)
 Facts found (SDK source): F1 remote push exists as a silent UnifiedPush wake (enablePushNotifications,
@@ -107,6 +108,55 @@ questions. Applied in relay/ and docs/protocol.md.
   closes (by `drawAccept`, `resign`, `claim` or an ending `move`). A `drawOffer` at ply 0 gets
   `not_your_turn` (nobody has moved yet). `end` is either `true` or absent; `false` is a
   `bad_request`.
+
+## v3 PR 2 (expert rulings, 2026-09-28): W1, W7, W8, W9 and W10 only
+- W1 Privacy. Once the Relay URL is set, the About line (UiCopy.PRIVACY, README) becomes: "Chess uses
+  the network only for Games with a friend: it sends their Moves to its Relay, with no name or
+  account, and the Relay deletes them 30 days after the last Move. Puzzles and Games against the
+  computer never leave this phone." The retention clause must match what relay/ does; the maintainer
+  approves the final wording (a LEDGER item). ADR 0004 "The Relay is Chess's only network, and only
+  for Correspondence Games" supersedes ADR 0003's no-INTERNET sentence and its last paragraph:
+  (1) Chess declares INTERNET and talks to one host, the Relay, over HTTPS/WSS only. (2) It sends a
+  request only while this phone holds a Correspondence Game or an open invite, or when the user
+  creates or redeems a code. (3) It sends no names, accounts or telemetry, and the Relay keeps no IP
+  logs (C6, H8); Puzzles and the computer stay fully offline. NoNetworkYetTest is replaced by a test
+  that a Tool with an empty correspondence store makes no transport call and schedules no LightWork
+  job.
+- W7 Background sync:
+  - A periodic LightWork job every 1 h, only while some Game waits on the opponent (C2, V10).
+  - A one-off C8 job for a pending entry, with Retry backoff.
+  - syncAll also runs when the Tool opens and when Play a friend or a Correspondence Game comes on
+    screen.
+  - The WebSocket only while that Game's board is on screen, pinging every 5 s, closed in onAppPause:
+    DEFERRED to v3 PR 3.
+  - Nothing appears on the LightOS side. No push (F1).
+- W8 The Relay URL is a committed constant, RelayConfig.URL, empty until the maintainer deploys (Light
+  builds from the public commit).
+  - Debug and emulator builds may override it with -Prelay.url, through generated source in the debug
+    source set only.
+  - While it is empty: no "Play a friend" entry, no LightWork job, and About keeps the old line.
+  - Tests: the URL is empty or https:// (cleartext only to 127.0.0.1 in debug).
+  - release-check.sh refuses a release that declares Chess's own INTERNET while the URL is empty.
+    INTERNET is already merged in from the SDK, so the check keys on lighttool.toml's declared
+    permissions.
+- W9 Fix V9 now, before any deploy: the phone chooses its own seat secret (32 random bytes,
+  base64url), sends it on redeem and join, and the Relay stores its SHA-256 (C3). A retry with the
+  same secret is idempotent. Folded into protocol 1.0, since nothing is deployed and no Game pins a
+  version: docs/protocol.md, relay/ with its tests, and the Kotlin client with its fake Relay. A lost
+  create response is still accepted (the code expires in 48 h).
+- W10 Also in PR 2:
+  - A Game against the computer and Correspondence Games coexist, in separate files and owners.
+  - The engine never touches a Correspondence Game: no Game Hint, no Book, no evals, and no Takeback
+    (contradiction 6), enforced in code with a test.
+  - mode.txt gains "friend" (D6, R4.10).
+  - The user's Side at the bottom, no flip (G3). The screen-on rule is contradiction 4. The Moves
+    page is allowed.
+  - Back mid-send is safe (C8).
+  - Copy for every Refusal in UiCopy + StripFitTest: CAP_REACHED "Finish a game first", NOT_SAVED
+    "Couldn't save", NO_SUCH_GAME "Game deleted".
+  - The Menu's "Your move: N" counts only Games that are the user's Move and not Stopped.
+  - Before merge: a device check of LightWork in Doze on the LP3 (orchestrator, under the lease), and
+    one two-phone Game in bad weather on the emulator plus a JVM fake phone.
 
 ## The Relay's address (owner, 2026-09-29)
 - W11 The Relay's URL, which W8 left empty until the deploy, is `https://chess-relay.yarosz.com`:
