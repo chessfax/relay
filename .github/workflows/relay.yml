@@ -35,6 +35,8 @@ jobs:
           npx wrangler deploy --dry-run --env staging --outdir .wrangler/dry-run-staging
       - name: The Public Log verifier's self-test
         run: node scripts/verify-log.mjs --self-test
+      - name: public/ holds no stray hidden file (only _headers)
+        run: scripts/public-files-check.sh
       - name: The public page's tests
         run: |
           node scripts/relay-page-test.mjs

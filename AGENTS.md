@@ -20,12 +20,12 @@ serves.
   change chessfax/protocol, tag it, and copy the tag in. `scripts/protocol-check.sh` guards it.
 - `scripts/`: `verify-log.mjs` (verifies the Public Log; the daily `log-witness` workflow runs it),
   `relay-smoke.mjs` (checks a deployed Relay), `relay-page-test.mjs` (the page's tests),
-  `relay-favicon.py`, `play-games.mjs`, `dev-config.mjs`, `protocol-check.sh`.
+  `relay-favicon.py`, `play-games.mjs`, `dev-config.mjs`, `protocol-check.sh`, `public-files-check.sh`.
 
 ## Checks
 
 `npm ci && npm run check` (typecheck, tests, dry-run bundles), `scripts/protocol-check.sh`,
-`node scripts/verify-log.mjs --self-test`, `node scripts/relay-page-test.mjs`,
+`scripts/public-files-check.sh`, `node scripts/verify-log.mjs --self-test`, `node scripts/relay-page-test.mjs`,
 `node scripts/relay-page-test.mjs --samples --check`, `python3 scripts/relay-favicon.py --check`.
 The `relay` workflow runs all of them on every pull request. Node 22 or later.
 
