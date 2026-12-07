@@ -12,3 +12,15 @@ export function scrubInternal(request: Request): Request {
   headers.delete(SEAT_HASH_HEADER);
   return new Request(request, { headers });
 }
+
+/**
+ * A /v3/live upgrade passed to the Game of [stub] for the Seat [seatHash], from an opened ticket: without
+ * the ticket, any bearer or cookie, so the Durable Object never sees a ticket or a seat secret.
+ */
+export function forwardLive(request: Request, stub: { fetch(request: Request): Promise<Response> }, seatHash: string): Promise<Response> {
+  const headers = new Headers(request.headers);
+  for (const name of ["Sec-WebSocket-Protocol", "Authorization", "Cookie"]) headers.delete(name);
+  headers.set(MAJOR_HEADER, "3");
+  headers.set(SEAT_HASH_HEADER, seatHash);
+  return stub.fetch(new Request(request, { headers }));
+}

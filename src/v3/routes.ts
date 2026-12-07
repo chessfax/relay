@@ -1,7 +1,9 @@
 // The v3 routes ("Request shapes (v3)"): each reads its ids from the body, then calls what its v2
 // request calls. The ids keep the formats, and the errors, that v2 gave them in the path.
 
+import { openLiveTicket, sealLiveTicket } from "../address-key";
 import { community, matchmakerOf } from "../community";
+import { forwardLive } from "../forward";
 import { respond } from "../game";
 import { gameStub } from "../http";
 import * as ops from "../ops";
@@ -19,6 +21,7 @@ import {
   parseSync,
   type Reply,
 } from "../protocol";
+import { parseLiveProtocols } from "../live-ticket";
 import { normalizeInviteCode, sha256Hex } from "../secrets";
 import type { NamesOf } from "../wire";
 import { v3Route, type V3Context, type V3Route } from "./pipeline";
@@ -83,6 +86,29 @@ export const V3: Record<NamesOf<3>, V3Route> = {
     parse: (o, d) => ({ gameId: gameIdOf(o), entry: parseAppend(o, d) }),
     bearer: "seat",
     run: (c, { gameId, entry }, seat) => answer(gameStub(c.env, gameId).append(seat!, entry, 3)),
+  }),
+  live_ticket: v3Route({
+    body: true,
+    parse: (o) => gameIdOf(o),
+    bearer: "seat",
+    run: async (c, gameId, seat) => {
+      const checked: Reply = await gameStub(c.env, gameId).liveSeat(seat!);
+      if (checked.status !== 200) return respond(checked);
+      return Response.json(await sealLiveTicket(c.env, gameId, seat!));
+    },
+  }),
+  live: v3Route({
+    body: false,
+    run: async ({ request, env }) => {
+      if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+        return respond(fail("upgrade_required", "This endpoint is a WebSocket"), { Upgrade: "websocket", Connection: "Upgrade" });
+      }
+      const ticket = parseLiveProtocols(request.headers.get("Sec-WebSocket-Protocol"));
+      if (!ticket) return respond(fail("bad_request", 'Offer exactly "chessfax.v3" and "ticket.<ticket>" as the subprotocols'));
+      const claims = await openLiveTicket(env, ticket);
+      if (!claims) return respond(fail("bad_live_ticket", "The ticket is forged, expired or used; ask for a new one"));
+      return forwardLive(request, gameStub(env, claims.gameId), claims.seatHash);
+    },
   }),
   match_open: v3Route({
     limit: "match",
