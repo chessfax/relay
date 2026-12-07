@@ -43,9 +43,9 @@ Open before production:
 - docs/privacy.md carries migration-v3.md's text about Cloudflare's record; the maintainer approves
   it and its "Last revised" line. The EU section still says "31 days" where the new text says "at
   least 31 days".
-- The `seat_major` point is written by each open Game's midnight alarm only, not at the end of a
-  request, so `test/v2/analytics.test.ts` is unchanged; a `/v3/` path with no route counts as major
-  `"-"` for the same reason. Both wait for a ruling.
+- Ruled 2026-12-07: the `seat_major` point is written by each open Game's midnight alarm only, not
+  at the end of a request, so `test/v2/analytics.test.ts` is unchanged; a `/v3/` path with no route
+  counts as major `"-"`. Every open Game wakes once a UTC day while counting.
 - The live socket's `Sec-WebSocket-Protocol: chessfax.v3` answer is tested through `SELF.fetch`
   only: check a real browser upgrade on staging.
 - `scripts/verify-log.mjs` keeps reading `/v2/log` until step 5 (the production deploy).
@@ -56,5 +56,6 @@ Open before production:
 - The pull requests the release session carries over from light-chess (#81, the web client at /play;
   #74, protocol 2.1).
 - Deploys from this repository (Workers Builds) and a public daily check of what runs.
-- Protocol v3: deploy to staging, run the vectors and the bare-`?` check there (migration-v3.md steps
-  2 to 4), then the items above.
+- Protocol v3: the vectors run in both test projects (test/v3/vectors.test.ts). Next: deploy to
+  staging, run the bare-`?` check and the v3 checks there (migration-v3.md steps 2 to 4), then the
+  items above.
