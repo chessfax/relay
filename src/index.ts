@@ -9,7 +9,8 @@
 import { AddressKey, clientKeys } from "./address-key";
 import { recordEvent, recordRequest, type RequestMajor } from "./analytics";
 import { COMMUNITIES, community, matchmakerOf, publicLogOf } from "./community";
-import { CorrespondenceGame, MAJOR_HEADER, respond } from "./game";
+import { MAJOR_HEADER, scrubInternal } from "./forward";
+import { CorrespondenceGame, respond } from "./game";
 import { Heartbeat } from "./heartbeat";
 import { bearerHash, body, gameStub, limited, ticketHash } from "./http";
 import { isRefusedPlainHttp } from "./limits";
@@ -35,6 +36,8 @@ import {
   type Reply,
 } from "./protocol";
 import { normalizeInviteCode, sha256Hex } from "./secrets";
+import { serveV3 } from "./v3/pipeline";
+import { V3 } from "./v3/routes";
 import { SURVIVES_RETIREMENT, resolve, type NamesOf, type RouteName } from "./wire";
 
 export { AddressKey, CorrespondenceGame, Heartbeat, Matchmaker, PublicLog };
@@ -57,7 +60,7 @@ export default {
     const counted: Counted = { major: "-", route: "unknown" };
     let response: Response;
     try {
-      response = await route(request, env, counted);
+      response = await route(scrubInternal(request), env, counted);
     } catch (e) {
       if (!(e instanceof ProtocolError)) {
         recordRequest(env, counted.major, counted.route, 500);
@@ -143,7 +146,11 @@ async function route(request: Request, env: Env, counted: Counted): Promise<Resp
   } catch {
     return respond(fail("bad_request", "The path has a malformed percent-escape"));
   }
-  if (major === 3) return respond(fail("not_found", `No endpoint ${pathname}`));
+  if (major === 3) {
+    // The raw URL: a parsed URL's `search` is empty for a bare `?`.
+    if (request.url.includes("?")) return respond(fail("bad_request", "A /v3/ request has no query string"));
+    return serveV3(V3[hit.name as NamesOf<3>], { request, env, d: { major: 3, served } });
+  }
   const handler = LEGACY[hit.name as LegacyName];
   return handler(request, env, { major: major as Major, served }, params);
 }
@@ -169,7 +176,7 @@ async function createGame(request: Request, env: Env, d: Dialect): Promise<Respo
   // Counted before the body is read, like a redemption (L2, L5).
   const refused = await limited(await clientKeys(request, env), env.CREATE_LIMITER, env.CREATE_WIDE_LIMITER, "Games created");
   if (refused) return refused;
-  return ops.createGame(env, parseCreate(await body(request), d));
+  return ops.createGame(env, parseCreate(await body(request), d), d.major);
 }
 
 async function redeemCode(request: Request, env: Env, d: Dialect, [rawCode]: string[]): Promise<Response> {

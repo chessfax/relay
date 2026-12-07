@@ -11,6 +11,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { recordEvent, recordSeatMajor } from "./analytics";
+import { MAJOR_HEADER } from "./forward";
 import { COMMONS, publicLogOf } from "./community";
 import { GAP_MS, type Grace } from "./heartbeat";
 import { dayNumbers, nextUtcMidnight, utcDay, type LogEntry } from "./log";
@@ -853,8 +854,6 @@ export function alarmAt(
   return at;
 }
 
-/** The header the Worker sets on a /live request it forwards: the path's major. */
-export const MAJOR_HEADER = "X-Relay-Major";
 
 function sameEvent(stored: Entry, e: Append, side: Side): boolean {
   return (

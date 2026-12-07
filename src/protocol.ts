@@ -212,7 +212,7 @@ export class ProtocolError extends Error {
   }
 }
 
-const bad = (message: string): never => {
+export const bad = (message: string): never => {
   throw new ProtocolError(fail("bad_request", message));
 };
 
@@ -255,9 +255,17 @@ export const GAME_ID = /^[0-9a-f]{64}$/;
 
 const isCount = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x >= 0;
 
+/**
+ * A create. Its `v` is the new Game's pin: the request's own under /v1/ and /v2/; under /v3/, `gameV`
+ * ("2.0" or "3.0") or else the default pin, read with v2's fields ("Versions in v3").
+ */
 export function parseCreate(body: unknown, d: Dialect): CreateRequest {
   const o = asObject(body);
-  const v = checkVersion(o.v, d);
+  let v = checkVersion(o.v, d);
+  if (d.major === 3) {
+    if (o.gameV !== undefined && o.gameV !== "2.0" && o.gameV !== "3.0") bad('"gameV" is "2.0" or "3.0", or absent for the default pin');
+    v = (o.gameV as string | undefined) ?? d.served.defaultPin;
+  }
   if (!SIDES.includes(o.side as Side)) bad('"side" must be "white" or "black"');
   if (d.major >= 2) {
     const timeControl = parseTimeControl(o.timeControl);
@@ -289,12 +297,14 @@ export function parseTimeControl(x: unknown): TimeControl {
 /** The canonical JSON of a Time Control: `kind`, then its own fields. Matchmaking pairs on it. */
 export const timeControlKey = (tc: TimeControl): string => JSON.stringify({ kind: tc.kind, days: tc.days });
 
+/** An append, read by the rules of its `v`: the path's major under /v1/ and /v2/, the Game's pin under /v3/. */
 export function parseAppend(body: unknown, d: Dialect): Append {
   const o = asObject(body);
-  const v = checkVersion(o.v, d);
+  const v = checkVersion(o.v, d, d.major === 3 ? "pin" : "request");
+  const rules = majorOf(v);
   if (!isCount(o.seq) || o.seq < 1) bad('"seq" must be an integer >= 1');
   if (!isCount(o.ply)) bad('"ply" must be an integer >= 0');
-  const kinds: readonly Kind[] = d.major >= 2 ? KINDS_V2 : KINDS;
+  const kinds: readonly Kind[] = rules >= 2 ? KINDS_V2 : KINDS;
   if (!kinds.includes(o.kind as Kind)) bad(`"kind" must be one of ${kinds.join(", ")}`);
   const kind = o.kind as Kind;
   if (typeof o.hash !== "string" || !HASH.test(o.hash)) bad('"hash" must be 64 lowercase hex characters');
@@ -319,7 +329,7 @@ export function parseAppend(body: unknown, d: Dialect): Append {
   } else if (o.rematch !== undefined) {
     bad('Only a "rematchOffer" carries "rematch"');
   }
-  if (d.major >= 2) parseV2Fields(o, entry);
+  if (rules >= 2) parseV2Fields(o, entry);
   return entry;
 }
 
@@ -403,10 +413,14 @@ export function parseMatch(body: unknown, d: Dialect): { v: string; timeControl:
   return { v, timeControl, seatSecret: parseSeatSecret(o.seatSecret) };
 }
 
-/** `PUT /v2/contact-invites/{id}`: the creator chooses its own seat secret, so a retry is idempotent. */
+/**
+ * `PUT /v2/contact-invites/{id}`: the creator chooses its own seat secret, so a retry is idempotent.
+ * Under /v3/ its Game gets the default pin.
+ */
 export function parseContactInvite(body: unknown, d: Dialect): CreateRequest & { seatSecret: string } {
   const o = asObject(body);
-  const v = checkVersion(o.v, d);
+  const requested = checkVersion(o.v, d);
+  const v = d.major === 3 ? d.served.defaultPin : requested;
   if (!SIDES.includes(o.side as Side)) bad('"side" must be "white" or "black"');
   const timeControl = parseTimeControl(o.timeControl);
   const seatSecret = parseSeatSecret(o.seatSecret);

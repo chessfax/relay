@@ -4,6 +4,7 @@ import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextUtcMidnight, utcDay } from "../../src/log";
 import { create, patchMeta, stub, tableCount } from "../helpers";
+import { post3 } from "./helpers";
 import { DAY, HOUR, MINUTE, age, append2, events2, meta, play2, publicLog, publishNow, setBeats, start2, steadyBeats } from "../v2/helpers";
 
 const alarmOf = (gameId: string) => runInDurableObject(stub(gameId), (_i, state) => state.storage.getAlarm());
@@ -42,6 +43,14 @@ describe("the midnight wake", () => {
     expect(await alarmOf(v1.gameId)).toBe(Math.min(v1.inviteExpiresAt, nextUtcMidnight(Date.now())));
     await runDurableObjectAlarm(stub(v1.gameId));
     expect(seatMajorPoints(spy).map((p) => p.doubles)).toEqual([[1, 0, 0]]);
+  });
+
+  it("counts each Seat on the major it last spoke, the positive control included", async () => {
+    const game = await start2(3);
+    await post3("/sync", { games: [{ gameId: game.gameId, seatSecret: game.black }] });
+    const spy = vi.spyOn(env.ANALYTICS!, "writeDataPoint");
+    await runDurableObjectAlarm(stub(game.gameId));
+    expect(seatMajorPoints(spy).map((p) => p.doubles)).toEqual([[0, 1, 1]]);
   });
 
   it("counts a Seat with no record, from before recording began, on its Game's pin", async () => {
