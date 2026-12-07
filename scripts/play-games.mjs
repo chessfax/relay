@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Plays real v2 Games end to end against a Relay, so a staging Public Log holds Games to look at.
 //
-//   node scripts/play-games.mjs <base-url> [count]
-//   node scripts/play-games.mjs http://127.0.0.1:8787 4                     # npm run dev
-//   node scripts/play-games.mjs https://chessfax-staging.<sub>.workers.dev 8
+//   node scripts/play-games.mjs [base-url] [count]
+//   node scripts/play-games.mjs                                  # staging, https://staging.chessfax.com
+//   node scripts/play-games.mjs http://127.0.0.1:8787 4          # npm run dev
+//   node scripts/play-games.mjs https://staging.chessfax.com 8
 //
 // Each Game is a fixed short game: Fool's mate and Scholar's mate (ended by the mating Move, with
 // `end` and `result`), a resignation, and a draw by agreement. Games alternate between Share or
@@ -15,10 +16,13 @@
 // capture would be legal (a pin). None of the fixed games below reaches that case, so every digest
 // sent equals the rules core's. The Relay itself only checks that `hash` is 64 hex characters.
 //
-// It refuses the production Relay: production's Public Log starts empty and stays real.
+// It refuses the production Relay, whose Public Log is permanent and holds only real players' Games
+// (PV58): chessfax.com, any <name>.chessfax.com but staging's, and chess-relay.yarosz.com.
 
 import { createHash, randomBytes } from "node:crypto";
 
+// Staging, the default target of every test (PV58): the chessfax-staging Worker's custom domain.
+const STAGING = "https://staging.chessfax.com";
 // ChessFax's addresses: chessfax.com, and chess-relay.yarosz.com, kept for 0.6.x phones (PV40).
 const PRODUCTION_HOSTS = ["chessfax.com", "chess-relay.yarosz.com"];
 
@@ -29,14 +33,15 @@ const GAMES = [
   { name: "Draw by agreement", moves: ["d2d4", "d7d5", "c2c4", "e7e6", "b1c3", "g8f6"], draw: true },
 ];
 
-const [baseArg, countArg] = process.argv.slice(2);
-if (!baseArg) {
-  console.error("usage: node scripts/play-games.mjs <base-url> [count]");
+const [baseArg = STAGING, countArg] = process.argv.slice(2);
+if (!URL.canParse(baseArg)) {
+  console.error("usage: node scripts/play-games.mjs [base-url] [count]   (default base-url: " + STAGING + ")");
   process.exit(2);
 }
 const base = new URL(baseArg);
 const host = base.hostname.replace(/\.$/, "").toLowerCase();
-if (PRODUCTION_HOSTS.some((p) => host === p || host.endsWith(`.${p}`))) {
+const staging = host === new URL(STAGING).hostname;
+if (!staging && PRODUCTION_HOSTS.some((p) => host === p || host.endsWith(`.${p}`))) {
   console.error(`refusing ${base.hostname}: never play test Games on the production Relay`);
   process.exit(2);
 }

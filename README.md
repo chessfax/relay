@@ -159,7 +159,8 @@ counts along and the page stays responsive); later ones take about 0.2 s, and th
 
 While a sample is shown, a banner says "Sample data, not real Games." with a link back. The page
 asks the Relay nothing (no `/health`, no `/v2/log`). Check runs on the sample's own Fingerprints.
-On staging (a hostname starting `chessfax-staging.`) and on localhost, the footer has a switch
+On staging's workers.dev address (a hostname starting `chessfax-staging.`; not yet
+staging.chessfax.com) and on localhost, the footer has a switch
 (Off / Full / Short / Empty / Lone king / Huge). Production draws no link or control: the parameter
 is unlisted, not secret, since anyone can read `page.js`.
 
@@ -210,26 +211,34 @@ give `2xx` to `5xx`.
 
 ## Staging
 
-`wrangler deploy --env staging` deploys a second Worker, `chessfax-staging`, at its workers.dev
-address only, with its own Durable Objects and rate-limit namespaces (`2001` to `2006`). Production
-keeps `workers_dev: false` and no `routes`.
+`wrangler deploy --env staging` deploys a second Worker, `chessfax-staging`, with its own Durable
+Objects and rate-limit namespaces (`2001` to `2006`). Its address is https://staging.chessfax.com, a
+custom domain bound to it in the dashboard like chessfax.com (wrangler creates no DNS); it also
+answers at its workers.dev address, which carries the account name and is written nowhere here.
+Production keeps `workers_dev: false` and no `routes`.
 Bindings are not inherited by an environment, so `env.staging` repeats every one; change both
 places together.
 
-Staging carries real v2 Games played by `scripts/play-games.mjs`, so the page can be reviewed with
-data. Production's Public Log starts empty, and nothing is played on it.
+Every test Game goes to staging or a local `wrangler dev` (decision log PV58): debug and benchmark
+builds of the Tool talk to https://staging.chessfax.com (a debug build's `-Prelay.url` may name a
+local Worker, nothing else; `-Drelay.e2e` and `-Drelay.phone` take only staging or a local Worker
+too), and `scripts/play-games.mjs` and `scripts/relay-smoke.mjs` default to it. Production's Public Log is
+permanent and gets only real players' Games, played on Light-signed release builds, the only builds
+that talk to https://chessfax.com; among them the famous Games the owner plays on purpose. Staging
+carries real v2 Games played by `scripts/play-games.mjs`, so the page can be reviewed with data.
 
 ## Playing Games against a Relay
 
 ```sh
+node scripts/play-games.mjs                                # staging, 4 Games
 node scripts/play-games.mjs http://127.0.0.1:8787 4
-node scripts/play-games.mjs https://chessfax-staging.<subdomain>.workers.dev 8
+node scripts/play-games.mjs https://staging.chessfax.com 8
 ```
 
 It plays N fixed short Games (Fool's mate and Scholar's mate ended by the mating Move with `end` and
 `result`, a resignation, a draw by agreement), alternating Share or enter a code and Find an
-opponent, with each entry's real Position digest. It refuses `chessfax.com` and
-`chess-relay.yarosz.com`. A Game enters
+opponent, with each entry's real Position digest. It refuses production: `chessfax.com`, any
+`<name>.chessfax.com` but `staging`, and `chess-relay.yarosz.com`. A Game enters
 the Public Log only once the log has a first day, written by the first beat: against `wrangler dev`,
 trigger the 5-minute cron first (above). The Games show on the page once their day is sealed.
 
@@ -282,6 +291,8 @@ npm ci
 npm run check                       # typecheck, tests, dry-run bundle
 npx wrangler login                  # or export CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
 npx wrangler whoami                 # confirm the account before deploying
+npx wrangler deploy --env staging --var RELAY_COMMIT:$(git rev-parse HEAD)   # staging first
+node ../scripts/relay-smoke.mjs https://staging.chessfax.com --commit $(git rev-parse HEAD) --full
 npx wrangler deploy --env= --var RELAY_COMMIT:$(git rev-parse HEAD)   # applies pending migrations
 curl https://chessfax.com/health
 curl https://chess-relay.yarosz.com/health   # the same commit
