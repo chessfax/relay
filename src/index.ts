@@ -6,6 +6,7 @@
 // here, except for a Contact Invite; the joining Seat's is the phone's own, sent with the redeem or
 // join, so a retry is idempotent (W9).
 
+import { AddressKey, clientKeys } from "./address-key";
 import { recordEvent, recordRequest, type RequestMajor, type RouteName } from "./analytics";
 import { COMMUNITIES, community, matchmakerOf, publicLogOf } from "./community";
 import { CorrespondenceGame, MAJOR_HEADER, respond } from "./game";
@@ -33,10 +34,10 @@ import {
   parseSync,
   type Reply,
 } from "./protocol";
-import { clientKey, isRefusedPlainHttp, wideClientKey } from "./limits";
+import { isRefusedPlainHttp } from "./limits";
 import { displayInviteCode, newInviteCode, newToken, normalizeInviteCode, sha256Hex } from "./secrets";
 
-export { CorrespondenceGame, Heartbeat, Matchmaker, PublicLog };
+export { AddressKey, CorrespondenceGame, Heartbeat, Matchmaker, PublicLog };
 
 /** How many fresh Invite Codes to try before giving up on a collision (40-bit codes: never in practice). */
 const CODE_ATTEMPTS = 5;
@@ -271,22 +272,26 @@ function withSecrets(reply: Reply, secrets: Record<string, string>): Response {
 }
 
 /**
- * Counts one request against [perClient] under its client's key (L1), then against [wide] under its
- * /48 (L5). Null when both let it go on, else the `429 rate_limited` reply, with Retry-After set to
- * the limiters' 60-second period. The narrow limit goes first, so a request it refuses is not also
- * charged to the /48: one busy /64 spends at most its own 10 of its /48's 100 a minute.
+ * Counts one request against [perClient] under its client key (L1), then against [wide] under its
+ * wide key (L5), both from [clientKeys], so a limiter never sees an address. Null when both let it
+ * go on, else the `429 rate_limited` reply, with Retry-After set to the limiters' 60-second period.
+ * The narrow limit goes first, so a request it refuses is not also charged to the /48: one busy /64
+ * spends at most its own 10 of its /48's 100 a minute.
  */
-async function limited(request: Request, perClient: RateLimit, wide: RateLimit, what: string): Promise<Response | null> {
-  const address = request.headers.get("CF-Connecting-IP");
-  const passed =
-    (await perClient.limit({ key: clientKey(address) })).success && (await wide.limit({ key: wideClientKey(address) })).success;
+async function limited(
+  keys: { client: string; wide: string },
+  perClient: RateLimit,
+  wide: RateLimit,
+  what: string,
+): Promise<Response | null> {
+  const passed = (await perClient.limit({ key: keys.client })).success && (await wide.limit({ key: keys.wide })).success;
   if (passed) return null;
   return respond(fail("rate_limited", `Too many ${what}; wait a minute`), { "Retry-After": "60" });
 }
 
 async function createGame(request: Request, env: Env, major: number): Promise<Response> {
   // Counted before the body is read, like a redemption (L2, L5).
-  const refused = await limited(request, env.CREATE_LIMITER, env.CREATE_WIDE_LIMITER, "Games created");
+  const refused = await limited(await clientKeys(request, env), env.CREATE_LIMITER, env.CREATE_WIDE_LIMITER, "Games created");
   if (refused) return refused;
   const req = parseCreate(await body(request), major);
   const seatSecret = newToken();
@@ -308,7 +313,7 @@ async function createGame(request: Request, env: Env, major: number): Promise<Re
 
 async function redeemCode(request: Request, env: Env, major: number, [rawCode]: string[]): Promise<Response> {
   // Counted before the code is read, so malformed guesses cost the same as wrong ones (F11, L5).
-  const refused = await limited(request, env.REDEEM_LIMITER, env.REDEEM_WIDE_LIMITER, "invite redemptions");
+  const refused = await limited(await clientKeys(request, env), env.REDEEM_LIMITER, env.REDEEM_WIDE_LIMITER, "invite redemptions");
   if (refused) return refused;
   const req = parseSeatRequest(await body(request), major, false);
   const code = normalizeInviteCode(rawCode!);
@@ -374,11 +379,11 @@ async function sync(request: Request, env: Env, major: number): Promise<Response
 const matchmaker = (env: Env, request: Request) => matchmakerOf(env, community(request.url));
 
 async function openTicket(request: Request, env: Env, major: number): Promise<Response> {
-  const refused = await limited(request, env.MATCH_LIMITER, env.MATCH_WIDE_LIMITER, "matchmaking requests");
+  const keys = await clientKeys(request, env);
+  const refused = await limited(keys, env.MATCH_LIMITER, env.MATCH_WIDE_LIMITER, "matchmaking requests");
   if (refused) return refused;
   const req = parseMatch(await body(request), major);
-  const key = clientKey(request.headers.get("CF-Connecting-IP"));
-  const reply: Reply = await matchmaker(env, request).enter(req.v, await sha256Hex(req.seatSecret), req.timeControl, key);
+  const reply: Reply = await matchmaker(env, request).enter(req.v, await sha256Hex(req.seatSecret), req.timeControl, keys.client);
   return respond(reply, reply.status === 429 ? { "Retry-After": "60" } : {});
 }
 
@@ -407,7 +412,7 @@ function contactInvite(env: Env, id: string): DurableObjectStub<CorrespondenceGa
 }
 
 async function openContactInvite(request: Request, env: Env, major: number, [id]: string[]): Promise<Response> {
-  const refused = await limited(request, env.CREATE_LIMITER, env.CREATE_WIDE_LIMITER, "Games created");
+  const refused = await limited(await clientKeys(request, env), env.CREATE_LIMITER, env.CREATE_WIDE_LIMITER, "Games created");
   if (refused) return refused;
   const stub = contactInvite(env, id!);
   const req = parseContactInvite(await body(request), major);

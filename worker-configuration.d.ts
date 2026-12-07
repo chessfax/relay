@@ -12,11 +12,12 @@ interface __BaseEnv_Env {
 	HEARTBEAT: DurableObjectNamespace<import("./src/index").Heartbeat>;
 	PUBLIC_LOG: DurableObjectNamespace<import("./src/index").PublicLog>;
 	MATCHMAKER: DurableObjectNamespace<import("./src/index").Matchmaker>;
+	ADDRESS_KEY: DurableObjectNamespace<import("./src/index").AddressKey>;
 }
 declare namespace Cloudflare {
 	interface GlobalProps {
 		mainModule: typeof import("./src/index");
-		durableNamespaces: "CorrespondenceGame" | "Heartbeat" | "PublicLog" | "Matchmaker";
+		durableNamespaces: "CorrespondenceGame" | "Heartbeat" | "PublicLog" | "Matchmaker" | "AddressKey";
 	}
 	interface StagingEnv {
 		REDEEM_LIMITER: RateLimit;
@@ -30,6 +31,7 @@ declare namespace Cloudflare {
 		HEARTBEAT: DurableObjectNamespace<import("./src/index").Heartbeat>;
 		PUBLIC_LOG: DurableObjectNamespace<import("./src/index").PublicLog>;
 		MATCHMAKER: DurableObjectNamespace<import("./src/index").Matchmaker>;
+		ADDRESS_KEY: DurableObjectNamespace<import("./src/index").AddressKey>;
 	}
 	interface Env extends __BaseEnv_Env {}
 }

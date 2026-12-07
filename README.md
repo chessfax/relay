@@ -18,7 +18,8 @@ Result. Each Game is pinned to the major it was created with.
 |---|---|
 | `src/index.ts` | The Worker: routing, hashing secrets, the rate limits, the batched sync, the page, the two crons. |
 | `src/community.ts` | Which community a request is in (`community(url)`: the Commons for every host today), each community's PublicLog and Matchmaker names, and the names no tenant may take. |
-| `src/limits.ts` | The rate-limit keys (an IPv4 address, or an IPv6 /64 and /48) and the plain-HTTP refusal. |
+| `src/limits.ts` | How an address is grouped for the rate limits (an IPv4 address, or an IPv6 /64 and /48) and the plain-HTTP refusal. |
+| `src/address-key.ts` | `AddressKey`, a singleton Durable Object holding a random key in memory only (never in storage), and `clientKeys`, the one reader of `CF-Connecting-IP`: a request's limit keys, HMACs of its grouped address under that key. |
 | `src/game.ts` | `CorrespondenceGame`, one Durable Object per Game: Seats, invite, log, alarm, presence; on v2 the Deadline, `ended` and sending the finished Game to the Public Log. |
 | `src/heartbeat.ts` | `Heartbeat`, a singleton Durable Object: the beats and Outage Grace (`extensionOf`). |
 | `src/log.ts` | `PublicLog`, one Durable Object per community (the Commons' is named `log-2`, ADR 0007): Log Entries, canonical JSON, sealing with a Merkle root per day, the day chain, one entry with its inclusion proof. |
@@ -75,13 +76,13 @@ Needs Node 22 or later (wrangler 4 refuses older versions) and npm. No Cloudflar
 
 ```sh
 npm ci
-npm test            # 237 tests in workerd, fully local (123 v1, 114 v2)
+npm test            # 255 tests in workerd, fully local
 npm run typecheck
 npm run dev         # http://localhost:8787, local Durable Objects under .wrangler/state
 ```
 
 `npm run dev` runs `.wrangler/wrangler.dev.json`, which `scripts/dev-config.mjs` writes from
-`wrangler.jsonc` with the v3 transfer migration replaced by one that creates the four classes:
+`wrangler.jsonc` with its migrations replaced by one that creates every bound class:
 locally there is no old script to transfer from, and wrangler doesn't read transferred classes as
 SQLite-backed. `vitest.config.ts` says the same for the tests (`useSQLite`).
 
@@ -188,8 +189,13 @@ everything else, and every release build, must be HTTPS.
   old, and any gap of more than 15 minutes between beats extends the Deadlines it overlaps, so an
   outage, the scheduler's included, never loses a Game on time.
 - `5 0 * * *`: seals every unsealed day of each community's Public Log up to yesterday, and has its Matchmaker
-  write yesterday's summary and delete that day's per-source counts and salt. Each runs even when the
+  write yesterday's summary and delete that day's per-source counts. Each runs even when the
   other fails, and the cron then reports the failure.
+
+The summary's `sources` and `topShare` are approximate. When Cloudflare evicts `AddressKey` during a
+day, its key changes, so one source is counted under more than one key that day. The summary then
+overstates `sources` and understates `topShare`, most at low traffic, when the object is evicted
+most often.
 
 The Workers Free plan allows 5 Cron Triggers per account; production and staging use 4. On
 2026-12-05 another Worker's cron, the account's fifth, was removed, so the account had 4 in use.
@@ -304,8 +310,8 @@ are off for `chessfax` (C6: the Relay logs nothing). `observability.enabled: fal
 
 ### Changing the Durable Object later
 
-`migrations` in `wrangler.jsonc` is append-only. Never edit or remove tag `v3`: a rename or delete of
-a class needs a new tag (`v4` next), and deleting `CorrespondenceGame` deletes every Game, deleting
+`migrations` in `wrangler.jsonc` is append-only. Never edit or remove a tag: `v4` created
+`AddressKey`; a new, renamed or deleted class needs a new tag (`v5` next), and deleting `CorrespondenceGame` deletes every Game, deleting
 `PublicLog` the Public Log. Tags `v1` and `v2` belong to the old scripts' history and are not listed
 (see the next section).
 

@@ -27,14 +27,16 @@
       { "name": "GAME", "class_name": "CorrespondenceGame" },
       { "name": "HEARTBEAT", "class_name": "Heartbeat" },
       { "name": "PUBLIC_LOG", "class_name": "PublicLog" },
-      { "name": "MATCHMAKER", "class_name": "Matchmaker" }
+      { "name": "MATCHMAKER", "class_name": "Matchmaker" },
+      { "name": "ADDRESS_KEY", "class_name": "AddressKey" }
     ]
   },
   // Append-only: never edit or remove a tag (README.md, "Changing the Durable Object later").
   // v1 and v2 created the four classes in the Worker's old script, chess-relay (v1 CorrespondenceGame;
   // v2 Heartbeat, PublicLog, Matchmaker). This script starts at v3, which moved those classes and all
   // their state here (README.md, "Renaming the Worker"). Listing v1 or v2 again would create empty
-  // classes of the same names, and a transfer into an existing class is refused.
+  // classes of the same names, and a transfer into an existing class is refused. v4 creates AddressKey,
+  // which never writes to its storage (src/address-key.ts).
   "migrations": [
     {
       "tag": "v3",
@@ -44,7 +46,8 @@
         { "from": "PublicLog", "from_script": "chess-relay", "to": "PublicLog" },
         { "from": "Matchmaker", "from_script": "chess-relay", "to": "Matchmaker" }
       ]
-    }
+    },
+    { "tag": "v4", "new_sqlite_classes": ["AddressKey"] }
   ],
   // The Heartbeat every 5 minutes (Outage Grace), and at 00:05 UTC the Public Log's sealing and the
   // Matchmaker's daily summary.
@@ -54,8 +57,9 @@
   // Engine (docs/privacy.md). The code still runs, writing nothing, if a binding is absent.
   "analytics_engine_datasets": [{ "binding": "ANALYTICS", "dataset": "chessfax" }],
   // Invite redemptions (F11), Games created (L2) and matchmaking Tickets, each counted twice, and a
-  // request must pass both: per client, keyed by src/limits.ts clientKey (an IPv4 address, or an
-  // IPv6 /64; L1), and per IPv6 /48, keyed by wideClientKey (L5). namespace_id is an integer of our
+  // request must pass both: per client (an IPv4 address, or an IPv6 /64; L1) and per IPv6 /48 (L5).
+  // A limiter never sees the address: its key is an HMAC of the grouped address under a key held only
+  // in memory (src/address-key.ts clientKeys). namespace_id is an integer of our
   // choosing; two bindings with the same id share counts, even across Workers, so no other Worker in
   // the account may use these. They are the old script's ids, so its counts carried over in the rename.
   "ratelimits": [
@@ -81,7 +85,8 @@
           { "name": "GAME", "class_name": "CorrespondenceGame" },
           { "name": "HEARTBEAT", "class_name": "Heartbeat" },
           { "name": "PUBLIC_LOG", "class_name": "PublicLog" },
-          { "name": "MATCHMAKER", "class_name": "Matchmaker" }
+          { "name": "MATCHMAKER", "class_name": "Matchmaker" },
+          { "name": "ADDRESS_KEY", "class_name": "AddressKey" }
         ]
       },
       // As at the top level, from the old staging script, chess-relay-staging.
@@ -94,7 +99,8 @@
             { "from": "PublicLog", "from_script": "chess-relay-staging", "to": "PublicLog" },
             { "from": "Matchmaker", "from_script": "chess-relay-staging", "to": "Matchmaker" }
           ]
-        }
+        },
+        { "tag": "v4", "new_sqlite_classes": ["AddressKey"] }
       ],
       "triggers": { "crons": ["*/5 * * * *", "5 0 * * *"] },
       "analytics_engine_datasets": [{ "binding": "ANALYTICS", "dataset": "chessfax_staging" }],

@@ -125,7 +125,7 @@ export async function resetLog(): Promise<void> {
 
 export async function resetMatchmaker(): Promise<void> {
   await runInDurableObject(matchmaker(), (_i, state) => {
-    for (const table of ["tickets", "source_counts", "salts"]) state.storage.sql.exec(`DELETE FROM ${table}`);
+    for (const table of ["tickets", "source_counts"]) state.storage.sql.exec(`DELETE FROM ${table}`);
   });
 }
 

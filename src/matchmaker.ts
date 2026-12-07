@@ -2,9 +2,9 @@
 // Tickets with the same Time Control. Two paired Tickets' seat-secret hashes become the two Seats
 // of a new Game, so neither phone needs anything more than the secret it chose.
 //
-// It also counts Tickets per source for the daily summary, under an HMAC keyed by a random salt made
-// for each UTC day, which never leaves this object and is deleted, with the day's counts, once the
-// day's summary is written.
+// It also counts Tickets per source for the daily summary. A source is the client key from
+// src/address-key.ts, an HMAC of the client's grouped address under a key that is never stored, so
+// these counts hold no address. The day's counts are deleted once its summary is written.
 
 import { DurableObject } from "cloudflare:workers";
 import { recordEvent, recordMatchmakerDay } from "./analytics";
@@ -57,7 +57,8 @@ export class Matchmaker extends DurableObject<Env> {
       tickets INTEGER NOT NULL,
       PRIMARY KEY (day, source)
     )`);
-    sql.exec("CREATE TABLE IF NOT EXISTS salts (day TEXT PRIMARY KEY, salt TEXT NOT NULL)");
+    // Builds before src/address-key.ts kept each day's HMAC salt here.
+    sql.exec("DROP TABLE IF EXISTS salts");
   }
 
   private get sql(): SqlStorage {
@@ -73,8 +74,7 @@ export class Matchmaker extends DurableObject<Env> {
   }
 
   /** Opens a Ticket for [seatHash], or answers its current state if it has one (W9). */
-  async enter(v: string, seatHash: string, timeControl: TimeControl, clientKey: string): Promise<Reply> {
-    const counted = await this.sourceOf(clientKey);
+  async enter(v: string, seatHash: string, timeControl: TimeControl, source: string): Promise<Reply> {
     const now = Date.now();
     this.purge(now);
     const existing = this.ticket(seatHash);
@@ -82,14 +82,11 @@ export class Matchmaker extends DurableObject<Env> {
     const open = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM tickets WHERE game_id IS NULL").one().n;
     if (open >= MAX_OPEN_TICKETS) return fail("matchmaker_full", "Too many players are waiting; try again later");
 
-    // A salt deleted during the await belongs to a day already summarized: the Ticket goes uncounted.
-    if (this.saltOf(counted.day) === counted.salt) {
-      this.sql.exec(
-        "INSERT INTO source_counts (day, source, tickets) VALUES (?, ?, 1) ON CONFLICT (day, source) DO UPDATE SET tickets = tickets + 1",
-        counted.day,
-        counted.source,
-      );
-    }
+    this.sql.exec(
+      "INSERT INTO source_counts (day, source, tickets) VALUES (?, ?, 1) ON CONFLICT (day, source) DO UPDATE SET tickets = tickets + 1",
+      utcDay(now),
+      source,
+    );
     const tc = timeControlKey(timeControl);
     const partner = this.sql
       .exec<TicketRow>("SELECT * FROM tickets WHERE game_id IS NULL AND tc = ? ORDER BY created_at, rowid LIMIT 1", tc)
@@ -179,25 +176,7 @@ export class Matchmaker extends DurableObject<Env> {
     this.sql.exec("UPDATE tickets SET game_ready = 1 WHERE game_id = ?", gameId);
   }
 
-  private saltOf(day: string): string | undefined {
-    return this.sql.exec<{ salt: string }>("SELECT salt FROM salts WHERE day = ?", day).toArray()[0]?.salt;
-  }
-
-  /** The source key [clientKey] counts under today: an HMAC under today's salt, made on the day's first use. */
-  private async sourceOf(clientKey: string): Promise<{ day: string; salt: string; source: string }> {
-    const day = utcDay(Date.now());
-    let salt = this.saltOf(day);
-    if (!salt) {
-      salt = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
-      this.sql.exec("DELETE FROM salts WHERE day < ?", day);
-      this.sql.exec("INSERT INTO salts (day, salt) VALUES (?, ?)", day, salt);
-    }
-    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(salt), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-    const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(clientKey));
-    return { day, salt, source: [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("") };
-  }
-
-  /** Writes [day]'s summary to Analytics Engine, then deletes the counts and salts of that day and before. */
+  /** Writes [day]'s summary to Analytics Engine, then deletes the counts of that day and before. */
   summarize(day: string): MatchmakerDay {
     const rows = this.sql.exec<{ tickets: number }>("SELECT tickets FROM source_counts WHERE day = ?", day).toArray();
     const tickets = rows.reduce((sum, r) => sum + r.tickets, 0);
@@ -205,7 +184,6 @@ export class Matchmaker extends DurableObject<Env> {
     const summary = { tickets, sources: rows.length, topShare: tickets === 0 ? 0 : top / tickets };
     recordMatchmakerDay(this.env, day, summary.tickets, summary.sources, summary.topShare);
     this.sql.exec("DELETE FROM source_counts WHERE day <= ?", day);
-    this.sql.exec("DELETE FROM salts WHERE day <= ?", day);
     return summary;
   }
 }
