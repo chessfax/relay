@@ -280,6 +280,27 @@ export class CorrespondenceGame extends DurableObject<Env> {
     }
   }
 
+  /**
+   * The time rule's Result for a Game closed by time with no `timeResult` (PV68), from the rules state
+   * at the Game's latest entry, rebuilt as the referee would when the row is missing or stale. Null for
+   * a Game marked not judged, one too long to rebuild, or a module that fails: the side that ran out
+   * loses, as before.
+   */
+  private projectedTimeResult(meta: Meta): Result | null {
+    const stored = this.readRules();
+    const kind = stored?.kind ?? DEFAULT_KIND;
+    if (!isGameKind(kind)) return null;
+    try {
+      const module = RULES[kind];
+      const state = stored !== null && stored.seq === meta.latestSeq ? stored.state : this.rebuild(meta, module);
+      if (state === null) return null;
+      const result = module.timeResult(state);
+      return result === "1-0" || result === "0-1" || result === "1/2-1/2" ? result : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** The state after the Game's stored entries, or null when it has too many Moves or the rules refuse one. */
   private rebuild(meta: Meta, module: (typeof RULES)[keyof typeof RULES]): string | null {
     if (meta.latestPly > REBUILD_MAX_PLY) return null;
@@ -806,7 +827,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
           meta.endedAt,
         ),
         ending: meta.ended.reason,
-        result: resultOf(meta.ended),
+        result: resultOf(meta.ended, () => this.projectedTimeResult(meta)),
       };
       // Every Game is in the Commons today (src/community.ts); a Game in a tenant would keep its
       // community in its meta and publish to that community's log.
@@ -1014,11 +1035,16 @@ function endedBy(entry: Entry): Ended {
 
 /**
  * The Result of an ending: the one stored with it (the final Move's, or the `timeResult`'s), else a
- * draw for an agreement, else the side that resigned or ran out loses (PV8).
+ * draw for an agreement, else, for a close by time, the time rule's Result when the referee knows
+ * the Position [projected] (protocol 3.1, PV68), else the side that resigned or ran out loses (PV8).
  */
-function resultOf(ended: Ended): Result {
+function resultOf(ended: Ended, projected: () => Result | null): Result {
   if (ended.result) return ended.result;
   if (ended.reason === "agreement") return "1/2-1/2";
+  if (ended.reason === "time") {
+    const result = projected();
+    if (result) return result;
+  }
   return ended.side === "white" ? "0-1" : "1-0";
 }
 

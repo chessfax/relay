@@ -3,7 +3,7 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { MAX_ENTRIES } from "../../src/protocol";
-import { sha256Hex } from "../../src/secrets";
+import { newToken, sha256Hex } from "../../src/secrets";
 import { append, call, patchMeta, play, start, stub } from "../helpers";
 import { DAY, MINUTE, age, append2, events2, meta, play2, publicLog, publishNow, setBeats, start2, steadyBeats, type Game2 } from "./helpers";
 
@@ -31,6 +31,23 @@ async function blackRanOut(moves = ["e2e4"]): Promise<Game2> {
   await age(game.gameId, DAY + MINUTE);
   const read = await events2(game.gameId, game.white);
   expect(read.json.ended).toEqual({ reason: "time", side: "black" });
+  return game;
+}
+
+/** Black loses every piece but the king, and White is to move: White out of time draws (time rule). */
+const BLACK_LONE_KING = [
+  "b2b3", "e7e6", "c1a3", "c7c5", "a3c5", "d8e7", "c5e7", "d7d6", "e7f8", "g8e7", "f8g7", "e6e5", "g7h8", "f7f6", "h8f6",
+  "c8h3", "g1h3", "b8c6", "f6e7", "c6d8", "e7d8", "a7a5", "d8a5", "b7b6", "a5b6", "a8a7", "b6a7", "e8f7", "a7d4", "f7e8",
+  "d4e5", "d6d5", "h3f4", "d5d4", "e5d4", "h7h5", "f4h5", "e8d7",
+];
+
+/** A 1-day Game where both played [moves], White to move, and White ran out of time; closed by a read. */
+async function whiteRanOut(moves: string[]): Promise<Game2> {
+  const game = await start2(1);
+  await play2(game, moves);
+  await age(game.gameId, DAY + MINUTE);
+  const read = await events2(game.gameId, game.black);
+  expect(read.json.ended).toEqual({ reason: "time", side: "white" });
   return game;
 }
 
@@ -170,7 +187,7 @@ describe("the Public Log after a close by time", () => {
   });
 
   it("with no timeResult, takes the projected Result 3 days after the close, not before", async () => {
-    const game = await blackRanOut(LONE_KING);
+    const game = await blackRanOut();
     const { endedAt } = await meta(game.gameId);
     const alarmOf = () => runInDurableObject(stub(game.gameId), (_i, state) => state.storage.getAlarm());
     expect(await alarmOf()).toBe(endedAt + 3 * DAY);
@@ -181,10 +198,54 @@ describe("the Public Log after a close by time", () => {
     expect((await meta(game.gameId)).published).toBe(false);
     await age(game.gameId, MINUTE);
     await publishNow(game.gameId);
-    expect(JSON.parse((await loggedJson(game.gameId))!)).toMatchObject({ moves: LONE_KING, endDay: 2, ending: "time", result: "1-0" });
-    const late = await append2(game.gameId, game.black, timeResult(LAST + 1, "1/2-1/2", LAST));
+    expect(JSON.parse((await loggedJson(game.gameId))!)).toMatchObject({ moves: ["e2e4"], endDay: 2, ending: "time", result: "1-0" });
+    const late = await append2(game.gameId, game.black, timeResult(2, "1-0"));
     expect(late.status).toBe(201);
     await runDurableObjectAlarm(stub(game.gameId));
+    expect(JSON.parse((await loggedJson(game.gameId))!).result).toBe("1-0");
+  });
+
+  it("projects the time rule's Result: a draw when the side that did not run out has only its king (PV68)", async () => {
+    const game = await blackRanOut(LONE_KING);
+    await age(game.gameId, 3 * DAY);
+    await publishNow(game.gameId);
+    expect(JSON.parse((await loggedJson(game.gameId))!)).toMatchObject({ moves: LONE_KING, ending: "time", result: "1/2-1/2" });
+  });
+
+  it("projects Black's win when White runs out, and a draw against Black's lone king", async () => {
+    for (const [moves, result] of [[["e2e4", "e7e5"], "0-1"], [BLACK_LONE_KING, "1/2-1/2"]] as const) {
+      const game = await whiteRanOut([...moves]);
+      await age(game.gameId, 3 * DAY);
+      await publishNow(game.gameId);
+      expect(JSON.parse((await loggedJson(game.gameId))!)).toMatchObject({ moves, ending: "time", result });
+    }
+  });
+
+  it("projects the same Result after a rematch offer and a contact offer appended after the close", async () => {
+    const game = await blackRanOut(LONE_KING);
+    const rematch = { gameId: "f".repeat(64), joinToken: "t".repeat(43) };
+    expect((await append2(game.gameId, game.black, { seq: LAST + 1, ply: LAST, kind: "rematchOffer", rematch })).status).toBe(201);
+    expect((await append2(game.gameId, game.white, { seq: LAST + 2, ply: LAST, kind: "contactOffer", contact: newToken() })).status).toBe(201);
+    await age(game.gameId, 3 * DAY);
+    await publishNow(game.gameId);
+    expect(JSON.parse((await loggedJson(game.gameId))!)).toMatchObject({ moves: LONE_KING, ending: "time", result: "1/2-1/2" });
+  });
+
+  it("rebuilds a missing or stale rules state before it projects", async () => {
+    for (const change of ["DROP TABLE rules", "UPDATE rules SET seq = -1"]) {
+      const game = await blackRanOut(LONE_KING);
+      await runInDurableObject(stub(game.gameId), (_i, state) => state.storage.sql.exec(change));
+      await age(game.gameId, 3 * DAY);
+      await publishNow(game.gameId);
+      expect(JSON.parse((await loggedJson(game.gameId))!).result, change).toBe("1/2-1/2");
+    }
+  });
+
+  it("projects the side that did not run out the winner for a Game the referee does not judge", async () => {
+    const game = await blackRanOut(LONE_KING);
+    await runInDurableObject(stub(game.gameId), (_i, state) => state.storage.sql.exec("UPDATE rules SET state = NULL"));
+    await age(game.gameId, 3 * DAY);
+    await publishNow(game.gameId);
     expect(JSON.parse((await loggedJson(game.gameId))!).result).toBe("1-0");
   });
 });

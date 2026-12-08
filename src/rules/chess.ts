@@ -94,4 +94,8 @@ export const chess: RulesModule = {
     if (entry.hash !== state.digest) return refuse("wrong_hash", { hash: state.digest });
     return { ok: true, state: text };
   },
+
+  timeResult(text) {
+    return timeResult(positionOf(read(text)));
+  },
 };
