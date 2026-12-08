@@ -195,6 +195,16 @@ describe("the Public Log after a close by time", () => {
     expect(JSON.parse((await loggedJson(game.gameId))!)).toMatchObject({ moves: LONE_KING, ending: "time", result: "1/2-1/2" });
   });
 
+  it("rebuilds a missing or stale rules state before it projects", async () => {
+    for (const change of ["DROP TABLE rules", "UPDATE rules SET seq = -1"]) {
+      const game = await blackRanOut(LONE_KING);
+      await runInDurableObject(stub(game.gameId), (_i, state) => state.storage.sql.exec(change));
+      await age(game.gameId, 3 * DAY);
+      await publishNow(game.gameId);
+      expect(JSON.parse((await loggedJson(game.gameId))!).result, change).toBe("1/2-1/2");
+    }
+  });
+
   it("projects the side that did not run out the winner for a Game the referee does not judge", async () => {
     const game = await blackRanOut(LONE_KING);
     await runInDurableObject(stub(game.gameId), (_i, state) => state.storage.sql.exec("UPDATE rules SET state = NULL"));

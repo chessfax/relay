@@ -281,15 +281,20 @@ export class CorrespondenceGame extends DurableObject<Env> {
   }
 
   /**
-   * The time rule's Result for a Game closed by time with no `timeResult` (PV68): read from the rules
-   * state at the Game's latest entry, or null when there is none (a Game the referee does not judge)
-   * or the module fails, and the side that ran out loses as before.
+   * The time rule's Result for a Game closed by time with no `timeResult` (PV68), from the rules state
+   * at the Game's latest entry, rebuilt as the referee would when the row is missing or stale. Null for
+   * a Game marked not judged, one too long to rebuild, or a module that fails: the side that ran out
+   * loses, as before.
    */
   private projectedTimeResult(meta: Meta): Result | null {
     const stored = this.readRules();
-    if (stored === null || stored.state === null || stored.seq !== meta.latestSeq || !isGameKind(stored.kind)) return null;
+    const kind = stored?.kind ?? DEFAULT_KIND;
+    if (!isGameKind(kind)) return null;
     try {
-      const result = RULES[stored.kind].timeResult(stored.state);
+      const module = RULES[kind];
+      const state = stored !== null && stored.seq === meta.latestSeq ? stored.state : this.rebuild(meta, module);
+      if (state === null) return null;
+      const result = module.timeResult(state);
       return result === "1-0" || result === "0-1" || result === "1/2-1/2" ? result : null;
     } catch {
       return null;
