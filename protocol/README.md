@@ -11,7 +11,7 @@ rest are in [yarosz/light-chess](https://github.com/yarosz/light-chess)'s
 
 | File | What it holds |
 |---|---|
-| `protocol.md` | The protocol: v1.0, v2.0, v2.1, v3.0 and v3.1, their endpoints, errors and the Public Log. |
+| `protocol.md` | The protocol: v1.0, v2.0, v2.1, v3.0, v3.1 and v3.2, their endpoints, errors and the Public Log. |
 | `migration-v3.md` | What the Relay and each client change to move to v3.0, and in what order. |
 | `eff_short_wordlist_1.txt` | The EFF short word list 1 (CC BY 4.0, NOTICE), unchanged: the source of the Log code's words. A client that shows Log codes ships these bytes. |
 | `vectors/digest.json` | FENs, their canonical FEN and the digest two clients compare. |
@@ -21,6 +21,7 @@ rest are in [yarosz/light-chess](https://github.com/yarosz/light-chess)'s
 | `vectors/requests-v3.json` | Every v3.0 request: method, fixed path, authentication, an example and its answer; cases of behaviour and errors; `/v3/sync`'s per-Game errors; the live socket's `Sec-WebSocket-Protocol` lists, valid, invalid and refused; the page's own URLs. A client's tests check each request it sends against it. |
 | `vectors/match-v2.1.json` | v2.1's Switching Time Control in Find an opponent: `waitingTimeControls` on a waiting answer and its offer order (a 59- and a 61-minute pair), `POST /v2/match/switch`'s answers, its refusal `no_ticket_waiting`, and two switches racing for one Ticket, as cases to replay from an empty Matchmaker. |
 | `vectors/referee-v3.1.json` | v3.1's referee: Games from the start Position as their stored entries, one more append, and the Relay's answer: stored, or `422 illegal_move`, `wrong_result` or `wrong_hash` with what it adds. Written by `scripts/referee-vectors.py`; a Relay's tests replay every case through its append path. |
+| `vectors/contacts-v3.2.json` | v3.2's Contacts: three pairs of P-256 key pairs with each Seat's `contactKey`, the ECDH output, the HKDF `info`, the contact secret and the first three Contact Invite ids; and `contactKey` values with what the Relay's form check and a phone's check do with each. Written by `scripts/contact-vectors.mjs`. |
 | `vectors/log-code.json` | Log codes: Game ids, the numbers on the way, the word indices and the three words, and the edge cases. |
 | `rules/chess.js` | The rules of `vectors/README.md` in JavaScript, with the time rule: the Relay's referee and its page run it, and a client may too. [`rules/README.md`](rules/README.md) says how. |
 | `rules/check-games.mjs` | Replays random Games written by another rules book through `chess.js` and stops at the first disagreement. |
