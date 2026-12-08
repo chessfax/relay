@@ -135,6 +135,24 @@ Every error has one shape:
 
 A v2 request never gets `claim_too_early`: v2 has no `claim` kind.
 
+### Rate limits are approximate
+
+The Relay counts its rate limits with Cloudflare's rate-limiting binding, which counts per location
+and is eventually consistent. A limit stated below as N requests per 60 seconds is therefore
+approximate: the Relay can let a few requests past N through before it refuses. Measured on a
+deployed Relay, the first `429` came on request N + 2.
+
+- A client handles `429 rate_limited` with `Retry-After` on every rate-limited request, at any
+  point. It never counts its own requests to predict the refusal, and never takes a request that
+  got through as proof that the limit is higher.
+- The conformance vectors hold on a deployed Relay as well as on a test runtime that counts
+  exactly. A rate-limit case in `vectors/requests-v3.json` sends the request up to N +
+  RATE_LIMIT_MARGIN times from one client address within 60 seconds, and expects a `429
+  rate_limited` with `Retry-After: 60` by the last of them, not on an exact request.
+  RATE_LIMIT_MARGIN = 3.
+- A Relay's own tests, on a runtime that counts exactly, may still expect the refusal on request
+  N + 1.
+
 ## Endpoints
 
 | Method and path | Auth | Purpose |
@@ -407,8 +425,7 @@ phone has it.
   or a /48. A request must pass both its address's limit and its /48's; one its address's limit
   refuses is not counted against the /48. For IPv4 the two limits count the same address. Past it:
   `429 rate_limited` with `Retry-After: 60`, as above.
-- Cloudflare's rate-limiting binding is per location and eventually consistent, so every limit is
-  approximate.
+- Every limit is approximate ("Rate limits are approximate").
 
 #### `DELETE /v1/games/{gameId}/invite`: cancel [G2]
 

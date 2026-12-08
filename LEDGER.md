@@ -56,7 +56,8 @@ records "not configured" and fails. Workers Builds: the owner's steps are in REA
 
 The stack (#13 to #16) has main merged in, with protocol 2.1. The fifth PR (`relay/v3-switch`) adds
 `POST /v3/match/switch` and pins `protocol/` to the protocol commit that carries the switch into v3.0
-(`v3.0.0-rc.3`, protocol main with the rules conformance vectors and the review fixes). A switch pairs with the default pin, like every pairing; a 2.1
+(now `v3.0.0`, which adds "Rate limits are approximate": a rate-limit vector expects the `429` by
+request limit + 3, and this Relay's vector test still expects it on limit + 1 in workerd). A switch pairs with the default pin, like every pairing; a 2.1
 answer on `/v2/` gains only what v3.0 adds everywhere (`v` in a matched answer, majors `[1, 2, 3]`).
 The Relay serves request majors 1, 2 and 3
 (src/majors.ts), every route named once in src/wire.ts; the v3 routes run "Order of checks (v3)"

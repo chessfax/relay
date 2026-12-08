@@ -45,6 +45,9 @@ unique, that the rules files match `vectors/manifest.json`, and that the word li
   `"2.0"` or `"3.0"`, and an append's `v` is the pin of its Game;
 - that `POST /v3/match/switch` reads its body before the bearer: a malformed `timeControl` gets
   `400` with no bearer, and a well-formed switch with no bearer gets `401 bad_seat_secret`;
+- that a rate-limit case expects `429 rate_limited` with `Retry-After: 60` by request limit +
+  `RATE_LIMIT_MARGIN` (from `protocol.md` "Rate limits are approximate"), with the limit the prose
+  states for its path, and never on an exact request;
 - that the example secrets are valid base64url of 32 bytes, and the live socket's lists parse or
   fail as stated, a non-canonical ticket included;
 - the page's own links: the allowed paths and query words are pinned in the script, and the prose

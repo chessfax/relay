@@ -270,7 +270,7 @@ describe("cases", () => {
     it(`${c.name} [${c.relayMajors.join(",")}]: ${c.request.method} ${c.request.path} answers ${c.status}${rest}`, async (ctx: TestContext) => {
       if (!sameSet(c.relayMajors, served)) return ctx.skip(`this project serves [${served.join(",")}]`);
       ran.add(c.name);
-      if (c.repeat) await oneWindow();
+      if (c.rateLimit) await oneWindow();
       const subst = await arrange(c);
       for (const before of c.before ?? []) {
         const res = await send(substitute(before, subst));
@@ -280,7 +280,14 @@ describe("cases", () => {
       const url = c.rawUrl ? ORIGIN + c.rawUrl.slice(new URL(c.rawUrl).origin.length) : undefined;
       const ip = freshIp();
       let res = await send(req, { ip, url });
-      for (let i = 1; i < (c.repeat ?? 1); i++) res = await send(req, { ip, url });
+      if (c.rateLimit) {
+        // The vector allows the refusal anywhere up to request `by`; workerd counts exactly, so this
+        // Relay's own expectation is the first refusal on request limit + 1.
+        let sent = 1;
+        while (res.status !== 429 && sent < c.rateLimit.by) (res = await send(req, { ip, url })), sent++;
+        expect(sent, "the first refusal, counted exactly in workerd").toBe(c.rateLimit.limit + 1);
+        expect(res.headers.get("Retry-After")).toBe(String(c.rateLimit.retryAfter));
+      }
       expect(res.status, JSON.stringify(res.json)).toBe(c.status);
       if (c.code) expect(res.json?.error?.code).toBe(c.code);
       const extraIn = c.code ? res.json?.error : res.json;
