@@ -3,7 +3,9 @@
 ChessFax, at https://chessfax.com: the server for Correspondence Games (ADR 0002), a Cloudflare
 Worker (`chessfax`) that routes each Game to its
 own SQLite-backed Durable Object. It keeps each Game's Game Events in order, stamps them with its
-own time, and passes them between the two Seats. It has no chess logic. The wire protocol, and the
+own time, and passes them between the two Seats. From protocol 3.1 it also judges each entry before
+the other Seat sees it, by calling a rules module it does not contain (chessfax/protocol's `rules/chess.js`, PV67,
+PV71). The wire protocol, and the
 contract the Kotlin client implements, is [`protocol/protocol.md`](protocol/protocol.md), a pinned copy of
 [chessfax/protocol](https://github.com/chessfax/protocol).
 
@@ -176,8 +178,7 @@ counts along and the page stays responsive); later ones take about 0.2 s, and th
 
 While a sample is shown, a banner says "Sample data, not real Games." with a link back. The page
 asks the Relay nothing (no `/health`, no `/v3/log`). Check runs on the sample's own Fingerprints.
-On staging's workers.dev address (a hostname starting `chessfax-staging.`; not yet
-staging.chessfax.com) and on localhost, the footer has a switch
+On staging.chessfax.com and on localhost, the footer has a switch
 (Off / Full / Short / Empty / Lone king / Huge). Production draws no link or control: the parameter
 is unlisted, not secret, since anyone can read `page.js`.
 
@@ -231,7 +232,7 @@ Each dataset is created by its first write. A request's status class is
 `${Math.floor(status / 100)}xx`, so a `/live` upgrade (101) is counted as `1xx`; the other routes
 give `2xx` to `5xx`.
 
-Since PV65 a request point and a refusal point carry the same five blobs, so one query counts both
+Since PV64 a request point and a refusal point carry the same five blobs, so one query counts both
 (the full table is at the top of `src/analytics.ts`):
 
 | Column | Request point | Refusal point |
@@ -241,10 +242,10 @@ Since PV65 a request point and a refusal point carry the same five blobs, so one
 | `blob2` | the route | `sync` or `live` |
 | `blob3` | the status class | `game` (a sync answer's `ok:false` Game) or `frame` (a live error frame) |
 | `blob4` | the error word: an error code from the protocol's list, `other`, or `-` for no error | the error word |
-| `blob5` | the client word: `chess-<x.y.z>` from `User-Agent: Chess/<x.y.z>`, `chess-pre-0.7.5` for `okhttp/…` alone (the Tool up to 0.7.4), or `other` | the client word |
+| `blob5` | the client word: `chess-<x.y.z>` from `User-Agent: Chess/<x.y.z>`, `chess-unversioned` for `okhttp/…` alone (the Tool before it named its version: 0.7.6 and earlier), or `other` | the client word |
 | `double1` | 1 | 1 |
 
-Points written before PV65 have `blob4` and `blob5` empty. Errors by code by version, over the last
+Points written before PV64 have `blob4` and `blob5` empty. Errors by code by version, over the last
 week:
 
 ```sql
@@ -262,9 +263,18 @@ ORDER BY count DESC
 
 `wrangler deploy --env staging` deploys a second Worker, `chessfax-staging`, with its own Durable
 Objects and rate-limit namespaces (`2001` to `2008`). Its address is https://staging.chessfax.com, a
-custom domain bound to it in the dashboard like chessfax.com (wrangler creates no DNS); it also
-answers at its workers.dev address, which carries the account name and is written nowhere here.
-Production keeps `workers_dev: false` and no `routes`.
+custom domain bound to it in the dashboard like chessfax.com (wrangler creates no DNS). Both keep
+`workers_dev: false` and no `routes`.
+
+Staging is visible only to the owner (decision log PV62). A Cloudflare Access self-hosted
+application on staging.chessfax.com lets in the owner's address (a one-time PIN by email; the
+browser then holds Access's cookie for the page, `/play` and the live socket) and one Access service
+token, for machines. A machine sends the token's two headers, `CF-Access-Client-Id` and
+`CF-Access-Client-Secret`. The scripts read them from `CF_ACCESS_CLIENT_ID` and
+`CF_ACCESS_CLIENT_SECRET` and send them to staging.chessfax.com only (`scripts/staging-access.mjs`);
+the relay workflow's staging check reads the repository secrets of the same names. Anyone else
+gets Access's sign-in page. The crons and Durable Object alarms run inside Cloudflare and do not
+pass through Access. Production is not behind Access.
 Bindings are not inherited by an environment, so `env.staging` repeats every one; change both
 places together.
 
@@ -289,6 +299,7 @@ carries real v2 Games played by `scripts/play-games.mjs`, so the page can be rev
 ## Playing Games against a Relay
 
 ```sh
+export CF_ACCESS_CLIENT_ID=... CF_ACCESS_CLIENT_SECRET=...   # staging's Access service token
 node scripts/play-games.mjs                                # staging, 4 Games
 node scripts/play-games.mjs http://127.0.0.1:8787 4
 node scripts/play-games.mjs https://staging.chessfax.com 8
@@ -474,17 +485,29 @@ The steps:
 11. No live tail session is open (`GET .../workers/scripts/chessfax/tails`).
 12. Every deployment since the previous record that verified a version was of a verified version, at
     100 percent. A version counts as verified when it is the version that record verified, the
-    version this run verifies, or another version whose modules and `_headers` have the same SHA-256
-    as either (read with `GET .../workers/workers/chessfax/versions/{id}?include=modules`). Only the
-    code is compared for such a version, not its bindings or settings. A deploy of other code and a
-    revert between two runs fails the next run. If Cloudflare's list of deployments starts after the
-    previous record, it may have been cut short, and the result is "could not check".
+    version this run verifies, another version whose modules and `_headers` have the same SHA-256
+    as either, or a version whose modules and `_headers` have the same SHA-256 as a clean build of
+    the commit its `RELAY_COMMIT` names, when that commit is on `main` (code read with
+    `GET .../workers/workers/chessfax/versions/{id}?include=modules`). Only the code is compared for
+    such a version, not its bindings or settings. A version whose code is none of these fails: one
+    that names no commit, one whose commit is not on `main`, and one whose code differs from its
+    commit's build. If Cloudflare's list of deployments starts after the previous record, it may
+    have been cut short, and the result is "could not check".
 
-    A day with two production deploys: a redeploy of the same code (a new version of the same
-    bundle, such as a deploy of a commit that changed only documents) passes. Two deploys of
-    different code between two runs fail the next run, because the code of the first is never
-    compared with a build of its commit. To avoid that, run the workflow by hand after each deploy:
-    its record makes that version the verified one.
+    The builds of past commits: the `history` job, with the read-only token, lists the commits that
+    the versions deployed since the previous record name (leaving out the current version and the
+    one that record verified), and the `build` job builds each one that is on `main` the way step 3
+    builds the current one, at most 6 per run. A version whose commit was not built (over the cap,
+    the build failed, or it was deployed after the `history` job listed the commits) gives "could
+    not check", and so does a version whose code could not be read. If the `history` job could not
+    list the commits, step 12 is "could not check" with its cause, and the other steps are still
+    judged. So several deploys of different commits between two runs pass.
+
+    A record carries a verified version only when step 12 passed or was not checked. After a run
+    whose step 12 failed or could not check, the next run compares against the same earlier record
+    again, so an unchecked deployment is never skipped. A "could not check" clears once the missing
+    build or answer is there. A fail stays on every run: nothing in the workflow clears it, and what
+    to do about it is the owner's call after looking at the deployment.
 13. The `build` job passes the commit to the `judge` job as an argument. The judge reads `/health`
     again before the API reads and after the download. If either read, or the deployment, differs,
     it reads everything once more; if they still differ, the result is "could not check". (In
@@ -506,10 +529,12 @@ available on all plans. So a zone's plan does not show whether a Logpush job exi
 does not read plans.
 
 `node scripts/running-check.mjs --self-test` checks the judging, including each field missing from
-an answer. In the workflow (`.github/workflows/running-check.yml`) the steps run in three jobs:
-`build` (steps 1 and 3; no secrets, no permissions), `judge` (the rest; the read-only token, and only
-the checker of the workflow's own commit, never the deployed commit's code) and `record` (writes the
-record; `contents: write` only, and only for a run of `main`). To see the check fail, run the
+an answer. In the workflow (`.github/workflows/running-check.yml`) the steps run in four jobs:
+`history` (the read-only token: the previous record that verified a version, and the commits the
+versions deployed since it name; only the checker of the workflow's own commit), `build` (steps 1 and
+3, and the builds of past commits in step 12; no secrets, no permissions), `judge` (the rest; the
+read-only token, and only the checker of the workflow's own commit, never the deployed commit's code)
+and `record` (writes the record; `contents: write` only, and only for a run of `main`). To see the check fail, run the
 workflow by hand with "Change the build's index.js"; that result is not recorded.
 
 #### Who can repeat what
@@ -554,7 +579,9 @@ token: outside readers see their records, not the answers behind them.
 - Response headers added beyond those `_headers` sets. The check compares the headers `_headers`
   names, not the whole response.
 - The build hand-over. The `build` job runs the deployed commit's own wrangler, so its result is as
-  trustworthy as that commit's toolchain, which step 2 requires to be on `main`.
+  trustworthy as that commit's toolchain, which step 2 requires to be on `main`. The builds of past
+  commits (step 12) run one after another in the same job, so each is as trustworthy as every commit
+  built before it in that run; all of them are on `main`.
 - What the owner does with the record branch (it is writable by the owner).
 - The bindings and settings of a version that was deployed and replaced between two runs. Step 12
   compares only its code.

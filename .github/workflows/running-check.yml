@@ -2,10 +2,14 @@ name: running-check
 
 # Once a day, check that https://chessfax.com runs the public code of the commit it reports at
 # /health, from main, with the settings wrangler.jsonc declares and its logging off
-# (README.md "The daily check"). Three jobs, so that the deployed commit's code never runs beside a
+# (README.md "The daily check"). Four jobs, so that the deployed commit's code never runs beside a
 # secret or a write permission:
+#   history the read-only Cloudflare token: finds the previous record that verified a version and
+#           lists the commits (RELAY_COMMIT) of the versions deployed since it. Hands over only
+#           that record's time and version, and 40-hex commits.
 #   build   no secrets, no permissions: reads /health once, checks out that commit, installs its
-#           dependencies with --ignore-scripts and builds it. Hands over only {module: sha256}.
+#           dependencies with --ignore-scripts and builds it; then builds, the same way, each listed
+#           commit that is on main, at most 6. Hands over only {module: sha256}.
 #   judge   the read-only Cloudflare token, from the environment running-check (restricted to main):
 #           runs only this commit's checker (scripts/running-check.mjs), never the deployed commit's.
 #   record  contents: write only: writes every outcome (pass, pass with items not checked, fail,
@@ -30,13 +34,65 @@ permissions: {}
 concurrency: running-check
 
 jobs:
-  build:
+  history:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
+    environment: running-check
+    permissions:
+      contents: read
+    outputs:
+      previous: ${{ steps.list.outputs.previous }}
+      commits: ${{ steps.list.outputs.commits }}
+      error: ${{ steps.list.outputs.error }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - name: The previous record that verified a version, and the commits deployed since
+        id: list
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
+        run: |
+          previous=null
+          if git rev-parse -q --verify origin/running-check >/dev/null; then
+            for f in $(git ls-tree --name-only origin/running-check checks/ | sort -r | head -n 60); do
+              if git show "origin/running-check:$f" | jq -e '.verified_version != null' >/dev/null 2>&1; then
+                previous=$(git show "origin/running-check:$f" | jq -c '{checked_at, verified_version}')
+                break
+              fi
+            done
+          fi
+          commits='[]'
+          error=''
+          if [ "$previous" != null ]; then
+            printf '%s' "$previous" > "$RUNNER_TEMP/previous.json"
+            if ! commits=$(node scripts/running-check.mjs --past-commits --previous "$RUNNER_TEMP/previous.json" 2> "$RUNNER_TEMP/error.txt"); then
+              commits='[]'
+              error=$(tr -d '\r\n' < "$RUNNER_TEMP/error.txt" | cut -c1-300)
+              error=${error:-the listing stopped with no message}
+            fi
+          fi
+          echo "previous record: $previous; commits deployed since: $commits; ${error:+could not list: $error}"
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          echo "commits=$(jq -c . <<<"$commits")" >> "$GITHUB_OUTPUT"
+          echo "error=$error" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: history
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions: {}
     outputs:
       commit: ${{ steps.health.outputs.commit }}
       built: ${{ steps.build.outputs.built }}
+      past: ${{ steps.past.outputs.past }}
     steps:
       - name: The commit production reports, read once
         id: health
@@ -50,6 +106,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: checker
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -77,9 +134,41 @@ jobs:
             mv "$RUNNER_TEMP/built2.json" "$RUNNER_TEMP/built.json"
           fi
           echo "built=$(jq -c --arg c "$COMMIT" '{commit: $c, modules, toolchain}' "$RUNNER_TEMP/built.json")" >> "$GITHUB_OUTPUT"
+      - name: Build the commits past deployments name, each with its own pinned wrangler (at most 6)
+        id: past
+        shell: bash
+        env:
+          COMMIT: ${{ steps.health.outputs.commit }}
+          COMMITS: ${{ needs.history.outputs.commits }}
+        run: |
+          set +e
+          past='[]'
+          n=0
+          for c in $(jq -r '.[]? | strings' <<<"${COMMITS:-[]}" 2>/dev/null); do
+            [[ "$c" =~ ^[0-9a-f]{40}$ ]] && [ "$c" != "$COMMIT" ] || continue
+            if ! git -C checker merge-base --is-ancestor "$c" origin/main 2>/dev/null; then
+              echo "$c is not on main: not built (the judge fails its deployment)"
+              continue
+            fi
+            if [ "$n" -ge 6 ]; then
+              echo "::warning::$c not built: more than 6 past commits (the judge says could not check)"
+              continue
+            fi
+            n=$((n + 1))
+            dir="$RUNNER_TEMP/past-$c"
+            if git -C checker worktree add -q --detach "$dir" "$c" &&
+              (cd "$dir" && npm ci --ignore-scripts --no-audit --no-fund) &&
+              node checker/scripts/bundle.mjs --root "$dir" --outdir "$RUNNER_TEMP/built-$c" --json > "$RUNNER_TEMP/built-$c.json" &&
+              added=$(jq -ce --arg c "$c" --slurpfile b "$RUNNER_TEMP/built-$c.json" '. + [{commit: $c, modules: $b[0].modules, toolchain: $b[0].toolchain}]' <<<"$past"); then
+              past=$added
+            else
+              echo "::warning::$c did not build (the judge says could not check)"
+            fi
+          done
+          echo "past=$past" >> "$GITHUB_OUTPUT"
 
   judge:
-    needs: build
+    needs: [history, build]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -105,9 +194,13 @@ jobs:
           CLOUDFLARE_LOGPUSH_TOKEN: ${{ secrets.CLOUDFLARE_LOGPUSH_TOKEN }}
           COMMIT: ${{ needs.build.outputs.commit }}
           BUILT: ${{ needs.build.outputs.built }}
+          BUILT_PAST: ${{ needs.build.outputs.past }}
           BUILD_RESULT: ${{ needs.build.result }}
+          PREVIOUS: ${{ needs.history.outputs.previous }}
+          HISTORY_RESULT: ${{ needs.history.result }}
+          HISTORY_ERROR: ${{ needs.history.outputs.error }}
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           if [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$CLOUDFLARE_READ_TOKEN" ]; then
@@ -118,15 +211,16 @@ jobs:
               '{result: "could not check", reason: "/health did not report a 40-hex commit (the build job ended with \($b)).", checked_at: $t, run_url: $u, checker_commit: $c, items: []}' > result.json
           else
             printf '%s' "$BUILT" > "$RUNNER_TEMP/built.json"
-            args=(--commit "$COMMIT" --built "$RUNNER_TEMP/built.json" --record result.json)
-            if git rev-parse -q --verify origin/running-check >/dev/null; then
-              for f in $(git ls-tree --name-only origin/running-check checks/ | sort -r | head -n 60); do
-                if git show "origin/running-check:$f" | jq -e '.verified_version != null' >/dev/null 2>&1; then
-                  git show "origin/running-check:$f" | jq '{checked_at, verified_version}' > "$RUNNER_TEMP/previous.json"
-                  args+=(--previous "$RUNNER_TEMP/previous.json")
-                  break
-                fi
-              done
+            printf '%s' "${BUILT_PAST:-[]}" > "$RUNNER_TEMP/built-past.json"
+            args=(--commit "$COMMIT" --built "$RUNNER_TEMP/built.json" --built-past "$RUNNER_TEMP/built-past.json" --record result.json)
+            if [ "$HISTORY_RESULT" != success ]; then
+              args+=(--history-error "the history job ended with $HISTORY_RESULT")
+            elif [ -n "$HISTORY_ERROR" ]; then
+              args+=(--history-error "$HISTORY_ERROR")
+            fi
+            if [ -n "$PREVIOUS" ] && [ "$PREVIOUS" != null ]; then
+              printf '%s' "$PREVIOUS" > "$RUNNER_TEMP/previous.json"
+              args+=(--previous "$RUNNER_TEMP/previous.json")
             fi
             node scripts/running-check.mjs "${args[@]}"
             status=$?
@@ -142,7 +236,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   record:
-    needs: [build, judge]
+    needs: [history, build, judge]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

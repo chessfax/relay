@@ -9,11 +9,15 @@
 //   node scripts/running-check.mjs --commit <sha> --built <file> [options]
 //       Run from a checkout of main with full history (the commit must be on origin/main).
 //       --previous <file>      the last record that verified a version (history since then)
+//       --built-past <file>    the build job's builds of the commits past deployments say they run
 //       --api-answers <file>   replay recorded API answers instead of calling the API
 //       --record <file>        also write the result as JSON
 //   node scripts/running-check.mjs --no-api --root <checkout of the deployed commit, after npm ci>
 //       The public half, which anyone can repeat: /health, the commit is on origin/main, a build
 //       of it, and the served files and headers. Builds with the checkout's own wrangler.
+//   node scripts/running-check.mjs --past-commits --previous <file>
+//       Print, as a JSON array, the commits (RELAY_COMMIT) of the versions deployed since that
+//       record, for the build job to build. Prints [] when there is nothing to list.
 //   node scripts/running-check.mjs --self-test
 //
 //   --url <base URL> (default https://chessfax.com), --worker <name> (default chessfax),
@@ -33,6 +37,11 @@ import { build, minimalEnv } from "./bundle.mjs";
 const API = "https://api.cloudflare.com/client/v4";
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const COMMIT = /^[0-9a-f]{40}$/;
+/** The most past commits the build job builds in one run (.github/workflows/running-check.yml). */
+export const MAX_PAST_BUILDS = 6;
+const STEP12 = "Every deployment since the previous record ran verified code";
+/** The deployments step 12 judges: those made after the previous record. */
+const deployedSince = (history, previous) => history.filter((d) => d.created_on > previous.checked_at);
 
 export const PASS = "pass";
 export const FAIL = "fail";
@@ -362,9 +371,9 @@ export function judge(facts) {
     add(t.length ? FAIL : PASS, "No live tail session is open", `${t.length} open`);
   });
 
-  guard("Every deployment since the previous record ran verified code", () => {
-    const name = "Every deployment since the previous record ran verified code";
-    if (!facts.previous) return add(NOT_CHECKED, name, "Not checked: there is no earlier record that verified a version.");
+  guard(STEP12, () => {
+    if (facts.historyError) throw new CouldNotCheck(`the deployments since the previous record could not be listed for the build: ${facts.historyError}`);
+    if (!facts.previous) return add(NOT_CHECKED, STEP12, "Not checked: there is no earlier record that verified a version.");
     const prev = facts.previous;
     const history = need(api.history, "the deployment history");
     if (!history.length || history.at(-1).created_on > prev.checked_at) {
@@ -373,16 +382,32 @@ export function judge(facts) {
     const codes = api.codes ?? {};
     const expected = { ...facts.built.modules, ...(facts.headersFile != null ? { _headers: sha256(Buffer.from(facts.headersFile, "utf8")) } : {}) };
     const sameCode = (id) => codes[id] != null && (canon(codes[id]) === canon(expected) || (codes[prev.verified_version] != null && canon(codes[id]) === canon(codes[prev.verified_version])));
-    const verified = (id) => id === api.verifiedVersion || id === prev.verified_version || sameCode(id);
-    const since = history.filter((d) => d.created_on > prev.checked_at);
-    const whole = (d) => d.versions.length === 1 && d.versions[0].percentage === 100;
-    const unread = since.filter((d) => whole(d) && !verified(d.versions[0].version_id) && codes[d.versions[0].version_id] == null);
-    const bad = since.filter((d) => !whole(d) || (!verified(d.versions[0].version_id) && codes[d.versions[0].version_id] != null));
-    const show = (list) => list.map((d) => `${d.created_on}: ${d.versions.map((v) => `${v.version_id} at ${v.percentage}% (says ${api.commitOf?.[v.version_id] ?? "?"})`).join(", ")}`).join("; ");
-    if (bad.length) return add(FAIL, name, `not of the verified code: ${show(bad)}`);
-    if (unread.length) throw new CouldNotCheck(`the code of these versions could not be read: ${show(unread)}`);
-    const same = since.filter((d) => sameCode(d.versions[0].version_id) && d.versions[0].version_id !== api.verifiedVersion && d.versions[0].version_id !== prev.verified_version);
-    add(PASS, name, `${since.length} deployment(s) since ${prev.checked_at}, each of a verified version${same.length ? ` or of another version with the same modules and _headers (${same.map((d) => d.versions[0].version_id).join(", ")})` : ""}`);
+    const says = (id) => api.commitOf?.[id] ?? "?";
+    const verdict = (d) => {
+      if (d.versions.length !== 1 || d.versions[0].percentage !== 100) return "split";
+      const id = d.versions[0].version_id;
+      if (id === api.verifiedVersion || id === prev.verified_version) return "verified";
+      if (sameCode(id)) return "same code";
+      const own = COMMIT.test(says(id)) ? facts.commits?.[says(id)] : undefined;
+      if (own && !own.onMain) return "commit not on main";
+      if (codes[id] == null) return "unread";
+      if (!own) return "no commit";
+      if (!own.expected) return "commit not built";
+      return canon(codes[id]) === canon(own.expected) ? "its commit's build" : "not its commit's build";
+    };
+    const OUTCOME = { verified: PASS, "same code": PASS, "its commit's build": PASS, unread: COULD_NOT, "commit not built": COULD_NOT };
+    const since = deployedSince(history, prev).map((d) => ({ d, v: verdict(d) }));
+    const withOutcome = (o) => since.filter(({ v }) => (OUTCOME[v] ?? FAIL) === o);
+    const show = (list) => list.map(({ d, v }) => `${d.created_on}: ${d.versions.map((x) => `${x.version_id} at ${x.percentage}% (says ${says(x.version_id)})`).join(", ")}: ${v}`).join("; ");
+    if (withOutcome(FAIL).length) return add(FAIL, STEP12, `not of verified code: ${show(withOutcome(FAIL))}`);
+    if (withOutcome(COULD_NOT).length) throw new CouldNotCheck(`the code of these versions could not be read, or their commit was not built in this run: ${show(withOutcome(COULD_NOT))}`);
+    const same = since.filter(({ v }) => v === "same code").map(({ d }) => d.versions[0].version_id);
+    const built = since.filter(({ v }) => v === "its commit's build").map(({ d }) => `${d.versions[0].version_id} of ${says(d.versions[0].version_id)}`);
+    add(PASS, STEP12, [
+      `${since.length} deployment(s) since ${prev.checked_at}, each of a verified version`,
+      ...(same.length ? [`of another version with the same modules and _headers (${same.join(", ")})`] : []),
+      ...(built.length ? [`of a version whose modules and _headers equal a build of the commit on main it names (${built.join(", ")})`] : []),
+    ].join(" or "));
   });
 
   if (api.logpush == null) {
@@ -407,7 +432,8 @@ export function report(facts, items, extra = {}) {
     built_modules: facts.built?.modules ?? null,
     verified_version:
       items.some((i) => i.name.startsWith("The running code is the build") && i.status === PASS) &&
-      items.some((i) => i.name.startsWith("The deployment:") && i.status === PASS)
+      items.some((i) => i.name.startsWith("The deployment:") && i.status === PASS) &&
+      items.some((i) => i.name === STEP12 && (i.status === PASS || i.status === NOT_CHECKED))
         ? facts.api?.verifiedVersion ?? null
         : null,
     ...extra,
@@ -474,6 +500,41 @@ function replayClient(answers) {
   };
 }
 
+/** Every deployment Cloudflare lists for the Worker, newest first. */
+async function listDeployments(get, W) {
+  const all = [];
+  for (let page = 1; ; page++) {
+    const answer = await get(`${W}/deployments?page=${page}`);
+    all.push(...need(answer.result?.deployments, "deployments"));
+    const pages = answer.result_info?.total_pages ?? 1;
+    if (page >= pages) break;
+    if (page >= 20) throw new CouldNotCheck(`the deployment history has more than ${page} pages`);
+  }
+  return all.sort((a, b) => (a.created_on < b.created_on ? 1 : -1));
+}
+
+const relayCommitOf = (version) => version?.resources?.bindings?.find((b) => b.name === "RELAY_COMMIT")?.text ?? "?";
+
+/**
+ * The distinct 40-hex commits that the versions deployed (whole) since `previous` name in
+ * RELAY_COMMIT, newest first: what the build job builds so that step 12 can compare their code.
+ */
+export async function pastCommits(get, { account, worker, previous }) {
+  const W = `/accounts/${account}/workers/scripts/${worker}`;
+  const history = await listDeployments(get, W);
+  const current = history[0]?.versions?.[0]?.version_id;
+  const ids = deployedSince(history, previous)
+    .filter((d) => d.versions?.length === 1)
+    .map((d) => d.versions[0].version_id)
+    .filter((id) => id !== current && id !== previous.verified_version);
+  const commits = [];
+  for (const id of new Set(ids)) {
+    const c = relayCommitOf((await get(`${W}/versions/${id}`)).result);
+    if (COMMIT.test(c) && !commits.includes(c)) commits.push(c);
+  }
+  return commits;
+}
+
 /** What the Cloudflare API says, in the shape `judge` reads. */
 export async function readApi(get, { account, worker, hostnames, logpushGet, previous = null }) {
   const W = `/accounts/${account}/workers/scripts/${worker}`;
@@ -482,19 +543,7 @@ export async function readApi(get, { account, worker, hostnames, logpushGet, pre
     const modules = need((await get(`/accounts/${account}/workers/workers/${worker}/versions/${id}?include=modules`)).result?.modules, `the modules of version ${id}`);
     return Object.fromEntries(modules.map((m) => [m.name, sha256(Buffer.from(need(m.content_base64, `the content of ${m.name} in ${id}`), "base64"))]));
   };
-  const deployments = async () => {
-    const all = [];
-    for (let page = 1; ; page++) {
-      const answer = await get(`${W}/deployments?page=${page}`);
-      all.push(...need(answer.result?.deployments, "deployments"));
-      const pages = answer.result_info?.total_pages ?? 1;
-      if (page >= pages) return all;
-      if (page >= 20) throw new CouldNotCheck(`the deployment history has more than ${page} pages`);
-    }
-  };
-  const newestFirst = (list) => [...list].sort((a, b) => (a.created_on < b.created_on ? 1 : -1));
-
-  const history = newestFirst(await deployments());
+  const history = await listDeployments(get, W);
   const deployment = history[0];
   const deployed = deployment?.versions?.length === 1 ? deployment.versions[0].version_id : null;
   const newestVersion = await newest();
@@ -502,7 +551,7 @@ export async function readApi(get, { account, worker, hostnames, logpushGet, pre
   const download = await get(W, { raw: true });
   const running = download.modules ?? (await modulesFromDownload(download.body, download.contentType));
   const newestVersionAfter = await newest();
-  const after = newestFirst(await deployments())[0];
+  const after = (await listDeployments(get, W))[0];
 
   const domainsAnswer = await get(`/accounts/${account}/workers/domains`);
   const domains = need(domainsAnswer.result, "custom domains");
@@ -527,14 +576,14 @@ export async function readApi(get, { account, worker, hostnames, logpushGet, pre
     for (const v of d.versions ?? []) {
       if (commitOf[v.version_id] !== undefined) continue;
       const detail = v.version_id === deployed ? versionAnswer : (await get(`${W}/versions/${v.version_id}`).catch(() => null))?.result;
-      commitOf[v.version_id] = detail?.resources?.bindings?.find((b) => b.name === "RELAY_COMMIT")?.text ?? "?";
+      commitOf[v.version_id] = relayCommitOf(detail);
     }
   }
 
   const codes = {};
   if (previous) {
-    const unknown = history
-      .filter((d) => d.created_on > previous.checked_at && d.versions?.length === 1)
+    const unknown = deployedSince(history, previous)
+      .filter((d) => d.versions?.length === 1)
       .map((d) => d.versions[0].version_id)
       .filter((id) => id !== deployed && id !== previous.verified_version);
     const ids = [...new Set(unknown)];
@@ -644,14 +693,51 @@ export function parseBuilt(built) {
   return { commit: built.commit, modules: Object.fromEntries(hashes), toolchain: { wrangler: built.toolchain.wrangler, esbuild: built.toolchain.esbuild, node: built.toolchain.node } };
 }
 
-function readBuilt(file) {
-  let built;
+function readJson(file, what) {
   try {
-    built = JSON.parse(readFileSync(file, "utf8"));
+    return JSON.parse(readFileSync(file, "utf8"));
   } catch (e) {
-    throw new CouldNotCheck(`the build job's result is not readable JSON (${e.message})`);
+    throw new CouldNotCheck(`${what} is not readable JSON (${e.message})`);
   }
-  return parseBuilt(built);
+}
+
+/**
+ * The build job's builds of past commits, by commit: the first MAX_PAST_BUILDS entries that pass
+ * parseBuilt. An entry that does not is left out, so only the deployment of its commit is "could not
+ * check", not the whole run.
+ */
+export function parseBuiltPast(list) {
+  const builds = {};
+  for (const b of (Array.isArray(list) ? list : []).slice(0, MAX_PAST_BUILDS)) {
+    try {
+      const parsed = parseBuilt(b);
+      builds[parsed.commit] = parsed;
+    } catch (e) {
+      if (!(e instanceof CouldNotCheck)) throw e;
+    }
+  }
+  return builds;
+}
+
+/**
+ * For each commit a version deployed since the previous record names: whether it is on main, and
+ * what its build would upload (its modules and its public/_headers), or null when it was not built.
+ * `builds` holds the current commit's build as well as the past ones.
+ */
+export function commitsNamed(repo, { history, commitOf }, previous, builds) {
+  const named = new Set(deployedSince(history ?? [], previous).flatMap((d) => d.versions.map((v) => commitOf?.[v.version_id])));
+  const commits = {};
+  for (const c of named) {
+    if (!COMMIT.test(c ?? "")) continue;
+    const onMain = repo.isOnMain(c);
+    let expected = null;
+    if (onMain && builds[c]) {
+      const headers = repo.files(c, "public/_headers").length ? repo.file(c, "public/_headers") : null;
+      expected = { ...builds[c].modules, ...(headers ? { _headers: sha256(headers) } : {}) };
+    }
+    commits[c] = { onMain, expected };
+  }
+  return commits;
 }
 
 const arg = (argv, name, fallback) => {
@@ -677,7 +763,9 @@ async function runOnce(argv, opts) {
     if (head !== before) throw new CouldNotCheck(`the checkout is ${head}, /health reports ${before}: check out that commit first`);
     facts.built = { commit: head, ...build(repoDir, resolve(arg(argv, "--outdir", join(repoDir, ".wrangler", "bundle")))) };
   } else {
-    facts.built = readBuilt(need(arg(argv, "--built"), "--built"));
+    facts.built = parseBuilt(readJson(need(arg(argv, "--built"), "--built"), "the build job's result"));
+    const builtPast = arg(argv, "--built-past") ? parseBuiltPast(readJson(arg(argv, "--built-past"), "the build job's past builds")) : {};
+    facts.historyError = arg(argv, "--history-error") ?? null;
     if (arg(argv, "--previous")) facts.previous = JSON.parse(readFileSync(arg(argv, "--previous"), "utf8"));
     const answers = arg(argv, "--api-answers");
     const get = answers ? replayClient(JSON.parse(readFileSync(answers, "utf8"))) : apiClient(process.env.CLOUDFLARE_READ_TOKEN);
@@ -685,13 +773,32 @@ async function runOnce(argv, opts) {
     const logpushGet = process.env.CLOUDFLARE_LOGPUSH_TOKEN ? apiClient(process.env.CLOUDFLARE_LOGPUSH_TOKEN) : null;
     facts.health = { before: await readHealth(url) };
     facts.api = await readApi(get, { account, worker, hostnames, logpushGet, previous: facts.previous });
+    if (facts.previous) facts.commits = commitsNamed(repo, facts.api, facts.previous, { ...builtPast, [facts.built.commit]: facts.built });
   }
   facts.assets = await readAssets(url, repo, before);
   facts.health = { before: noApi ? before : facts.health.before, after: await readHealth(url) };
   return facts;
 }
 
+/** --past-commits: prints [] when nothing is configured; exits 1 with the cause on stderr when the list cannot be read. */
+async function listPastCommits(argv) {
+  const previous = JSON.parse(readFileSync(need(arg(argv, "--previous"), "--previous"), "utf8"));
+  const token = process.env.CLOUDFLARE_READ_TOKEN;
+  let commits = [];
+  if (token && process.env.CLOUDFLARE_ACCOUNT_ID) {
+    try {
+      commits = await pastCommits(apiClient(token), { account: process.env.CLOUDFLARE_ACCOUNT_ID, worker: arg(argv, "--worker", "chessfax"), previous });
+    } catch (e) {
+      console.error(e.message.replaceAll(process.env.CLOUDFLARE_ACCOUNT_ID, "{account}").replace(/\s+/g, " ").slice(0, 300));
+      process.exitCode = 1;
+      return;
+    }
+  }
+  process.stdout.write(JSON.stringify(commits) + "\n");
+}
+
 async function main(argv) {
+  if (argv.includes("--past-commits")) return listPastCommits(argv);
   const noApi = argv.includes("--no-api");
   const opts = {
     noApi,
@@ -773,6 +880,9 @@ async function selfTest() {
   const d0 = good.api.history[1];
   const between = { id: "dx", created_on: "2026-12-05T12:00:00Z", versions: [{ version_id: "vx", percentage: 100 }] };
   const sameCode = { ...good.built.modules, _headers: sha256(Buffer.from(headersFile, "utf8")) };
+  const stubRepo = (onMain, headers) => ({ isOnMain: onMain, files: () => (headers == null ? [] : ["public/_headers"]), file: () => Buffer.from(headers, "utf8") });
+  const other = "d".repeat(40);
+  const otherCode = { "index.js": "8".repeat(64), _headers: "7".repeat(64) };
   const without = (obj, key) => Object.fromEntries(Object.entries(obj).filter(([k]) => k !== key));
   const cases = [
     ["everything the same, Logpush jobs unreadable", good, PASS_PARTLY],
@@ -831,6 +941,17 @@ async function selfTest() {
     ["a deployment between two runs whose code could not be read", api({ history: [deployment, between, d0], codes: { vx: null } }), COULD_NOT],
     ["a redeploy of the same code between two runs", api({ history: [deployment, between, d0], codes: { vx: sameCode } }), PASS_PARTLY],
     ["a deployment of the previous record's code between two runs", api({ history: [deployment, between, d0], codes: { vx: { "index.js": "f".repeat(64) }, v0: { "index.js": "f".repeat(64) } } }), PASS_PARTLY],
+    ["a deploy of another main commit between two runs, its code that commit's build", api({ history: [deployment, between, d0], commitOf: { ...good.api.commitOf, vx: other }, codes: { vx: otherCode } }), PASS_PARTLY, { commits: { [other]: { onMain: true, expected: otherCode } } }],
+    ["a deploy of another main commit between two runs, its code not that commit's build", api({ history: [deployment, between, d0], commitOf: { ...good.api.commitOf, vx: other }, codes: { vx: { ...otherCode, "index.js": "9".repeat(64) } } }), FAIL, { commits: { [other]: { onMain: true, expected: otherCode } } }],
+    ["a deploy of another main commit between two runs, its _headers not that commit's", api({ history: [deployment, between, d0], commitOf: { ...good.api.commitOf, vx: other }, codes: { vx: { ...otherCode, _headers: "9".repeat(64) } } }), FAIL, { commits: { [other]: { onMain: true, expected: otherCode } } }],
+    ["a deploy between two runs of a commit not on main", api({ history: [deployment, between, d0], commitOf: { ...good.api.commitOf, vx: other }, codes: { vx: otherCode } }), FAIL, { commits: { [other]: { onMain: false, expected: null } } }],
+    ["a deploy of another main commit between two runs, that commit not built (over the cap)", api({ history: [deployment, between, d0], commitOf: { ...good.api.commitOf, vx: other }, codes: { vx: otherCode } }), COULD_NOT, { commits: { [other]: { onMain: true, expected: null } } }],
+    ["a deploy between two runs naming no commit", api({ history: [deployment, between, d0], commitOf: { ...good.api.commitOf, vx: "?" }, codes: { vx: otherCode } }), FAIL, { commits: {} }],
+    ["a deploy between two runs naming the current commit, with other code", api({ history: [deployment, between, d0], commitOf: { ...good.api.commitOf, vx: commit }, codes: { vx: { ...sameCode, "index.js": "9".repeat(64) } } }), FAIL,
+      { commits: commitsNamed(stubRepo(() => true, headersFile), { history: [deployment, between, d0], commitOf: { ...good.api.commitOf, vx: commit } }, good.previous, { [commit]: good.built }) }],
+    ["a deploy of another main commit with no public/_headers, its code that commit's build", api({ history: [deployment, between, d0], commitOf: { ...good.api.commitOf, vx: other }, codes: { vx: { "index.js": "8".repeat(64) } } }), PASS_PARTLY,
+      { commits: commitsNamed(stubRepo(() => true, null), { history: [deployment, between, d0], commitOf: { ...good.api.commitOf, vx: other } }, good.previous, { [other]: { ...good.built, commit: other, modules: { "index.js": "8".repeat(64) } } }) }],
+    ["the history job could not list the commits", good, COULD_NOT, { historyError: "HTTP 401" }],
     ["a split deployment between two runs", api({ history: [deployment, { ...between, versions: [{ version_id: "v1", percentage: 50 }, { version_id: "v0", percentage: 50 }] }, d0] }), FAIL],
     ["a history cut short (oldest listed after the previous record)", api({ history: [deployment] }), COULD_NOT],
     ["a commit with public/_redirects", { ...good, hasRedirects: true }, COULD_NOT],
@@ -839,8 +960,8 @@ async function selfTest() {
     ["the public half only", { ...good, api: null }, PASS_PARTLY],
   ];
   let failed = 0;
-  for (const [name, facts, expected] of cases) {
-    const got = overall(judge(facts));
+  for (const [name, facts, expected, extra] of cases) {
+    const got = overall(judge({ ...facts, ...extra }));
     if (got !== expected) failed++;
     console.log(`${got === expected ? "ok  " : "FAIL"} ${name}: ${got}`);
   }
@@ -848,6 +969,16 @@ async function selfTest() {
   const shown = r.verified_version === "v1" && !JSON.stringify(r).includes("other.example");
   if (!shown) failed++;
   console.log(`${shown ? "ok  " : "FAIL"} a pass records the verified version and publishes no other Worker's hostname`);
+  const unchecked = { ...good, historyError: "HTTP 401" };
+  const uncheckedItems = judge(unchecked);
+  const kept = report(unchecked, uncheckedItems).verified_version === null && uncheckedItems.filter((i) => i.status === PASS).length >= 15;
+  if (!kept) failed++;
+  console.log(`${kept ? "ok  " : "FAIL"} a step 12 that could not check records no verified version, and the other steps are still judged`);
+  const workflow = readFileSync(new URL("../.github/workflows/running-check.yml", import.meta.url), "utf8");
+  const stepOf = (id) => workflow.split(/\n      - name: /).find((x) => x.includes(`id: ${id}\n`)) ?? "";
+  const plusE = ["judge", "past"].every((id) => /^\s+set \+e\b/m.test(stepOf(id))) && stepOf("past").includes(`-ge ${MAX_PAST_BUILDS} `);
+  if (!plusE) failed++;
+  console.log(`${plusE ? "ok  " : "FAIL"} the workflow's judge and past steps run with set +e (GitHub runs bash with -e), and the past step's cap is ${MAX_PAST_BUILDS}`);
   const head = markdown(report(good, judge(good))).split("\n")[0];
   const partly = head.startsWith("## Pass, with items not checked:");
   if (!partly) failed++;
@@ -884,6 +1015,18 @@ async function selfTest() {
     console.log(`${ok ? "ok  " : "FAIL"} the hand-over check ${bad ? "refuses" : "accepts"} ${name}`);
   }
 
+  for (const [name, list, expected] of [
+    ["two past builds", [handOver, { ...handOver, commit: "d".repeat(40) }], [commit, "d".repeat(40)]],
+    ["past builds that are not an array", { [commit]: handOver }, []],
+    ["one past build with a module name with a newline, beside a good one", [{ ...handOver, commit: "d".repeat(40), modules: { "index.js\n## Pass": "a".repeat(64) } }, handOver], [commit]],
+    [`more than ${MAX_PAST_BUILDS} past builds`, Array.from({ length: MAX_PAST_BUILDS + 2 }, (_, i) => ({ ...handOver, commit: String(i).repeat(40) })), Array.from({ length: MAX_PAST_BUILDS }, (_, i) => String(i).repeat(40))],
+  ]) {
+    const got = Object.keys(parseBuiltPast(list));
+    const ok = JSON.stringify(got) === JSON.stringify(expected);
+    if (!ok) failed++;
+    console.log(`${ok ? "ok  " : "FAIL"} the past builds check keeps ${expected.length} of ${name}`);
+  }
+
   const fixture = JSON.parse(readFileSync(new URL("./running-check-fixture.json", import.meta.url), "utf8"));
   const fixtureConfig = {
     compatibility_date: "2026-08-01",
@@ -900,15 +1043,37 @@ async function selfTest() {
     url: "https://relay.example", worker: fixture.worker, hostnames: fixture.hostnames, commit: fixture.commit, onMain: true,
     built: fixture.built, health: { before: fixture.commit, after: fixture.commit }, config: fixtureConfig, headersFile: fixture.headers_file,
     assets: [], previous: fixture.previous, api: replayed,
+    commits: commitsNamed(stubRepo(() => true, fixture.headers_file), replayed, fixture.previous, { ...parseBuiltPast(fixture.past_builds), [fixture.commit]: fixture.built }),
   };
   const fixtureItems = judge(fromFixture);
+  const step12 = fixtureItems.find((i) => i.name.startsWith("Every deployment since")).detail;
   const fixtureOk = overall(fixtureItems) === PASS_PARTLY && fixtureItems.filter((i) => i.status === NOT_CHECKED).map((i) => i.name).join() === "Logpush jobs on the account and the zones" &&
-    /same modules and _headers/.test(fixtureItems.find((i) => i.name.startsWith("Every deployment since")).detail);
+    /same modules and _headers \(00000000-0000-4000-8000-000000000008\)/.test(step12) && /build of the commit on main it names \(00000000-0000-4000-8000-000000000012 of d{40}\)/.test(step12);
   if (!fixtureOk) {
     failed++;
     for (const i of fixtureItems.filter((i) => i.status !== PASS)) console.log(`     ${i.status}: ${i.name}: ${i.detail}`);
   }
-  console.log(`${fixtureOk ? "ok  " : "FAIL"} the recorded production answers (scripts/running-check-fixture.json) read and judge as a pass, with only Logpush jobs not checked, and the deployment between two runs is of the previous record's code`);
+  console.log(`${fixtureOk ? "ok  " : "FAIL"} the recorded production answers (scripts/running-check-fixture.json) read and judge as a pass, with only Logpush jobs not checked; of the deployments between two runs, one is of the previous record's code and one is its own commit's build`);
+
+  const unbuilt = overall(judge({ ...fromFixture, commits: commitsNamed(stubRepo(() => true, fixture.headers_file), replayed, fixture.previous, { [fixture.commit]: fixture.built }) })) === COULD_NOT;
+  const offMain = overall(judge({ ...fromFixture, commits: commitsNamed(stubRepo((c) => c === fixture.commit, fixture.headers_file), replayed, fixture.previous, parseBuiltPast(fixture.past_builds)) })) === FAIL;
+  const listed = JSON.stringify(await pastCommits(replayClient(fixture), { account: fixture.account, worker: fixture.worker, previous: fixture.previous })) === JSON.stringify(["d".repeat(40), "b".repeat(40)]);
+  let unlisted = false;
+  try {
+    const { [`/accounts/${fixture.account}/workers/scripts/${fixture.worker}/versions/00000000-0000-4000-8000-000000000012`]: _, ...rest } = fixture.get;
+    await pastCommits(replayClient({ ...fixture, get: rest }), { account: fixture.account, worker: fixture.worker, previous: fixture.previous });
+  } catch (e) {
+    unlisted = e instanceof CouldNotCheck;
+  }
+  for (const [ok, what] of [
+    [unbuilt, "with that commit not built, the same answers say \"could not check\""],
+    [offMain, "with that commit not on main, the same answers fail"],
+    [listed, "--past-commits lists the commits of the versions deployed since the previous record, newest first, without the current version's or the previous record's"],
+    [unlisted, "--past-commits stops, not skips, when a version's RELAY_COMMIT cannot be read"],
+  ]) {
+    if (!ok) failed++;
+    console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
+  }
 
   const js = "var x = 1;\nexport default { fetch() { return new Response(\"é\") } };\n";
   const multipart = `--B\r\nContent-Disposition: form-data; name="index.js"; filename="index.js"\r\nContent-Type: application/javascript+module\r\n\r\n${js}\r\n--B--\r\n`;

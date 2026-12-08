@@ -1,9 +1,9 @@
 // v2 section 7: Analytics Engine. One data point per request and per event, never an identifier,
 // the daily Matchmaker summary, and a failed write that costs no request. Error words and client
-// words (PV65).
+// words (PV64).
 import { SELF, createScheduledController, env, runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clientWord } from "../../src/analytics";
+import { clientWord, errorWord } from "../../src/analytics";
 import worker from "../../src/index";
 import { PublicLog, utcDay } from "../../src/log";
 import { Matchmaker } from "../../src/matchmaker";
@@ -92,7 +92,7 @@ describe("request data points", () => {
   });
 });
 
-describe("error words (PV65)", () => {
+describe("error words (PV64)", () => {
   const fakeAssets = (response: () => Response) => ({ fetch: async () => response() }) as unknown as Fetcher;
   const pageWords = async (response: () => Response) => {
     const spy = record();
@@ -123,6 +123,10 @@ describe("error words (PV65)", () => {
     expect(await pageWords(() => new Response("Forbidden", { status: 403, headers: { "Content-Type": "text/plain" } }))).toEqual([["4xx", "other"]]);
   });
 
+  it("keep the referee's refusal codes and the Contacts codes, which arrived after them", () => {
+    for (const code of ["illegal_move", "wrong_result", "wrong_hash", "contact_already_offered"]) expect(errorWord(code)).toBe(code);
+  });
+
   it("are - for a request that isn't refused", async () => {
     expect(await pageWords(() => new Response("ok", { headers: { "Content-Type": "text/plain" } }))).toEqual([["2xx", "-"]]);
   });
@@ -137,7 +141,7 @@ describe("error words (PV65)", () => {
   });
 });
 
-describe("refusal points (PV65)", () => {
+describe("refusal points (PV64)", () => {
   it("count each Game a v2 or v3 sync answers ok:false, by its code and client word only", async () => {
     const game = await start2();
     const missing = "0".repeat(64);
@@ -185,7 +189,7 @@ describe("refusal points (PV65)", () => {
     const res = await SELF.fetch(`${ORIGIN}/v2/games/${game.gameId}/live`, {
       headers: { Upgrade: "websocket", Authorization: `Bearer ${game.white}`, "User-Agent": "okhttp/5.3.2" },
     });
-    expect(await frameRefusal(res, spy)).toEqual([{ blobs: ["v2", "live", "frame", "bad_request", "chess-pre-0.7.5"], doubles: [1], indexes: ["refusal"] }]);
+    expect(await frameRefusal(res, spy)).toEqual([{ blobs: ["v2", "live", "frame", "bad_request", "chess-unversioned"], doubles: [1], indexes: ["refusal"] }]);
   });
 
   it("count a v3 live socket's error frame", async () => {
@@ -200,14 +204,14 @@ describe("refusal points (PV65)", () => {
   });
 });
 
-describe("client words (PV65)", () => {
+describe("client words (PV64)", () => {
   it.each([
     ["Chess/0.7.5", "chess-0.7.5"],
     ["Chess/0.7.5 okhttp/5.3.2", "chess-0.7.5"],
     ["Chess/0.7.5 <script>alert(1)</script>", "chess-0.7.5"],
     ["Chess/12.0.103", "chess-12.0.103"],
     ["Chess/007.0.0", "chess-7.0.0"],
-    ["okhttp/5.3.2", "chess-pre-0.7.5"],
+    ["okhttp/5.3.2", "chess-unversioned"],
     ["Chess/1.2.3.4", "other"],
     ["Chess/9999.0.0", "other"],
     ["Chess/0.7.5-evil", "other"],
@@ -231,7 +235,7 @@ describe("client words (PV65)", () => {
     await call("GET", "/health", { headers: { "User-Agent": "okhttp/5.3.2" } });
     await call("GET", "/health", { headers: { "User-Agent": "Mozilla/5.0" } });
     await call("GET", "/v3/log", { headers: { "User-Agent": "Chess/0.8.0" } });
-    expect(requestPoints(spy).map((p) => p.blobs![4])).toEqual(["chess-0.8.0", "chess-pre-0.7.5", "other", "chess-0.8.0"]);
+    expect(requestPoints(spy).map((p) => p.blobs![4])).toEqual(["chess-0.8.0", "chess-unversioned", "other", "chess-0.8.0"]);
   });
 });
 

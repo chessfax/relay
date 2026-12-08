@@ -1,5 +1,7 @@
-// The page's own chess rules: the Relay knows no chess (ADR 0002), so the page replays each Log
-// Entry's UCI Moves itself. A square is rank * 8 + file (a1 = 0, h8 = 63); a piece is one letter,
+// SPDX-License-Identifier: MIT
+// The chess rules of ChessFax in JavaScript (rules/README.md): legal Moves, SAN, the Position key the
+// digest is taken of, the Result rules and the time rule of vectors/README.md. The Relay's referee and
+// its page both run this file. A square is rank * 8 + file (a1 = 0, h8 = 63); a piece is one letter,
 // upper case for White ("PNBRQK"), lower case for Black.
 
 const KNIGHT = [[1, 2], [2, 1], [-1, 2], [-2, 1], [1, -2], [2, -1], [-1, -2], [-2, -1]];
@@ -179,15 +181,11 @@ function san(pos, move, legal, after) {
 /** [pos]'s en passant square if a pawn can take there, else -1. */
 const playableEp = (pos) => (pos.ep >= 0 && legalMoves(pos).some((m) => m.to === pos.ep && kind(pos.board[m.from]) === "P") ? pos.ep : -1);
 
-/** The key that repeats when a Position repeats: pieces, side to move, castling rights, a playable en passant. */
-function repetitionKey(pos) {
-  return pos.board.map((p) => p || ".").join("") + (pos.white ? "w" : "b") + pos.castling + playableEp(pos);
-}
-
 /**
  * A Position as the first four fields of its FEN (placement, side to move, castling, en passant), with
  * the en passant square only when a pawn can take there: the same Position reached by any Move order
- * gives the same key. Opening names are looked up by it (decision log PV61).
+ * gives the same key. Opening names are looked up by it (decision log PV61); a Position repeats
+ * when it repeats, and the digest is its SHA-256 (protocol.md).
  */
 export function positionKey(pos) {
   const ranks = [];
@@ -228,12 +226,20 @@ function insufficient(board) {
 }
 
 /** How [pos] stands after a Move: "checkmate", "stalemate", "insufficient", "repetition", "fifty-move" or null. */
-function endOf(pos, repeated) {
+export function endOf(pos, repeated) {
   if (!legalMoves(pos).length) return inCheck(pos) ? "checkmate" : "stalemate";
   if (insufficient(pos.board)) return "insufficient";
   if (repeated) return "repetition";
   if (pos.halfmove >= 100) return "fifty-move";
   return null;
+}
+
+/** The Result, as on the wire, when the side to move in [pos] runs out of time: a lone king can only draw. */
+export function timeResult(pos) {
+  const winner = pos.white ? "b" : "w";
+  const left = pos.board.filter((p) => p && (isWhite(p) ? "w" : "b") === winner);
+  if (left.length === 1) return "1/2-1/2";
+  return pos.white ? "0-1" : "1-0";
 }
 
 /**
@@ -245,7 +251,7 @@ function endOf(pos, repeated) {
  */
 export function replay(uci, start = startPosition()) {
   let pos = start;
-  const seen = new Map([[repetitionKey(pos), 1]]);
+  const seen = new Map([[positionKey(pos), 1]]);
   let end = endOf(pos, false);
   const plies = [{ pos, from: -1, to: -1, san: "", captured: "", end }];
   let error = null;
@@ -260,7 +266,7 @@ export function replay(uci, start = startPosition()) {
     }
     const next = playMove(pos, move);
     pos = next.pos;
-    const key = repetitionKey(pos);
+    const key = positionKey(pos);
     seen.set(key, (seen.get(key) ?? 0) + 1);
     end = endOf(pos, seen.get(key) >= 3);
     plies.push({ pos, from: move.from, to: move.to, san: san(plies.at(-1).pos, move, legal, pos), captured: next.captured, end });

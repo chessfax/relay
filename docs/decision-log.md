@@ -733,16 +733,142 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
     for Move with at least two published sources cited in the entry. Labels name only the
     historical players, never the Log's: a Log Entry still carries no name (ADR 0002, ADR 0005).
   - Not yet: a label for a Game that follows a famous score for some Moves and then leaves it. To be
-    designed; `famousOf` finds a score by its Moves so that reading can be added.
+    designed; `famousOf` finds a score by its Moves so that reading can be added. (PV63.)
+
+
+## Famous Games followed (2026-12-08)
+- PV63 RULING (owner, 2026-12-08; tried on staging, then confirmed with the 10-Move floor and the
+  gold shading): a Log Entry that follows a famous Game for a while and then leaves it says so.
+  Every famous Game opens with a well-known line, so sharing its opening is no claim at all.
+  - A famous Game leaves the opening list at its first Position the list does not name
+    (`famousLeaves`). A Log Entry follows it when, ply by ply, every Position is the famous score's
+    Position at the same ply, from a ply no later than that exit (so a Game that reached the
+    theory by another Move order, a transposition, still follows), to a depth at least
+    `FOLLOW_PAST` = 4 plies (2 Moves) past that exit, and at least `FOLLOW_FLOOR` = 20 plies (10
+    Moves) in all (owner, 2026-12-08). Without the floor, Lasker–Bauer and Ed. Lasker–Thomas, which
+    leave the list at ply 3, were "followed" by any Game playing 1.f4 d5 2.e3 Nf6 3.b3 e6 4.Bb2, an
+    ordinary start; matching a famous score Move for Move to move 10 is roughly one in millions per
+    Game, so the label now means a deliberate replay or deep book. The floor changes nothing for
+    Fischer–Spassky game 6, still in the list until ply 23. Opening theory alone never follows anything,
+    and while the list cannot be read nothing does. An entry that replays the score whole and ends
+    the same way keeps its famous label (PV61) instead.
+  - When two famous Games qualify, the deeper match wins, then the older Game.
+  - Shading: a famous Game's row and caption are gold (`--famous`), bright with a bar and a faint
+    tint for a whole replay (PV61), muted with a fainter bar for a follow. Green and red keep their
+    meanings (verified, failed), so gold cannot be read as either.
+  - Wording: "Follows the Opera Game to 12…Rd8", naming the last shared Move with its number
+    ("8.Nh4" for White, "12…Rd8" for Black); a Game with no name is named by its players ("Follows
+    Lasker–Bauer to 38.Qxd3"); an entry that played the whole score and then went on or ended
+    another way reads "Follows Lasker–Bauer to its last Move". It replaces the opening name in the
+    list of Games and heads the replay's captions; the opening name stays in the first caption. The
+    first Move off the score carries a mark in the replay's Moves and the caption "Leaves the Opera
+    Game here".
+  - Search: three letters or more of a famous Game's name or players ("Immortal", "opera",
+    "Fischer"), read without case or accents, list the entries that replay or follow it, under
+    "Famous Game", before any Log code starting the same way.
+
+## Staging visible only to the owner (2026-12-08)
+- PV62 RULING (owner, 2026-12-08; AMENDS PV58): staging.chessfax.com is behind a Cloudflare Access
+  self-hosted application. Its policies: the owner's address (one-time PIN), and one service token
+  for machines (Service Auth). chessfax-staging's workers.dev address is turned off, since it would
+  bypass Access. Scripts, the relay workflow and the Tool's debug builds send the token's two
+  headers to staging.chessfax.com only, read from the environment or a local Gradle property; never
+  from a committed file, never to production, never in a release build. Why Access and not a
+  tailnet: the Light Phone III cannot join one, and a Worker is not a host Tailscale can front. The
+  page's sample switch now shows on staging.chessfax.com (it keyed on the workers.dev hostname).
+## The referee (plan 2 phase A, coordinator defaults, 2026-12-08; owner may override)
+- PV67 RULING (coordinator default under the owner's "get plan 2 to done without waiting on me",
+  2026-12-08; AMENDS ADR 0002; protocol v3.1): the Relay judges every append before it stores it,
+  by calling the rules module of the Game's kind (`src/rules/`); it holds no rules of its own. The
+  chess module is the page's `public/chess.js`, held to `protocol/vectors` by
+  `scripts/rules-conformance.mjs`, stepped from a state stored with the Game (the first four canonical
+  FEN fields, the halfmove clock, the repetition keys since the last pawn Move or capture). It checks a
+  Move's legality, its `end` and `result`, a `timeResult`'s `result` (the time rule), and every
+  entry's `hash`. Rulings within it:
+  1. A refused entry is not stored, the mover's clock keeps running, and the client gets `422`
+     `illegal_move`, `wrong_result` (adds `result`) or `wrong_hash` (adds `hash`), in that order, after
+     every 3.0 check. No other penalty in phase A; the conduct count (phase C) will count Games lost
+     on time after a refusal.
+  2. A stated Result the rules disagree with is refused the same way; the Game goes on.
+  3. The `hash` is judged too: a false one freezes the honest phone as "Out of sync", which ends its
+     play as surely as an illegal Move.
+  4. A Game with no state (created before the referee) or a stale one (after a rollback to a Relay
+     without it) is rebuilt from its entries when it has at most 150 Moves; otherwise, or when its
+     stored entries are refused, it is marked not judged and keeps 3.0's checks.
+  5. A module that throws never refuses: the entry gets 3.0's checks, and the next append rebuilds
+     the state (rule 4), so one failure does not end judging for the Game. A state rebuilt for an
+     entry that is then refused is kept, so a refused retry does not replay the Game again. Analytics counts `referee_refused:<code>`, `referee_unjudged` and `referee_failed`.
+  6. The SHA-256 of the digest is computed synchronously (`src/rules/sha256.ts`), so no await splits
+     a check from its write.
+  Why: a public protocol invites hand-written clients, and a client that cannot check its Opponent
+  (a fax machine, a gateway) cannot defend itself; the phones' own checks stay as a second line.
+  Measured in workerd (`test/rules/cpu.test.ts`, 2,799 appends of games.json): judging one append
+  takes p50 0.04 ms, p99 0.18 ms, max 0.72 ms of CPU; rebuilding 150 Moves takes about 7 ms, inside
+  Workers Free's 10 ms per request, and runs once per Game at most.
+- PV68 RULING (coordinator, 2026-12-08; AMENDS PV8 and PV36 for the Public Log; protocol v3.1): when
+  a Game closed by time sends its Public Log entry with no `timeResult` stored, a Relay that judges
+  the Game (PV67: a rules state at its latest entry) takes the entry's `result` from the rules
+  module's time rule: the side that did not run out wins, or a draw if that side has only its king.
+  A Game it does not judge keeps the old projection, the side that did not run out wins.
+  Why: the old projection published `1-0` for a Game the rules call a draw (Black out of time
+  against a lone king), and a Public Log entry is permanent. Found while migrating the tests to the
+  referee (relay#31).
+
+## Contacts by Diffie-Hellman (protocol v3.2, coordinator default, 2026-12-08; owner may override)
+- PV70 RULING (coordinator default, 2026-12-08; owner may override; AMENDS PV20 for Contact keys;
+  protocol v3.2): a `contactOffer` may carry `contactKey`, a P-256 public key (65 bytes, 0x04 then X
+  and Y, as 87 canonical unpadded base64url characters), in place of v2's `contact` half; the phones
+  derive the contact secret by ECDH and HKDF-SHA256, so the Relay, which carries and stores only the
+  two public keys, cannot compute it. Rulings within it:
+  1. The Relay checks the key's form only (step 3 of the order of checks, with the body's other
+     format checks): exactly one of `contact` and `contactKey` on a `contactOffer`, neither on any
+     other kind, else `400 bad_request`. No curve arithmetic: the phones check the point.
+  2. One `contactOffer` per Seat per Game whichever field it carries (`409 contact_already_offered`),
+     on every request major that appends to a Game pinned "2.0" or "3.0" (`/v2/` included).
+  3. The Relay forgets a `contactKey` once both Seats have sent a read (events, sync, or their v3
+     forms) whose `since` is at or past the offer, capped at the Game's latest seq; the seq returned
+     in an answer does not count, since that answer can be lost. v2's `contact` keeps PV20's rule.
+     Reads, sync and live pushes carry `contactKey` until then, `contactForgotten: true` after.
+  4. An idempotent re-append compares `contactKey` too; a stored value the Relay has forgotten matches
+     any value of the same field, never the other field.
+  5. Storage: the value stays in the entries' `contact` column, and a new `contact_field` column says
+     which field it is (null on rows from before 3.2: `contact`); each Seat's highest `since` is kept
+     beside `readSeq` as `heldSeq`. Nothing new links the two Seats or later Contact Invites.
+  Why: from what it stores, a Relay that held both v2 halves could compute the secret, and so link a
+  Contact's later invites to the Game it came from; two public keys don't give it. Forgetting on
+  `since` keeps a key until each phone has said it holds it, because a phone that loses the answer
+  carrying the other Seat's key could never get it again. Measured in workerd
+  (`test/v3/contact-key-cpu.test.ts`, 5 runs of 40 samples of 25 appends): one contactOffer append
+  with a `contactKey` inside the Game takes p50 0.04 to 0.08 ms and p99 0.08 to 0.24 ms of wall time
+  (an upper bound on CPU); the form check about 1 microsecond.
+- Coordinator decision 7 (coordinator default, 2026-12-08; owner may override): new requests and
+  fields ship as additive minors of protocol v3 (3.1, 3.2, ...): no new major, no new pin, and no v3.0
+  client breaks. A Relay that serves a minor says so in `/health`'s `protocol`; a client checks it
+  before relying on the addition.
+
+## The rules as a gift (coordinator, owner's yes of 2026-12-08)
+- PV71 RULING (owner's yes, 2026-12-08; AMENDS PV67 on where the chess module lives): the chess
+  rules (`public/chess.js`), their vector runner (`scripts/rules-conformance.mjs`) and the mutation
+  script (`scripts/rules-mutations.mjs`) move to chessfax/protocol under MIT, relicensed by their
+  author, as `rules/chess.js`, `scripts/rules-vectors.mjs` and `scripts/rules-mutations.mjs`. Nothing
+  else moves: the rules file imports nothing, and the referee's state and boundary (`src/rules/`)
+  stay here under AGPL. The referee imports `protocol/rules/chess.js` from the pinned copy; the page
+  serves `public/chess.js`, a byte copy that `scripts/protocol-check.sh` holds equal to it. The rules
+  change only in chessfax/protocol, whose CI holds them to the vectors and to random Games from
+  python-chess (`rules/check-games.mjs`; 200 per change, 20,000 nightly); yarosz/light-chess replays
+  random Games of its Kotlin rules core through the same file.
+  Why: the vectors cover only the Positions someone wrote down, and a bug anywhere else makes the
+  referee refuse an honest Move; one MIT file lets any client writer run the same rules, and lets
+  every rules book test itself against it on fresh Games.
 
 ## Error words and client words in the counts (owner, 2026-12-08)
-- PV65 RULING (owner, 2026-12-08): a request point gains two blobs after its status class, never
+- PV64 RULING (owner, 2026-12-08): a request point gains two blobs after its status class, never
   before it, so the counts written since launch in the dataset `chessfax` keep their columns: blob4,
   the error word (the `error.code` of a refused request's JSON body when the protocol lists that
   code, `other` for any other code, a body that is not JSON or a failure inside the Relay, `-` below
   400), and blob5, the client word (`chess-<x.y.z>` when `User-Agent` starts with `Chess/` and three
-  numbers of up to three digits each, followed by a space or nothing; `chess-pre-0.7.5` when it starts
-  with `okhttp/`, the Tool's own User-Agent up to 0.7.4; `other` for anything else, none, or more
+  numbers of up to three digits each, followed by a space or nothing; `chess-unversioned` when it
+  starts with `okhttp/`, the Tool's own User-Agent until it names its version (0.7.6 and earlier); `other` for anything else, none, or more
   than 256 characters). A refusal point (index `refusal`) counts what a request's status cannot
   show, a sync answer's `ok:false` Game (`game`) and a live socket's error frame (`frame`), in the
   same columns. Both words come from closed sets in src/analytics.ts: never an error message, a Game,

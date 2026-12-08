@@ -75,13 +75,14 @@
     { "name": "LOG_WIDE_LIMITER", "namespace_id": "1008", "simple": { "limit": 300, "period": 60 } }
   ],
   "env": {
-    // `wrangler deploy --env staging`: a second Worker, chessfax-staging, at its workers.dev
-    // address and at https://staging.chessfax.com, a custom domain bound in the dashboard (no routes
-    // here, like production; decision log PV58), with its own Durable Objects and limiter counts. Bindings are not
-    // inherited by an environment, so every one is repeated here.
+    // `wrangler deploy --env staging`: a second Worker, chessfax-staging, at
+    // https://staging.chessfax.com, a custom domain bound in the dashboard (no routes here, like
+    // production; decision log PV58), with its own Durable Objects and limiter counts. Cloudflare
+    // Access guards that address (README.md "Staging"), so workers_dev is off: a workers.dev address
+    // would bypass Access. Bindings are not inherited by an environment, so every one is repeated here.
     "staging": {
       "name": "chessfax-staging",
-      "workers_dev": true,
+      "workers_dev": false,
       "observability": { "enabled": false },
       "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/health", "/v*"] },
       "durable_objects": {

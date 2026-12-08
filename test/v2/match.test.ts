@@ -3,7 +3,7 @@
 import { runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { newToken, sha256Hex } from "../../src/secrets";
-import { call, freshIp, freshV6, oneWindow } from "../helpers";
+import { call, freshIp, freshV6, oneWindow, positionDigest } from "../helpers";
 import { DAY, append2, events2, matchmaker, resetMatchmaker, tc } from "./helpers";
 
 const enter = (seatSecret: string, timeControl: unknown = tc(3), ip: string = freshV6()) =>
@@ -72,7 +72,7 @@ describe("POST /v2/match", () => {
     const secrets = { [matched.json.side]: { secret: b, v: "2.0" }, [matched.json.side === "white" ? "black" : "white"]: { secret: a, v: "2.3" } };
     for (const [ply, side, uci] of [[1, "white", "e2e4"], [2, "black", "e7e5"]] as const) {
       const { secret, v } = secrets[side]!;
-      const res = await call("POST", `/v2/games/${matched.json.gameId}/events`, { secret, body: { v, seq: ply, ply, kind: "move", uci, hash: "0".repeat(64) } });
+      const res = await call("POST", `/v2/games/${matched.json.gameId}/events`, { secret, body: { v, seq: ply, ply, kind: "move", uci, hash: positionDigest(["e2e4", "e7e5"].slice(0, ply)) } });
       expect(res.status).toBe(201);
       expect(res.json.entry.v).toBe(v);
     }

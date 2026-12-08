@@ -11,7 +11,7 @@ rest are in [yarosz/light-chess](https://github.com/yarosz/light-chess)'s
 
 | File | What it holds |
 |---|---|
-| `protocol.md` | The protocol: v1.0, v2.0, v2.1 and v3.0, their endpoints, errors and the Public Log. |
+| `protocol.md` | The protocol: v1.0, v2.0, v2.1, v3.0, v3.1 and v3.2, their endpoints, errors and the Public Log. |
 | `migration-v3.md` | What the Relay and each client change to move to v3.0, and in what order. |
 | `eff_short_wordlist_1.txt` | The EFF short word list 1 (CC BY 4.0, NOTICE), unchanged: the source of the Log code's words. A client that shows Log codes ships these bytes. |
 | `vectors/digest.json` | FENs, their canonical FEN and the digest two clients compare. |
@@ -20,7 +20,11 @@ rest are in [yarosz/light-chess](https://github.com/yarosz/light-chess)'s
 | `vectors/log-entry.json` | The Public Log's test vector: a Log Entry, its canonical JSON and Entry Hash, two Log Days with their counts, Merkle roots and Fingerprints. |
 | `vectors/requests-v3.json` | Every v3.0 request: method, fixed path, authentication, an example and its answer; cases of behaviour and errors; `/v3/sync`'s per-Game errors; the live socket's `Sec-WebSocket-Protocol` lists, valid, invalid and refused; the page's own URLs. A client's tests check each request it sends against it. |
 | `vectors/match-v2.1.json` | v2.1's Switching Time Control in Find an opponent: `waitingTimeControls` on a waiting answer and its offer order (a 59- and a 61-minute pair), `POST /v2/match/switch`'s answers, its refusal `no_ticket_waiting`, and two switches racing for one Ticket, as cases to replay from an empty Matchmaker. |
+| `vectors/referee-v3.1.json` | v3.1's referee: Games from the start Position as their stored entries, one more append, and the Relay's answer: stored, or `422 illegal_move`, `wrong_result` or `wrong_hash` with what it adds. Written by `scripts/referee-vectors.py`; a Relay's tests replay every case through its append path. |
+| `vectors/contacts-v3.2.json` | v3.2's Contacts: three pairs of P-256 key pairs with each Seat's `contactKey`, the ECDH output, the HKDF `info`, the contact secret and the first three Contact Invite ids; and `contactKey` values with what the Relay's form check and a phone's check do with each. Written by `scripts/contact-vectors.mjs`. |
 | `vectors/log-code.json` | Log codes: Game ids, the numbers on the way, the word indices and the three words, and the edge cases. |
+| `rules/chess.js` | The rules of `vectors/README.md` in JavaScript, with the time rule: the Relay's referee and its page run it, and a client may too. [`rules/README.md`](rules/README.md) says how. |
+| `rules/check-games.mjs` | Replays random Games written by another rules book through `chess.js` and stops at the first disagreement. |
 | `limits.json` | The largest WebSocket message and the presence timeout. |
 | `commons.json` | The Commons' address, the one clients ship. |
 
@@ -62,10 +66,23 @@ than empty; only a later Ticket may switch, and the Ticket it joins keeps its ow
 refused switch leaves the Ticket waiting), that each error
 agrees with the Errors table, and that the Endpoints table lists `POST /v2/match/switch`.
 
+For `vectors/referee-v3.1.json` it checks, with no chess of its own: the `seq`, `ply` and side of
+every entry; that each answer is a stored entry or one of the three 422 refusals of the Errors table,
+with exactly the fields that refusal adds; that "What the referee checks" lists the refusals in the
+order the Relay applies them; that every non-Move entry states the digest of the Move before it; and
+that every Move of a case that follows a Game of `vectors/games.json` states that Game's digest.
+
 It then breaks the vectors and the prose on purpose and fails if any break goes unnoticed.
 
+`node scripts/rules-vectors.mjs` holds `rules/chess.js` to the rules vectors.
+`python3 scripts/random-games.py --seed <s> --games <n> | node rules/check-games.mjs` plays random Games
+with python-chess and replays them through `rules/chess.js` (`rules/README.md` "Random Games"); CI runs
+200 on every change and the `random-games` workflow 20,000 each night.
+
 `scripts/cross-check.py` checks the rules vectors against python-chess and the published perft counts
-(`vectors/README.md`).
+(`vectors/README.md`). `scripts/referee-vectors.py` writes `vectors/referee-v3.1.json` from the same
+rules (`scripts/readme_rules.py`) and the Games of `vectors/games.json`, and fails when a chosen input
+does not show what its name says; `--check`, run by CI, fails when the file is not what it writes.
 
 ## History
 
@@ -75,4 +92,5 @@ repository is in light-chess.
 
 ## Licence
 
-MIT (LICENSE), except the word list (CC BY 4.0). See NOTICE.
+MIT (LICENSE), except the word list (CC BY 4.0). `rules/chess.js` came from chessfax/relay, where it
+was under AGPL-3.0-or-later; its author relicensed it here under MIT. See NOTICE.

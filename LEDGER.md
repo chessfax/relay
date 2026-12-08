@@ -5,25 +5,67 @@
 - This repository was split from yarosz/light-chess at f981530 (`relay/` with its history), with the
   scripts, workflows, ADRs, rulings and the service's privacy statement moved in. Production runs
   55cff23 from this repository, deployed by hand on 2026-12-06 (README.md "How deploys happen today").
-- `protocol/` is chessfax/protocol v3.0.0 (since #22, 2026-12-08).
+- `protocol/` is chessfax/protocol v3.0.0 (since #22, 2026-12-08); the referee PR moves it to
+  v3.1.0-rc.2, and the Contacts PR (branch `contacts/dh`) to v3.2.0-rc.1.
 - The Public Log's daily witness: the `log-witness` branch here carries the branch of the same name
   from light-chess (every day witnessed there, unchanged) and continues it.
 
-## Error words and client words in the counts, 2026-12-08 (decision log PV65)
+## Error words and client words in the counts, 2026-12-08 (decision log PV64)
 
 Each request point gains blob4, the error word (the protocol's error code, `other` or `-`), and blob5,
-the client word (`chess-<x.y.z>`, `chess-pre-0.7.5` or `other`); refusal points (index `refusal`)
+the client word (`chess-<x.y.z>`, `chess-unversioned` or `other`); refusal points (index `refusal`)
 count a sync answer's `ok:false` Games and live error frames in the same columns. README.md
 "Analytics Engine" has the columns and the query for errors by code by version. docs/privacy.md is
 unchanged. Not deployed; the staging check (a counted error code and a client word in
 `chessfax_staging`) waits on the owner. The Tool sends `Chess/<version>` from its next release
 (yarosz/light-chess, a separate pull request).
 
+## The rules from chessfax/protocol, 2026-12-08 (decision log PV71)
+
+Draft PR. The referee imports `protocol/rules/chess.js` (MIT); `public/chess.js` is its byte copy for
+the page, held equal by `scripts/protocol-check.sh`. The vector runner and the mutation script moved
+to chessfax/protocol, whose CI also replays random Games from python-chess through the rules (200 per
+change, 20,000 nightly). `PROTOCOL_VERSION` is chessfax/protocol v3.2.0-rc.2 (e556c8e), the first
+tag with `rules/`.
+
+## Contacts by Diffie-Hellman, protocol 3.2, 2026-12-08 (PV70)
+
+Draft PR, not deployed. A `contactOffer` may carry `contactKey` (a P-256 public key, form checked
+only) in place of `contact`; reads, sync and live pushes carry it until both Seats' reads' `since`
+pass it, then `contactForgotten`. Storage: `contact` holds either value, the new `contact_field`
+column says which (added to older Games' tables by the Game's constructor), and `heldSeq` in the
+Game's meta keeps each Seat's highest `since`. `/health` says 3.2. Tests: `test/v3/contact-keys.test.ts`
+replays `protocol/vectors/contacts-v3.2.json` on `/v2/` and `/v3/` for pins 2.0 and 3.0. Time per
+append inside the Game (`test/v3/contact-key-cpu.test.ts`): p99 at most 0.24 ms over 5 runs.
+Before production: the privacy statement's text on Contacts (another PR), and the referee's deploy.
+
+## The referee, protocol 3.1, 2026-12-08 (PV67, amends ADR 0002)
+
+Draft PR, not deployed. Every append is judged by the rules module of the Game's kind (`src/rules/`,
+chess = `public/chess.js`) after 3.0's checks: `422 illegal_move`, `wrong_result`, `wrong_hash`. The
+rules state is stored per Game (`rules` table); a Game with none is rebuilt from at most 150 Moves,
+else not judged; a module that throws fails open. CPU in workerd (`test/rules/cpu.test.ts`): p99
+0.18 ms per append, about 7 ms for a 150-Move rebuild. Before production: a staging run with the
+Tool and the sample client, and the coordinator's call on a count-only shadow period (not built).
+
 ## Opening names and famous Games, 2026-12-08 (decision log PV61)
 
 The page names openings from Lichess's chess-openings list (CC0, pinned; `scripts/openings.mjs`),
 looked up by Position, and labels a Log Entry that replays a famous Game whole (`public/famous.json`,
-12 Games, each with two or more sources). Next, to design: "follows the famous Game for N Moves".
+12 Games, each with two or more sources). A Log Entry that follows a famous Game past its opening
+theory and leaves it reads "Follows the Opera Game to 12…Rd8" (PV63: at least 2 Moves
+past the famous Game's exit from the list and 10 Moves in all; famous rows in gold, follows muted). `?sample=follows` shows it.
+
+## Staging behind Cloudflare Access, 2026-12-08 (decision log PV62)
+
+Scripts send an Access service token to staging only
+(`scripts/staging-access.mjs`); `env.staging` has `workers_dev: false`; the sample switch keys on
+staging.chessfax.com. In the account (2026-12-08): the Access application "ChessFax staging" on staging.chessfax.com,
+the policies "chessfax-staging owner" (one-time PIN) and "chessfax-staging machines" (Service Auth),
+and the service token "chessfax-staging-machines" (1 year). With this merged, main
+deploys to staging as it is; before it, a staging deploy had to carry `workers_dev: false` by hand.
+The relay workflow needs the repository secrets `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`
+before a tagged deploy's staging check can pass.
 
 ## Cross-match in Find an opponent, protocol 2.1, 2026-12-07 (ADR 0008)
 
@@ -67,6 +109,15 @@ self-test replays real answers, trimmed and with every id, name and address repl
 (`scripts/running-check-fixture.json`). The workflow has never run on GitHub.
 Not running yet: the owner creates the token and the environment's two secrets; until then each run
 records "not configured" and fails. Workers Builds: the owner's steps are in README.md; not connected.
+
+2026-12-08: the secrets exist and the workflow runs. The first two runs failed step 12 on the
+legitimate deploy of 726a439 (made while the check had no token), and recorded "could not check"
+instead: GitHub runs a `shell: bash` step with `-e`, so the judge step stopped when the checker
+exited 1 and wrote no record. Now the judge step runs with `+e`, and step 12 counts a past version
+as verified when its code equals a clean build of the main commit its `RELAY_COMMIT` names: a new
+`history` job (read-only token) lists those commits, and the `build` job (no secrets) builds up to 6.
+A record carries a verified version only when step 12 passed or was not checked, so a run never
+skips a deployment that an earlier run could not check.
 
 ## Protocol v3, 2026-12-07 and 2026-12-08 (merged, not deployed to production)
 

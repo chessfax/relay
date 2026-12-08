@@ -1,11 +1,12 @@
-// The wire protocol (protocol/protocol.md): constants, shapes, validation and errors. No chess here.
+// The wire protocol (protocol/protocol.md): constants, shapes, validation and errors. No chess here:
+// the referee's rules are in src/rules/.
 // Major 1 is frozen for the phones that speak it; major 2 adds typed Time Controls, losing on time,
 // the Public Log, matchmaking and contacts. Major 3 changes only how requests are shaped (src/majors.ts).
 
 import { PINS, type Dialect } from "./majors";
 
 /** The highest version the Relay speaks. */
-export const PROTOCOL = "3.0";
+export const PROTOCOL = "3.2";
 
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 86_400_000;
@@ -102,7 +103,9 @@ export interface Entry {
   result?: Result;
   /** v2, only on `contactOffer`: the sender's half, until both Seats have read past it. */
   contact?: string;
-  /** v2: set once the Relay has forgotten this entry's `contact`. */
+  /** v3.2, only on `contactOffer` and in place of `contact`: the sender's Contact key, until both Seats' reads' `since` pass it. */
+  contactKey?: string;
+  /** v2: set once the Relay has forgotten this entry's `contact` or `contactKey`. */
   contactForgotten?: true;
   serverTime: number;
 }
@@ -154,7 +157,10 @@ export type ErrorCode =
   | "ticket_matched"
   | "no_ticket_waiting"
   | "matchmaker_full"
-  | "bad_live_ticket";
+  | "bad_live_ticket"
+  | "illegal_move"
+  | "wrong_result"
+  | "wrong_hash";
 
 const STATUS: Record<ErrorCode, number> = {
   bad_request: 400,
@@ -190,6 +196,9 @@ const STATUS: Record<ErrorCode, number> = {
   no_ticket_waiting: 409,
   matchmaker_full: 429,
   bad_live_ticket: 401,
+  illegal_move: 422,
+  wrong_result: 422,
+  wrong_hash: 422,
 };
 
 /** Every error code the protocol names: the closed list an error word is drawn from (src/analytics.ts). */
@@ -259,6 +268,12 @@ const UCI = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 export const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 /** A Durable Object id as the Worker hands it out. */
 export const GAME_ID = /^[0-9a-f]{64}$/;
+/**
+ * A Contact key (v3.2): 65 bytes, 0x04 then X and Y, as 87 unpadded base64url characters in the one
+ * canonical encoding. 0x04 makes the first character "B" and the second's top two bits zero (A to P);
+ * the last character carries 2 bits of padding, which must be zero. Its form only: no curve arithmetic.
+ */
+export const CONTACT_KEY = /^B[A-P][A-Za-z0-9_-]{84}[AEIMQUYcgkosw048]$/;
 
 const isCount = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x >= 0;
 
@@ -341,8 +356,9 @@ export function parseAppend(body: unknown, d: Dialect): Append {
 }
 
 /**
- * The v2 fields of an append: `result` on an ending Move or a `timeResult`, `contact` on a
- * contactOffer. Which Result a `timeResult` may carry depends on who ran out: the Game checks it.
+ * The v2 fields of an append: `result` on an ending Move or a `timeResult`, and on a contactOffer
+ * exactly one of `contact` (v2's half) and `contactKey` (v3.2). Which Result a `timeResult` may carry
+ * depends on who ran out: the Game checks it.
  */
 function parseV2Fields(o: Record<string, unknown>, entry: Append): void {
   if (entry.kind === "move" && entry.end) {
@@ -358,10 +374,18 @@ function parseV2Fields(o: Record<string, unknown>, entry: Append): void {
     bad('Only a "move" with "end" or a "timeResult" carries "result"');
   }
   if (entry.kind === "contactOffer") {
-    if (typeof o.contact !== "string" || !TOKEN.test(o.contact)) bad('A "contactOffer" needs "contact": 43 base64url characters');
-    entry.contact = o.contact as string;
-  } else if (o.contact !== undefined) {
-    bad('Only a "contactOffer" carries "contact"');
+    if ((o.contact === undefined) === (o.contactKey === undefined)) bad('A "contactOffer" carries exactly one of "contact" and "contactKey"');
+    if (o.contactKey !== undefined) {
+      if (typeof o.contactKey !== "string" || !CONTACT_KEY.test(o.contactKey)) {
+        bad('"contactKey" is a P-256 public key, 0x04 then X and Y, as 87 base64url characters');
+      }
+      entry.contactKey = o.contactKey as string;
+    } else {
+      if (typeof o.contact !== "string" || !TOKEN.test(o.contact)) bad('A "contactOffer" needs "contact": 43 base64url characters');
+      entry.contact = o.contact as string;
+    }
+  } else if (o.contact !== undefined || o.contactKey !== undefined) {
+    bad('Only a "contactOffer" carries "contact" or "contactKey"');
   }
 }
 

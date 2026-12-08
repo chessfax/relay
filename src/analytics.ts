@@ -1,10 +1,10 @@
 // Counts written to Workers Analytics Engine (binding ANALYTICS). Every blob here is a fixed word, a
 // route name, a status class, an error word, a client word or a UTC day: never an address, a Seat, a
-// Game, a Ticket, a contact, an error message or a client's own text (decision log PV65).
+// Game, a Ticket, a contact, an error message or a client's own text (decision log PV64).
 // A write that fails is dropped, never surfaced: counting must not cost a phone its request.
 //
 // The columns of each kind of point. A request point and a refusal point share blob1, blob2, blob4
-// and blob5, so one query counts both by error word and client word. Points written before PV65 have
+// and blob5, so one query counts both by error word and client word. Points written before PV64 have
 // only blob1 to blob3; their blob4 and blob5 read as ''.
 //
 // | kind       | index1      | blob1    | blob2 | blob3        | blob4      | blob5       | double1 |
@@ -15,6 +15,7 @@
 // The matchmaker_daily and seat_major points are described on their functions below.
 
 import { ERROR_CODES, type EndReason, type ErrorCode } from "./protocol";
+import type { RefusalCode } from "./rules";
 import type { RouteName } from "./wire";
 
 export type RequestMajor = "v1" | "v2" | "v3" | "-";
@@ -23,10 +24,11 @@ export type RequestMajor = "v1" | "v2" | "v3" | "-";
 export type ErrorWord = ErrorCode | "other" | "-";
 
 /**
- * The client's version from its User-Agent: `chess-<x.y.z>` for Chess for the Light Phone III from 0.7.5
- * on, `chess-pre-0.7.5` for the Tool's earlier releases (okhttp's own User-Agent), `other` for anything else.
+ * The client's version from its User-Agent: `chess-<x.y.z>` for Chess for the Light Phone III once it
+ * names its version, `chess-unversioned` for the releases before that (okhttp's own User-Agent, up to
+ * 0.7.6 at least), `other` for anything else.
  */
-export type ClientWord = `chess-${number}.${number}.${number}` | "chess-pre-0.7.5" | "other";
+export type ClientWord = `chess-${number}.${number}.${number}` | "chess-unversioned" | "other";
 
 /** What a refusal point counts: one Game's `ok:false` in a sync answer, or a live socket's error frame. */
 export type RefusalKind = "game" | "frame";
@@ -46,7 +48,7 @@ export function clientWord(userAgent: string | null): ClientWord {
   if (!userAgent || userAgent.length > MAX_USER_AGENT) return "other";
   const chess = CHESS_UA.exec(userAgent);
   if (chess) return `chess-${Number(chess[1])}.${Number(chess[2])}.${Number(chess[3])}`;
-  return userAgent.startsWith("okhttp/") ? "chess-pre-0.7.5" : "other";
+  return userAgent.startsWith("okhttp/") ? "chess-unversioned" : "other";
 }
 
 export type { RouteName };
@@ -58,7 +60,10 @@ export type AnalyticsEvent =
   | "match_paired"
   | "match_switched"
   | `game_ended:${EndReason}`
-  | "log_day_sealed";
+  | "log_day_sealed"
+  | `referee_refused:${RefusalCode}`
+  | "referee_unjudged"
+  | "referee_failed";
 
 function write(env: Env, point: AnalyticsEngineDataPoint): void {
   try {

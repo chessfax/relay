@@ -59,12 +59,18 @@ of a new Correspondence Game: Share or enter a code, in Play online. It works on
 _Avoid_: game code, link, token
 
 **Contact**:
-Two players who have played once and can play again: a secret only their two phones hold, built from
-two halves passed through a Game. The Relay holds the halves until both phones have read them (at
-most until the Game is deleted), then forgets them. From then on no one else, the Relay included,
-can link a Contact Invite to that Game or tell that the two phones know each other. Its screens are
-parked (decision log PV10).
+Two players who have played once and can play again: a secret only their two phones hold. From
+protocol 3.2 the phones build it by a Diffie-Hellman exchange of two Contact keys passed through a
+Game, so the Relay, which sees only the public keys, can't compute it (decision log PV70). Protocol
+2.0's two halves, which the Relay could combine while it held them, are still accepted and forgotten
+as before. Its screens are parked (decision log PV10).
 _Avoid_: friend list, buddy, follower
+
+**Contact key**:
+A phone's ephemeral P-256 public key for one Contact offer, sent as `contactKey` on a `contactOffer`
+(protocol 3.2). The Relay checks its form only and forgets it once both Seats' reads say, by their
+`since`, that they hold it (at most until the Game is deleted).
+_Avoid_: public key (alone), contact half
 
 **Contact Invite**:
 An invite between the two phones of a Contact, opened at an id both phones derive from the Contact's
@@ -73,9 +79,18 @@ _Avoid_: friend request, challenge
 
 **Relay**:
 The server that keeps each Correspondence Game's Game Events in order and passes them between the
-two phones. It knows nothing about chess: each phone checks every Game Event itself. It decides when
-a Deadline has passed, never a Result (ADR 0006).
+two phones. It holds no chess of its own: each phone checks every Game Event itself, and since
+protocol 3.1 its Referee checks them too. It decides when a Deadline has passed, never a Result (ADR
+0006).
 _Avoid_: server (alone), backend, lobby
+
+**Referee**:
+The Relay's check of every entry appended to a Game, before it stores it (protocol 3.1, PV67): it
+calls the rules module of the Game's kind (`src/rules/`; for chess, `protocol/rules/chess.js`, PV71) and
+refuses an illegal Move, a Result the rules don't give or a wrong digest with a 422. A refused entry
+is not stored and the Game goes on. A Game it cannot judge (too long to rebuild, or a module that
+fails) keeps 3.0's checks.
+_Avoid_: validator, judge, arbiter
 
 **ChessFax**:
 The service's name: the Relay as people see it, at https://chessfax.com, with the Public Log on its
@@ -231,5 +246,8 @@ _Avoid_: ECO (the list's codes, not shown), variation, line
 A historical Game in `public/famous.json`, each score cited from at least two published sources. A
 Log Entry whose Moves are a famous Game's whole score, ended the same way, is labelled with it
 ("The Immortal Game: Anderssen–Kieseritzky, London 1851"). The label names the historical players,
-never the Log's (PV61).
+never the Log's (PV61). A Log Entry **follows** a famous Game when it matches its score, Position by
+Position, at least 2 Moves past where the famous Game leaves the opening list and for at least 10
+Moves in all, and then leaves it
+or ends another way ("Follows the Opera Game to 12…Rd8", PV63).
 _Avoid_: classic game, replay, reenactment

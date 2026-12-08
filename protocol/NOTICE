@@ -7,5 +7,10 @@ Log codes: eff_short_wordlist_1.txt is the EFF short word list 1 (https://www.ef
 Electronic Frontier Foundation, under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/,
 https://www.eff.org/copyright). It is unchanged.
 
+Rules: rules/chess.js began in https://github.com/chessfax/relay (public/chess.js, under
+AGPL-3.0-or-later; before that in https://github.com/yarosz/light-chess, relay/public/chess.js, under
+GPL-3.0-or-later), with scripts/rules-vectors.mjs (there scripts/rules-conformance.mjs) and
+scripts/rules-mutations.mjs. Their author, who holds the copyright, relicensed them here under MIT.
+
 History: these files began in https://github.com/yarosz/light-chess (protocol/ and
 docs/protocol.md, under GPL-3.0-or-later), by the same author, who relicensed them here under MIT.
