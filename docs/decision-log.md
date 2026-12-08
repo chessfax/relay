@@ -734,3 +734,13 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
     historical players, never the Log's: a Log Entry still carries no name (ADR 0002, ADR 0005).
   - Not yet: a label for a Game that follows a famous score for some Moves and then leaves it. To be
     designed; `famousOf` finds a score by its Moves so that reading can be added.
+
+## Staging visible only to the owner (2026-12-08)
+- PV62 RULING (owner, 2026-12-08; AMENDS PV58): staging.chessfax.com is behind a Cloudflare Access
+  self-hosted application. Its policies: the owner's address (one-time PIN), and one service token
+  for machines (Service Auth). chessfax-staging's workers.dev address is turned off, since it would
+  bypass Access. Scripts, the relay workflow and the Tool's debug builds send the token's two
+  headers to staging.chessfax.com only, read from the environment or a local Gradle property; never
+  from a committed file, never to production, never in a release build. Why Access and not a
+  tailnet: the Light Phone III cannot join one, and a Worker is not a host Tailscale can front. The
+  page's sample switch now shows on staging.chessfax.com (it keyed on the workers.dev hostname).

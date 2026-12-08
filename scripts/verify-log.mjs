@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { stagingFetch } from "./staging-access.mjs";
 import { EMPTY_ROOT, merkleRoot } from "../public/merkle.js";
 
 const ZERO = "0".repeat(64);
@@ -66,7 +67,7 @@ export async function checkDay(served, expectedPrev) {
 }
 
 async function getJson(url) {
-  const response = await fetch(url, { headers: { Accept: "application/json" } });
+  const response = await stagingFetch(url, { headers: { Accept: "application/json" } });
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
   return response.json();
 }
