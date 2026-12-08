@@ -795,8 +795,9 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   4. A Game with no state (created before the referee) or a stale one (after a rollback to a Relay
      without it) is rebuilt from its entries when it has at most 150 Moves; otherwise, or when its
      stored entries are refused, it is marked not judged and keeps 3.0's checks.
-  5. A module that throws never refuses: the entry gets 3.0's checks and the Game is marked not
-     judged. Analytics counts `referee_refused:<code>`, `referee_unjudged` and `referee_failed`.
+  5. A module that throws never refuses: the entry gets 3.0's checks, and the next append rebuilds
+     the state (rule 4), so one failure does not end judging for the Game. A state rebuilt for an
+     entry that is then refused is kept, so a refused retry does not replay the Game again. Analytics counts `referee_refused:<code>`, `referee_unjudged` and `referee_failed`.
   6. The SHA-256 of the digest is computed synchronously (`src/rules/sha256.ts`), so no await splits
      a check from its write.
   Why: a public protocol invites hand-written clients, and a client that cannot check its Opponent

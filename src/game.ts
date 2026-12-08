@@ -124,6 +124,8 @@ interface SocketAttachment {
  * created before the referee) or a stale one (left behind by a rollback to a Relay without it).
  */
 const REBUILD_MAX_PLY = 150;
+/** The seq of a rules row the next append must rebuild (no entry has it). */
+const STALE_SEQ = -1;
 
 /** The `rules` row: the Game's kind, the seq its state follows, and the state; null when not judged. */
 interface RulesRow {
@@ -244,10 +246,13 @@ export class CorrespondenceGame extends DurableObject<Env> {
 
   /**
    * The referee (protocol.md "v3.1"): [e] judged by the rules module of the Game's kind. A refusal, or
-   * the `rules` row to store with the entry. A Game with no state, or a stale one, gets one rebuilt from
-   * its stored entries when it has at most REBUILD_MAX_PLY Moves; otherwise, or when the stored entries
-   * themselves are refused, it is marked not judged (state null) and keeps 3.0's checks. A module that
-   * throws is not allowed to refuse: the entry gets 3.0's checks.
+   * the `rules` row to store with the entry. Only a row at the Game's latest seq is trusted: its state,
+   * or null for a Game marked not judged. Any other (no row: a Game from before the referee; a stale
+   * one: after a rollback, or after the module failed) is rebuilt from the stored entries when the Game
+   * has at most REBUILD_MAX_PLY Moves; otherwise, or when the stored entries themselves are refused,
+   * the Game is marked not judged and keeps 3.0's checks. A state rebuilt for an entry that is then
+   * refused is kept, so a retry does not replay the Game again. A module that throws is not allowed to
+   * refuse: the entry gets 3.0's checks, and the row is left stale so the next append rebuilds.
    */
   private judge(meta: Meta, side: Side, e: Append): { refused: Reply } | { row: RulesRow } {
     const stored = this.readRules();
@@ -255,13 +260,15 @@ export class CorrespondenceGame extends DurableObject<Env> {
     try {
       if (!isGameKind(kind)) throw new Error(`no rules module for ${kind}`);
       const module = RULES[kind];
-      let state = stored?.seq === meta.latestSeq || stored?.state === null ? stored.state : this.rebuild(meta, module);
+      const current = stored !== null && stored.seq === meta.latestSeq;
+      let state = current ? stored.state : this.rebuild(meta, module);
       if (state === null) {
-        if (stored?.state !== null) recordEvent(this.env, "referee_unjudged");
+        if (!current) recordEvent(this.env, "referee_unjudged");
         return { row: { kind, seq: e.seq, state: null } };
       }
       const verdict = module.judge(state, judgedOf(e, side));
       if (!verdict.ok) {
+        if (!current) this.writeRules({ kind, seq: meta.latestSeq, state });
         recordEvent(this.env, `referee_refused:${verdict.code}`);
         return { refused: fail(verdict.code, REFUSALS[verdict.code], verdict.extra) };
       }
@@ -269,7 +276,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
       return { row: { kind, seq: e.seq, state } };
     } catch {
       recordEvent(this.env, "referee_failed");
-      return { row: { kind, seq: e.seq, state: null } };
+      return { row: { kind, seq: STALE_SEQ, state: null } };
     }
   }
 

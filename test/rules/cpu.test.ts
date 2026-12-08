@@ -65,6 +65,6 @@ describe("the referee's CPU", () => {
     runs.sort((a, b) => a - b);
     const report = { median: round(quantile(runs, 0.5)), max: round(runs.at(-1)!) };
     console.warn(`referee CPU to rebuild 150 Moves (ms): ${JSON.stringify(report)}`);
-    expect(report.median).toBeLessThan(40);
+    expect(report.median).toBeLessThan(20);
   });
 });

@@ -133,6 +133,7 @@ describe("Games the referee did not see from the start", () => {
     await sql(game.gameId, (s) => s.exec("DROP TABLE rules"));
     const res = await send(game, { side: "white", seq: 11, ply: 11, kind: "move", uci: "a1a8", hash: "0".repeat(64) });
     expect(res.json.error.code).toBe("illegal_move");
+    expect(await rulesRow(game.gameId), "the refusal keeps the state it rebuilt").toMatchObject({ seq: 10 });
     await play(game, moveEntries(long.moves.slice(0, 11), long.digests).slice(10));
     expect((await rulesRow(game.gameId))?.seq).toBe(11);
   });
@@ -173,7 +174,16 @@ describe("Games the referee did not see from the start", () => {
     await sql(game.gameId, (s) => s.exec("UPDATE rules SET state = '{'"));
     expect((await send(game, { side: "white", seq: 1, ply: 1, kind: "move", uci: "e2e5", hash: "0".repeat(64) })).status).toBe(201);
     expect(spy.mock.calls.map(([p]) => p!.blobs)).toContainEqual(["referee_failed"]);
-    expect(await rulesRow(game.gameId)).toEqual({ seq: 1, state: null });
+    expect(await rulesRow(game.gameId), "left stale, not marked not judged").toEqual({ seq: -1, state: null });
     spy.mockRestore();
+    // The stored e2e5 is illegal, so the rebuild marks the Game not judged; a Game whose stored
+    // entries are legal is judged again from its next append:
+    const next = await startGame("3.0");
+    const [e4, e5] = moveEntries(["e2e4", "e7e5"], games.find((g) => g.moves[0] === "e2e4" && g.moves[1] === "e7e5" && !g.start)!.digests);
+    await play(next, [e4!]);
+    await sql(next.gameId, (s) => s.exec("UPDATE rules SET state = '{'"));
+    expect((await send(next, e5!)).status).toBe(201);
+    expect(await rulesRow(next.gameId)).toEqual({ seq: -1, state: null });
+    expect((await send(next, { side: "white", seq: 3, ply: 3, kind: "move", uci: "a1a8", hash: "0".repeat(64) })).json.error.code).toBe("illegal_move");
   });
 });
