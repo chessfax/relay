@@ -1,7 +1,8 @@
 {
-  "about": "Protocol v2.1, Switching Time Control in Find an opponent (protocol.md \"Switching Time Control (v2.1)\"). Each case starts from an empty Matchmaker, opens the Tickets in before with POST /v2/match in that order, sends request, and expects response; then each read in after (GET /v2/match) gets its answer. A Ticket is named by a letter that stands for its own seat secret: \"<A>\" in a body is A's 43-character secret, and bearer A is Authorization: Bearer <A>. The values of the keys in anyValue are examples (times, Game ids and the random side); a check compares that they are present and of the same type. Where two answers name sameGame, they hand over the same Game. A race sends its requests together: exactly one of them gets winner, the other loser.",
+  "about": "Protocol v2.1, Switching Time Control in Find an opponent (protocol.md \"Switching Time Control (v2.1)\"). Each case starts from an empty Matchmaker, opens the Tickets in before with POST /v2/match in that order, each at the minute in its openedAtMinute or, without one, 120 minutes after the one before (the first at minute 0), sends request (a POST /v2/match in request opens its Ticket 120 minutes after the last of before), and expects response; then each read in after (GET /v2/match) gets its answer. A Ticket is named by a letter that stands for its own seat secret: \"<A>\" in a body is A's 43-character secret, and bearer A is Authorization: Bearer <A>. The values of the keys in anyValue are examples (times, Game ids and the random side); a check compares that they are present and of the same type. Where two answers name sameGame, they hand over the same Game. A race sends its requests together: exactly one of them gets winner, the other loser.",
   "version": "2.1",
   "field": "waitingTimeControls",
+  "similarWaitMs": 3600000,
   "refusal": { "status": 409, "code": "no_ticket_waiting" },
   "switch": { "method": "POST", "path": "/v2/match/switch", "auth": "the Ticket's seat secret (bearer)", "rateLimited": false },
   "anyValue": ["ticketExpiresAt", "gameId", "side", "startedAt", "serverTime", "message"],
@@ -16,7 +17,7 @@
     },
     {
       "name": "waiting_with_others_elsewhere",
-      "says": "Each other Time Control with a waiting Ticket, sorted by days, not in the order the Tickets came in.",
+      "says": "Each other Time Control with a waiting Ticket, in offer order: B at 7 days has waited two hours longer than C at 1 day, so 7 days comes first although 1 day is nearer A's 3 days.",
       "before": [
         { "ticket": "B", "timeControl": { "kind": "correspondence", "days": 7 } },
         { "ticket": "C", "timeControl": { "kind": "correspondence", "days": 1 } }
@@ -27,7 +28,43 @@
         "body": {
           "status": "waiting",
           "ticketExpiresAt": 1790604800000,
-          "waitingTimeControls": [{ "kind": "correspondence", "days": 1 }, { "kind": "correspondence", "days": 7 }]
+          "waitingTimeControls": [{ "kind": "correspondence", "days": 7 }, { "kind": "correspondence", "days": 1 }]
+        }
+      },
+      "after": []
+    },
+    {
+      "name": "offer_order_similar_wait_nearest_first",
+      "says": "B at 1 day and C at 3 days were opened 59 minutes apart, within SIMILAR_WAIT_MS of each other: a similar wait, so A at 7 days gets the nearer days first, 3 before 1, although B has waited longer.",
+      "before": [
+        { "ticket": "B", "timeControl": { "kind": "correspondence", "days": 1 }, "openedAtMinute": 0 },
+        { "ticket": "C", "timeControl": { "kind": "correspondence", "days": 3 }, "openedAtMinute": 59 }
+      ],
+      "request": { "method": "POST", "path": "/v2/match", "bearer": null, "body": { "v": "2.0", "timeControl": { "kind": "correspondence", "days": 7 }, "seatSecret": "<A>" } },
+      "response": {
+        "status": 200,
+        "body": {
+          "status": "waiting",
+          "ticketExpiresAt": 1790604800000,
+          "waitingTimeControls": [{ "kind": "correspondence", "days": 3 }, { "kind": "correspondence", "days": 1 }]
+        }
+      },
+      "after": []
+    },
+    {
+      "name": "offer_order_longer_wait_first",
+      "says": "As offer_order_similar_wait_nearest_first, but C was opened 61 minutes after B: more than SIMILAR_WAIT_MS, so B's 1 day, the longest wait, comes first.",
+      "before": [
+        { "ticket": "B", "timeControl": { "kind": "correspondence", "days": 1 }, "openedAtMinute": 0 },
+        { "ticket": "C", "timeControl": { "kind": "correspondence", "days": 3 }, "openedAtMinute": 61 }
+      ],
+      "request": { "method": "POST", "path": "/v2/match", "bearer": null, "body": { "v": "2.0", "timeControl": { "kind": "correspondence", "days": 7 }, "seatSecret": "<A>" } },
+      "response": {
+        "status": 200,
+        "body": {
+          "status": "waiting",
+          "ticketExpiresAt": 1790604800000,
+          "waitingTimeControls": [{ "kind": "correspondence", "days": 1 }, { "kind": "correspondence", "days": 3 }]
         }
       },
       "after": []

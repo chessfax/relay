@@ -5,7 +5,9 @@
 // From protocol 2.1 (ADR 0008) a waiting answer lists the other Time Controls at which a Ticket
 // opened before the caller's waits, and a Ticket may switch to one of them: it joins the oldest
 // Ticket there, which keeps the Time Control it asked for. Only Tickets opened earlier are listed or
-// joined, so only the arriving player is offered a switch.
+// joined, so only the arriving player is offered a switch. The list is in offer order (owner,
+// 2026-12-08; offerOrder below): the longest wait first, then the nearest days when two have waited
+// a similar time.
 //
 // It also counts Tickets per source for the daily summary. A source is the client key from
 // src/address-key.ts, an HMAC of the client's grouped address under a key that is never stored, so
@@ -35,6 +37,27 @@ export interface MatchmakerDay {
   tickets: number;
   sources: number;
   topShare: number;
+}
+
+/** Two Time Controls whose oldest Tickets were opened this close count as a similar wait (2.1). */
+export const SIMILAR_WAIT_MS = 3_600_000;
+
+/**
+ * [waiting] in offer order for a caller at [own] days (protocol.md "Offer order"): sorted by when
+ * each Time Control's oldest Ticket was [opened], oldest first; cut into groups, each starting at
+ * the first Time Control not yet grouped and taking every following one opened at most
+ * SIMILAR_WAIT_MS after that first, so the hour never chains; inside a group, nearest [own] first,
+ * then the shorter days.
+ */
+export function offerOrder<T extends { tc: TimeControl; opened: number }>(waiting: T[], own: number): T[] {
+  const near = (a: T, b: T) => Math.abs(a.tc.days - own) - Math.abs(b.tc.days - own) || a.tc.days - b.tc.days;
+  const groups: T[][] = [];
+  for (const w of [...waiting].sort((a, b) => a.opened - b.opened || near(a, b))) {
+    const group = groups.at(-1);
+    if (group && w.opened - group[0]!.opened <= SIMILAR_WAIT_MS) group.push(w);
+    else groups.push([w]);
+  }
+  return groups.flatMap((g) => g.sort(near));
 }
 
 export class Matchmaker extends DurableObject<Env> {
@@ -81,20 +104,20 @@ export class Matchmaker extends DurableObject<Env> {
     return this.sql.exec<{ id: number }>("SELECT rowid AS id FROM tickets WHERE seat_hash = ?", seatHash).one().id;
   }
 
-  /** The canonical Time Controls, sorted by days, at which a Ticket opened before [ticket] waits (2.1). */
+  /** The canonical Time Controls at which a Ticket opened before [ticket] waits, in offer order (2.1). */
   private waitingTimeControls(ticket: TicketRow): TimeControl[] {
     const rowid = this.rowid(ticket.seat_hash);
-    return this.sql
-      .exec<{ tc: string }>(
-        `SELECT DISTINCT tc FROM tickets WHERE game_id IS NULL AND tc != ? AND ${Matchmaker.OLDER}`,
+    const waiting = this.sql
+      .exec<{ tc: string; opened: number }>(
+        `SELECT tc, MIN(created_at) AS opened FROM tickets WHERE game_id IS NULL AND tc != ? AND ${Matchmaker.OLDER} GROUP BY tc`,
         ticket.tc,
         ticket.created_at,
         ticket.created_at,
         rowid,
       )
       .toArray()
-      .map((r) => JSON.parse(r.tc) as TimeControl)
-      .sort((a, b) => a.days - b.days);
+      .map((r) => ({ tc: JSON.parse(r.tc) as TimeControl, opened: r.opened }));
+    return offerOrder(waiting, (JSON.parse(ticket.tc) as TimeControl).days).map((w) => w.tc);
   }
 
   private purge(now: number): void {

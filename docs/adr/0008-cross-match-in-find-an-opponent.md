@@ -20,8 +20,8 @@ update" and the Ticket is dropped.
 ### 1. Only the arriving player is offered a switch
 
 A waiting answer (`POST` and `GET /v2/match`) gains an optional `waitingTimeControls`: the other
-Time Controls at which a Ticket opened before the caller's waits, sorted by days, absent when there
-are none. A new `POST /v2/match/switch` (bearer: the Ticket's seat secret, body `v` and
+Time Controls at which a Ticket opened before the caller's waits, in offer order (section 5), absent
+when there are none. A new `POST /v2/match/switch` (bearer: the Ticket's seat secret, body `v` and
 `timeControl`) pairs the caller's waiting Ticket with the oldest Ticket opened before it that waits
 at the named Time Control. The Game has that Time Control, so the Ticket that was waiting first gets
 exactly what it asked for. When no such Ticket waits, the answer is `409 no_ticket_waiting` and the
@@ -70,9 +70,37 @@ waits. A phone learns no more than it could by opening a Ticket at each Time Con
 whether it pairs at once. Since a second Ticket at one Time Control pairs at once, at most one
 Ticket waits at each, so the field says "someone waits at 7 days", never how many or since when.
 
+The order (section 5) is the one thing beyond that: when two Time Controls are listed, the first is
+either the one whose Ticket has waited more than an hour longer, or the nearer of two similar
+waits. It gives no time, and a phone cannot tell which of the two reasons put an entry first when
+the nearer is also the older.
+
+### 5. Offer order (owner, 2026-12-08)
+
+The owner ruled: "prioritize waited longest followed by nearest if two are waiting a similar amount
+of time". This replaces the first draft's order (sorted by days) and the app's own nearest-first
+choice, and settles the open question of light-chess#74 (which Ticket to offer first). The Relay,
+which alone knows when each Ticket was opened, orders the list for the caller's Ticket at *own*
+days, and a client offers it in that order:
+
+1. Sort the listed Time Controls by when each one's oldest waiting Ticket (opened before the
+   caller's) was opened, oldest first; equal times by (|days − own|, days).
+2. Cut the list into groups: a group starts at the first Time Control not yet grouped and takes
+   every following one opened at most SIMILAR_WAIT_MS = 1 hour after that group's first.
+3. Inside a group, nearest *own* first, then the shorter days. Groups keep their order.
+
+Measuring each group from its own first entry keeps "within an hour" from chaining (0, 50 and 100
+minutes make {0, 50} and {100}), so the order is total and the same for every reader. Sending the
+order rather than the times keeps times off the wire. With v2's three Time Controls two listed ones
+are never equally near the caller's, so "then the shorter" only makes the rule total.
+`src/matchmaker.ts` `offerOrder` implements it; `test/v2/switch.test.ts` covers the longest wait
+first, a 59-minute pair (nearest first), a 61-minute pair (longest first), the oldest Ticket per Time
+Control, and the rule on lists v2 cannot produce.
+
 ## Consequences
 
-- A sparse pool meets across Time Controls when the later player accepts.
+- A sparse pool meets across Time Controls when the later player accepts, and the player who has
+  waited longest is offered first.
 - The Ticket waiting first cannot itself act on a later Ticket; if the later player declines, both
   keep waiting as before 2.1.
 - A switch opens no Ticket, so it is not rate-limited and adds nothing to the Matchmaker's daily

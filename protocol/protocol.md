@@ -899,8 +899,8 @@ a switch exactly as by a new Ticket, and reads the same `matched` answer with it
 **`waitingTimeControls`.** A `waiting` answer of `POST` and `GET /v2/match` carries
 `waitingTimeControls` when a Ticket opened before the caller's waits at another Time Control:
 
-- Each element is a Time Control in canonical form, at most once, sorted by `days`, shortest first.
-  The order says nothing about which Ticket waited longest.
+- Each element is a Time Control in canonical form, at most once, in offer order (below). A
+  client that offers a switch offers the first element first.
 - It counts only Tickets opened before the caller's (first in, first out, as in "Pairing"). So the
   phone that arrives sees the Tickets already waiting, on its `POST` answer and on every `GET` while
   it waits, and a phone that was waiting first is never told of a later Ticket.
@@ -913,8 +913,30 @@ a switch exactly as by a new Ticket, and reads the same `matched` answer with it
 - A `matched` answer, `409 ticket_matched` and every other answer are unchanged.
 - A 2.0 client ignores the key, as it ignores every key it does not know (see "Versions").
 
+**Offer order.** The Relay orders `waitingTimeControls` for the caller's Ticket, whose Time Control
+has `days` = *own*: the longest wait first, then the nearest `days` when two have waited a similar
+time (owner, 2026-12-08). For each Time Control listed, let *opened* be when its oldest waiting Ticket
+was opened (counting only Tickets opened before the caller's, as above), and let
+SIMILAR_WAIT_MS = 3,600,000 (1 hour).
+
+1. Sort the Time Controls by *opened*, oldest first; equal *opened* by (|`days` − *own*|, `days`).
+2. Cut that list into groups, in order: a group starts at the first Time Control not yet in a group
+   and takes every following one whose *opened* is at most SIMILAR_WAIT_MS after the group's first
+   *opened*. The next Time Control, if any, starts the next group.
+3. Within each group, order by |`days` − *own*|, smallest first, then by `days`, shortest first.
+   The groups keep their order.
+
+Each group is measured from its own first Time Control, never from a neighbour, so "within an hour"
+never chains: three Time Controls opened at 0, 50 and 100 minutes form the groups {0, 50} and
+{100}. Example: a caller at 7 days, with Tickets waiting at 1 day (opened at 0) and at 3 days
+(opened 59 minutes later), gets 3 days first: a similar wait, and 3 is nearer 7. Had the 3-day
+Ticket been opened 61 minutes later, 1 day would come first: it has waited longest. With the
+correspondence Time Controls of v2 (1, 3, 7) two listed Time Controls are never equally near the
+caller's, so the last key (`days`) only makes the rule total.
+
 Privacy: `waitingTimeControls` says only that a Ticket waits at a Time Control and was opened before
-the caller's. It holds no Ticket, seat-secret hash, time, count, address or anything else about who
+the caller's, and, through its order alone, which waited longest when the waits differ by more than
+an hour. It holds no Ticket, seat-secret hash, time, count, address or anything else about who
 waits or since when. (Since a second Ticket at a Time Control pairs at once, at most one Ticket waits
 at each, so "a Ticket waits" is all there is to say.) A phone that reads it learns no more than it would by opening a Ticket at
 each Time Control and seeing whether it is paired at once, and it learns it without starting a Game

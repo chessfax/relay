@@ -3,6 +3,7 @@
 // protocol/vectors/match-v2.1.json.
 import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { SIMILAR_WAIT_MS, offerOrder } from "../../src/matchmaker";
 import { newToken, sha256Hex } from "../../src/secrets";
 import vectorFile from "../../protocol/vectors/match-v2.1.json?raw";
 import { ORIGIN, call, freshV6 } from "../helpers";
@@ -16,8 +17,31 @@ const switchTo = (seatSecret: string, days: number) =>
 
 beforeEach(resetMatchmaker);
 
+const MINUTE = 60_000;
+
+/** Sets when [seatSecret]'s Ticket was opened, so a test can stage waits of hours in milliseconds. */
+async function openedAt(seatSecret: string, at: number): Promise<void> {
+  const hash = await sha256Hex(seatSecret);
+  await runInDurableObject(matchmaker(), async (_i, state) => {
+    state.storage.sql.exec("UPDATE tickets SET created_at = ? WHERE seat_hash = ?", at, hash);
+  });
+}
+
+/** Opens a Ticket at each [days, minutes after base], base a day ago, and returns their secrets. */
+async function waitSince(...tickets: [days: number, minute: number][]): Promise<string[]> {
+  const base = Date.now() - 86_400_000;
+  const out: string[] = [];
+  for (const [days, minute] of tickets) {
+    const secret = newToken();
+    await enter(secret, days);
+    await openedAt(secret, base + minute * MINUTE);
+    out.push(secret);
+  }
+  return out;
+}
+
 describe("waitingTimeControls", () => {
-  it("is present only when a Ticket waits at another Time Control, sorted by days", async () => {
+  it("is present only when a Ticket waits at another Time Control", async () => {
     const a = newToken();
     expect((await enter(a, 3)).json).toEqual({ status: "waiting", ticketExpiresAt: expect.any(Number) });
     expect(Object.keys((await status(a)).json)).toEqual(["status", "ticketExpiresAt"]);
@@ -27,8 +51,61 @@ describe("waitingTimeControls", () => {
     await enter(newToken(), 1);
     const c = newToken();
     const waiting = await enter(c, 3);
+    // Opened a moment apart, a similar wait: nearest to 3 days first.
     expect(waiting.json).toEqual({ status: "waiting", ticketExpiresAt: expect.any(Number), waitingTimeControls: [tc(1), tc(7)] });
     expect((await status(c)).json.waitingTimeControls).toEqual([tc(1), tc(7)]);
+  });
+});
+
+describe("offer order (owner, 2026-12-08)", () => {
+  it("puts the longest wait first", async () => {
+    await waitSince([7, 0], [1, 180]);
+    const a = newToken();
+    // 1 day is nearer 3, but 7 days has waited three hours longer.
+    expect((await enter(a, 3)).json.waitingTimeControls).toEqual([tc(7), tc(1)]);
+    expect((await status(a)).json.waitingTimeControls).toEqual([tc(7), tc(1)]);
+  });
+
+  it("breaks a similar wait (59 minutes apart) by the nearest days", async () => {
+    await waitSince([1, 0], [3, 59]);
+    expect((await enter(newToken(), 7)).json.waitingTimeControls).toEqual([tc(3), tc(1)]);
+  });
+
+  it("keeps the longest wait first when they are 61 minutes apart", async () => {
+    await waitSince([1, 0], [3, 61]);
+    expect((await enter(newToken(), 7)).json.waitingTimeControls).toEqual([tc(1), tc(3)]);
+  });
+
+  it("orders by the oldest Ticket at each Time Control", async () => {
+    // Two Tickets at one Time Control pair at once, so the rare state is written directly: 7 days
+    // holds one Ticket opened at minute 0 and one at 200; 1 day one at minute 100.
+    const base = Date.now() - 86_400_000;
+    await runInDurableObject(matchmaker(), async (_i, state) => {
+      for (const [days, minute] of [[7, 0], [7, 200], [1, 100]] as const) {
+        const at = base + minute * MINUTE;
+        state.storage.sql.exec(
+          "INSERT INTO tickets (seat_hash, v, tc, created_at, expires_at) VALUES (?, '2.0', ?, ?, ?)",
+          await sha256Hex(newToken()),
+          JSON.stringify(tc(days)),
+          at,
+          at + 7 * 86_400_000,
+        );
+      }
+    });
+    expect((await enter(newToken(), 3)).json.waitingTimeControls).toEqual([tc(7), tc(1)]);
+  });
+
+  it("is a total order that never chains the hour", () => {
+    const w = (days: number, minute: number, ms = 0) => ({ tc: { kind: "correspondence" as const, days }, opened: minute * MINUTE + ms });
+    const days = (list: { tc: { days: number } }[]) => list.map((x) => x.tc.days);
+    expect(SIMILAR_WAIT_MS).toBe(3_600_000);
+    // Groups {0, 50} and {100}: 100 is within an hour of 50 but not of the group's first.
+    expect(days(offerOrder([w(7, 100), w(3, 50), w(1, 0)], 5))).toEqual([3, 1, 7]);
+    // Exactly an hour is similar; a millisecond more is not.
+    expect(days(offerOrder([w(1, 0), w(3, 60)], 7))).toEqual([3, 1]);
+    expect(days(offerOrder([w(1, 0), w(3, 60, 1)], 7))).toEqual([1, 3]);
+    // Equally near: the shorter first.
+    expect(days(offerOrder([w(7, 0), w(3, 10)], 5))).toEqual([3, 7]);
   });
 
   it("never counts the caller's own Ticket, and only Tickets opened before it", async () => {
@@ -208,6 +285,11 @@ interface VRequest {
   bearer: string | null;
   body: Record<string, unknown> | null;
 }
+interface VTicket {
+  ticket: string;
+  timeControl: unknown;
+  openedAtMinute?: number;
+}
 interface VResponse {
   status: number;
   sameGame?: string;
@@ -219,8 +301,9 @@ const vectors = JSON.parse(vectorFile) as {
   field: string;
   refusal: { status: number; code: string };
   anyValue: string[];
-  cases: { name: string; before: { ticket: string; timeControl: unknown }[]; request: VRequest; response: VResponse; after: { ticket: string; response: VResponse }[] }[];
-  races: { name: string; before: { ticket: string; timeControl: unknown }[]; requests: VRequest[]; winner: VResponse; loser: VResponse; loserAfter: VResponse }[];
+  similarWaitMs: number;
+  cases: { name: string; before: VTicket[]; request: VRequest; response: VResponse; after: { ticket: string; response: VResponse }[] }[];
+  races: { name: string; before: VTicket[]; requests: VRequest[]; winner: VResponse; loser: VResponse; loserAfter: VResponse }[];
 };
 
 /** The example's shape, with each anyValue key's value replaced by "any value of the same type". */
@@ -243,9 +326,17 @@ function send(r: VRequest, secret: (letter: string) => string) {
   return call(r.method, r.path, { ip: freshV6(), secret: r.bearer ? secret(r.bearer) : undefined, body: body ?? undefined });
 }
 
-async function open(before: { ticket: string; timeControl: unknown }[], secret: (letter: string) => string): Promise<void> {
+/**
+ * Opens [before] in order, each at its openedAtMinute or 120 minutes after the one before, counted
+ * from a day ago, so a Ticket the case then opens is the latest.
+ */
+async function open(before: VTicket[], secret: (letter: string) => string): Promise<void> {
+  const base = Date.now() - 86_400_000;
+  let minute = -120;
   for (const t of before) {
     await call("POST", "/v2/match", { ip: freshV6(), body: { v: "2.0", timeControl: t.timeControl, seatSecret: secret(t.ticket) } });
+    minute = t.openedAtMinute ?? minute + 120;
+    await openedAt(secret(t.ticket), base + minute * MINUTE);
   }
 }
 
@@ -263,6 +354,7 @@ function check(got: { status: number; json: any }, want: VResponse, games: Map<s
 describe("protocol/vectors/match-v2.1.json", () => {
   it("names the field and the refusal the Relay uses", () => {
     expect([vectors.version, vectors.field, vectors.refusal.code, vectors.refusal.status]).toEqual(["2.1", "waitingTimeControls", "no_ticket_waiting", 409]);
+    expect(vectors.similarWaitMs).toBe(SIMILAR_WAIT_MS);
   });
 
   for (const c of vectors.cases) {

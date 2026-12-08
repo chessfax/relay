@@ -17,7 +17,7 @@ rest are in [yarosz/light-chess](https://github.com/yarosz/light-chess)'s
 | `vectors/digest.json` | FENs, their canonical FEN and the digest two clients compare. |
 | `vectors/log-entry.json` | The Public Log's test vector: a Log Entry, its canonical JSON and Entry Hash, two Log Days with their counts, Merkle roots and Fingerprints. |
 | `vectors/requests-v3.json` | Every v3.0 request: method, fixed path, authentication, an example and its answer; cases of behaviour and errors; `/v3/sync`'s per-Game errors; the live socket's `Sec-WebSocket-Protocol` lists, valid, invalid and refused; the page's own URLs. A client's tests check each request it sends against it. |
-| `vectors/match-v2.1.json` | v2.1's Switching Time Control in Find an opponent: `waitingTimeControls` on a waiting answer, `POST /v2/match/switch`'s answers, its refusal `no_ticket_waiting`, and two switches racing for one Ticket, as cases to replay from an empty Matchmaker. |
+| `vectors/match-v2.1.json` | v2.1's Switching Time Control in Find an opponent: `waitingTimeControls` on a waiting answer and its offer order (a 59- and a 61-minute pair), `POST /v2/match/switch`'s answers, its refusal `no_ticket_waiting`, and two switches racing for one Ticket, as cases to replay from an empty Matchmaker. |
 | `vectors/log-code.json` | Log codes: Game ids, the numbers on the way, the word indices and the three words, and the edge cases. |
 | `limits.json` | The largest WebSocket message and the presence timeout. |
 | `commons.json` | The Commons' address, the one clients ship. |
@@ -48,7 +48,8 @@ each client to the new tag.
 
 For `vectors/match-v2.1.json` it replays every case and race on a small model of the Matchmaker
 written from `protocol.md`, and checks that each answer agrees with it (`waitingTimeControls`
-lists only Tickets opened before the caller's, sorted by days, never the caller's own, absent rather
+lists only Tickets opened before the caller's, in offer order (longest wait first; within an hour,
+nearest the caller's days, then shorter), never the caller's own, absent rather
 than empty; only a later Ticket may switch, and the Ticket it joins keeps its own Time Control; a
 refused switch leaves the Ticket waiting), that each error
 agrees with the Errors table, and that the Endpoints table lists `POST /v2/match/switch`.
