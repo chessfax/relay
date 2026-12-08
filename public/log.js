@@ -164,7 +164,7 @@ export function famousOf(e) {
   return ended ? f : null;
 }
 
-/* ---------- Follows: a Game that leaves a famous score after its theory (decision log PV63, a trial). ---------- */
+/* ---------- Follows: a Game that leaves a famous score after its theory (decision log PV63). ---------- */
 
 /** How many plies past the famous Game's own exit from the opening list a Game must still match it. */
 export const FOLLOW_PAST = 4;

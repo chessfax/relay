@@ -737,8 +737,8 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
 
 
 ## Famous Games followed (2026-12-08)
-- PV63 RULING (owner, 2026-12-08; a trial on staging, the owner to confirm the threshold, the wording
-  and the search): a Log Entry that follows a famous Game for a while and then leaves it says so.
+- PV63 RULING (owner, 2026-12-08; tried on staging, then confirmed with the 10-Move floor and the
+  gold shading): a Log Entry that follows a famous Game for a while and then leaves it says so.
   Every famous Game opens with a well-known line, so sharing its opening is no claim at all.
   - A famous Game leaves the opening list at its first Position the list does not name
     (`famousLeaves`). A Log Entry follows it when, ply by ply, every Position is the famous score's
@@ -752,6 +752,9 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
     and while the list cannot be read nothing does. An entry that replays the score whole and ends
     the same way keeps its famous label (PV61) instead.
   - When two famous Games qualify, the deeper match wins, then the older Game.
+  - Shading: a famous Game's row and caption are gold (`--famous`), bright with a bar and a faint
+    tint for a whole replay (PV61), muted with a fainter bar for a follow. Green and red keep their
+    meanings (verified, failed), so gold cannot be read as either.
   - Wording: "Follows the Opera Game to 12…Rd8", naming the last shared Move with its number
     ("8.Nh4" for White, "12…Rd8" for Black); a Game with no name is named by its players ("Follows
     Lasker–Bauer to 38.Qxd3"); an entry that played the whole score and then went on or ended

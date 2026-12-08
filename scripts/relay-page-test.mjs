@@ -370,7 +370,7 @@ async function test() {
     assert.equal(famousOf(famousEntry(by.opera)), by.opera);
   });
 
-  // Follows (PV63, a trial): FOLLOW_PAST plies past the famous Game's own exit from the opening list, and FOLLOW_FLOOR plies in all.
+  // Follows (PV63): FOLLOW_PAST plies past the famous Game's own exit from the opening list, and FOLLOW_FLOOR plies in all.
   await check("follows: each famous Game cut where following starts follows it, one ply fewer does not", () => {
     assert.equal(FOLLOW_FLOOR, 20, "10 Moves shared");
     for (const f of FAMOUS) {
