@@ -10,6 +10,14 @@
 - The Public Log's daily witness: the `log-witness` branch here carries the branch of the same name
   from light-chess (every day witnessed there, unchanged) and continues it.
 
+## The rules from chessfax/protocol, 2026-12-08 (decision log PV70)
+
+Draft PR. The referee imports `protocol/rules/chess.js` (MIT); `public/chess.js` is its byte copy for
+the page, held equal by `scripts/protocol-check.sh`. The vector runner and the mutation script moved
+to chessfax/protocol, whose CI also replays random Games from python-chess through the rules (200 per
+change, 20,000 nightly). `PROTOCOL_VERSION` names v3.1.0-rc.4, which the coordinator tags from the
+protocol PR's merge.
+
 ## The referee, protocol 3.1, 2026-12-08 (PV67, amends ADR 0002)
 
 Draft PR, not deployed. Every append is judged by the rules module of the Game's kind (`src/rules/`,
