@@ -6,7 +6,7 @@
 // is wired here only if its element is in the page.
 
 import { replay } from "./chess.js";
-import { ZERO, verifyDay, expectedDay, readEntry, dayFigures, sha256hex, loadNames } from "./log.js";
+import { ZERO, verifyDay, expectedDay, readEntry, dayFigures, sha256hex, loadNames, famousNamed } from "./log.js";
 import { WORDLIST_FILE, WORDLIST_SHA256, parseWordList, logCode, codeNumber, digits, readCode, readCodeStart, suggest } from "./logcode.js";
 import { hugeSample } from "./sample.js";
 import { esc, num, plural, dayLabel, utcDay, addDays, tips, panel, strip, calendar, gameList, pickFirst, viewer, chainRow } from "./parts.js";
@@ -48,9 +48,9 @@ export const MIN_BARS = 2;
  * asked of the Relay while a sample is shown. The parameter is unlisted, not secret. A visible
  * switch shows only on staging and on this machine.
  */
-export const FILE_SAMPLES = ["full", "short", "empty", "lone-king", "famous"];
+export const FILE_SAMPLES = ["full", "short", "empty", "lone-king", "famous", "follows"];
 export const SAMPLES = [...FILE_SAMPLES, "huge"];
-const SAMPLE_LABELS = { full: "Full", short: "Short", empty: "Empty", "lone-king": "Lone king", famous: "Famous", huge: "Huge" };
+const SAMPLE_LABELS = { full: "Full", short: "Short", empty: "Empty", "lone-king": "Lone king", famous: "Famous", follows: "Follows", huge: "Huge" };
 export const showsSampleSwitch = (hostname) => hostname.startsWith("chessfax-staging.") || hostname === "localhost" || hostname === "127.0.0.1";
 
 /** The sample a query string names: "full" for a bare `?sample`, null for none or an unknown name. */
@@ -182,6 +182,10 @@ export const findByMoves = (items, prefix) =>
  * Log code (words from the list, which have no digits). An empty box is neither.
  */
 export const searchKind = (text) => (!text.trim() ? null : /[0-9]|\bo-o\b/i.test(text) ? "moves" : "code");
+
+/** The items that replay or follow (PV63) one of the famous Games [ids] (from famousNamed). */
+export const findByFamous = (items, ids) =>
+  items.filter(({ entry: e }) => !e.redacted && (ids.has(e.famousId) || ids.has(e.follows?.id)));
 
 /** The items whose Log code (as words from [words]) passes [test], from readCodeStart; none redacted. */
 export const findByCodeStart = (items, words, test) =>
@@ -401,6 +405,18 @@ function wireSearch() {
   };
   const byCode = (text) => {
     suggestFor(text);
+    // A famous Game's name or players ("Immortal", "Fischer"): its replays and follows first, then
+    // any Log code that starts the same way (PV63).
+    const fam = famousNamed(text);
+    if (fam.size) {
+      const read = state.words ? readCodeStart(text, state.words) : null, words = state.words;
+      const FAMOUS = "Famous Game", CODE = "Log code";
+      across((items) => [
+        ...findByFamous(items, fam).map((it) => ({ ...it, group: FAMOUS })),
+        ...(read?.test ? findByCodeStart(items, words, read.test).map((it) => ({ ...it, group: CODE })) : []),
+      ], () => q.value !== text, { empty: "No Game replays or follows this famous Game.", groups: [FAMOUS, CODE] });
+      return;
+    }
     if (!state.words) {
       ui.cal?.select(null);
       ui.chain?.select(null);

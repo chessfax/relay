@@ -13,7 +13,9 @@
 
 The page names openings from Lichess's chess-openings list (CC0, pinned; `scripts/openings.mjs`),
 looked up by Position, and labels a Log Entry that replays a famous Game whole (`public/famous.json`,
-12 Games, each with two or more sources). Next, to design: "follows the famous Game for N Moves".
+12 Games, each with two or more sources). A Log Entry that follows a famous Game past its opening
+theory and leaves it reads "Follows the Opera Game to 12…Rd8" (PV63, a trial on staging; the owner to
+confirm the threshold, the wording and the search by name). `?sample=follows` shows it.
 
 ## Cross-match in Find an opponent, protocol 2.1, 2026-12-07 (ADR 0008)
 
