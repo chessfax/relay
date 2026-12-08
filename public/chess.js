@@ -176,10 +176,43 @@ function san(pos, move, legal, after) {
   return text;
 }
 
+/** [pos]'s en passant square if a pawn can take there, else -1. */
+const playableEp = (pos) => (pos.ep >= 0 && legalMoves(pos).some((m) => m.to === pos.ep && kind(pos.board[m.from]) === "P") ? pos.ep : -1);
+
 /** The key that repeats when a Position repeats: pieces, side to move, castling rights, a playable en passant. */
 function repetitionKey(pos) {
-  const ep = pos.ep >= 0 && legalMoves(pos).some((m) => m.to === pos.ep && kind(pos.board[m.from]) === "P") ? pos.ep : -1;
-  return pos.board.map((p) => p || ".").join("") + (pos.white ? "w" : "b") + pos.castling + ep;
+  return pos.board.map((p) => p || ".").join("") + (pos.white ? "w" : "b") + pos.castling + playableEp(pos);
+}
+
+/**
+ * A Position as the first four fields of its FEN (placement, side to move, castling, en passant), with
+ * the en passant square only when a pawn can take there: the same Position reached by any Move order
+ * gives the same key. Opening names are looked up by it (decision log PV60).
+ */
+export function positionKey(pos) {
+  const ranks = [];
+  for (let r = 7; r >= 0; r--) {
+    let row = "", empty = 0;
+    for (let f = 0; f < 8; f++) {
+      const p = pos.board[r * 8 + f];
+      if (!p) empty++;
+      else {
+        if (empty) row += empty;
+        row += p;
+        empty = 0;
+      }
+    }
+    ranks.push(row + (empty || ""));
+  }
+  const ep = playableEp(pos);
+  return `${ranks.join("/")} ${pos.white ? "w" : "b"} ${pos.castling || "-"} ${ep < 0 ? "-" : squareName(ep)}`;
+}
+
+/** The legal Move on [pos] whose SAN is [text] (check marks ignored), or undefined. */
+export function moveOfSan(pos, text) {
+  const want = text.replace(/[+#]$/, "");
+  const legal = legalMoves(pos);
+  return legal.find((m) => san(pos, m, legal, playMove(pos, m).pos).replace(/[+#]$/, "") === want);
 }
 
 function insufficient(board) {

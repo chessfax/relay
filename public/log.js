@@ -2,7 +2,7 @@
 // recomputed in the browser (protocol/protocol.md v2, the Public Log), each Log Entry replayed by the
 // page's own rules, and the figures for one Log Day.
 
-import { replay, kind, squareName } from "./chess.js";
+import { replay, kind, squareName, positionKey } from "./chess.js";
 import { merkleRoot } from "./merkle.js";
 
 export const ZERO = "0".repeat(64);
@@ -105,53 +105,67 @@ export async function verifyDay(record, listed, before, expected = record.day) {
 const RESULTS = { "1-0": "1-0", "0-1": "0-1", "1/2-1/2": "½-½" };
 const PIECE_NAMES = { K: "king", Q: "queen", R: "rook", B: "bishop", N: "knight", P: "pawn" };
 
-/**
- * Opening names, matched on the first Moves in SAN, longest match first. The names are the common
- * English ones; the Relay sends none.
- */
-export const OPENINGS = [
-  ["e4 e5 Nf3 Nc6 Bb5", "Ruy Lopez"],
-  ["e4 e5 Nf3 Nc6 Bc4", "Italian Game"],
-  ["e4 e5 Nf3 Nc6 d4", "Scotch Game"],
-  ["e4 e5 Nf3 Nf6", "Petrov's Defence"],
-  ["e4 e5 Nf3 d6", "Philidor Defence"],
-  ["e4 e5 f4", "King's Gambit"],
-  ["e4 e5 Nc3", "Vienna Game"],
-  ["e4 e5 Bc4", "Bishop's Opening"],
-  ["e4 e5 Qh5", "Wayward Queen Attack"],
-  ["e4 e5", "Open Game"],
-  ["e4 c5", "Sicilian Defence"],
-  ["e4 e6", "French Defence"],
-  ["e4 c6", "Caro-Kann Defence"],
-  ["e4 d5", "Scandinavian Defence"],
-  ["e4 Nf6", "Alekhine's Defence"],
-  ["e4 d6", "Pirc Defence"],
-  ["e4 g6", "Modern Defence"],
-  ["e4", "King's Pawn Opening"],
-  ["d4 d5 c4 dxc4", "Queen's Gambit Accepted"],
-  ["d4 d5 c4 e6", "Queen's Gambit Declined"],
-  ["d4 d5 c4 c6", "Slav Defence"],
-  ["d4 d5 c4", "Queen's Gambit"],
-  ["d4 d5", "Queen's Pawn Game"],
-  ["d4 Nf6 c4 e6 Nc3 Bb4", "Nimzo-Indian Defence"],
-  ["d4 Nf6 c4 g6", "King's Indian Defence"],
-  ["d4 Nf6 c4 c5", "Benoni Defence"],
-  ["d4 Nf6", "Indian Defence"],
-  ["d4 f5", "Dutch Defence"],
-  ["d4", "Queen's Pawn Opening"],
-  ["c4", "English Opening"],
-  ["Nf3", "Réti Opening"],
-  ["f4", "Bird's Opening"],
-  ["f3", "Barnes Opening"],
-  ["b3", "Nimzo-Larsen Attack"],
-  ["g3", "King's Fianchetto Opening"],
-].map(([moves, name]) => [moves.split(" "), name]);
+/* ---------- Names: openings by Position, famous Games by their whole score (decision log PV60). ---------- */
 
-export function openingOf(sans) {
-  const clean = sans.map((s) => s.replace(/[+#]$/, ""));
-  const hit = OPENINGS.filter(([m]) => m.length <= clean.length && m.every((s, i) => s === clean[i])).sort((a, b) => b[0].length - a[0].length)[0];
-  return hit ? hit[1] : "Other first moves";
+/** The files the names come from, next to this page. scripts/openings.mjs builds the first. */
+export const OPENINGS_FILE = "openings.json";
+export const FAMOUS_FILE = "famous.json";
+export const NO_OPENING = "Other first moves";
+export const OPENING_UNREAD = "Opening not named";
+
+let names = null;
+
+/**
+ * Installs the names: [openings] as public/openings.json holds it ({names, positions: [[key, i]]}),
+ * [famous] as public/famous.json does. Either may be null when its file could not be read.
+ */
+export function setNames({ openings = null, famous = null }) {
+  const byKey = new Map();
+  let fewest = 32;
+  for (const [key, i] of openings?.positions ?? []) {
+    byKey.set(key, openings.names[i]);
+    fewest = Math.min(fewest, key.split(" ")[0].replace(/[^a-zA-Z]/g, "").length);
+  }
+  const scores = new Map((famous ?? []).map((f) => [f.moves.join(" "), f]));
+  names = { byKey, fewest, read: Boolean(openings), scores };
 }
+
+/** Reads both files once; a file that cannot be read leaves its names out. */
+let loading = null;
+export function loadNames(getJson) {
+  loading ??= Promise.all([OPENINGS_FILE, FAMOUS_FILE].map((f) => getJson(f).catch(() => null))).then(([openings, famous]) => setNames({ openings, famous }));
+  return loading;
+}
+
+/**
+ * The opening of a replayed Game ([plies] from chess.js replay, the start Position first): the name
+ * of the last Position of the Game that the list names, whatever the Move order that reached it. A
+ * capture can never be undone, so the scan stops once fewer pieces are left than in any listed Position.
+ */
+export function openingOf(plies) {
+  if (!names?.read) return OPENING_UNREAD;
+  let hit = null;
+  for (const { pos } of plies.slice(1)) {
+    if (pos.board.filter(Boolean).length < names.fewest) break;
+    hit = names.byKey.get(positionKey(pos)) ?? hit;
+  }
+  return hit ?? NO_OPENING;
+}
+
+/**
+ * The famous Game an entry replays, or null: only when its Moves are the whole score, Move for Move,
+ * and it ended the same way, by checkmate or by the same side's resignation, with the same Result.
+ * Shaped for a later "follows" reading: the score is found by its Moves.
+ */
+export function famousOf(e) {
+  const f = names?.scores.get(e.moves.join(" "));
+  if (!f || e.result !== f.result) return null;
+  const ended = f.end === "checkmate" ? e.ending === "final-move" : e.ending === f.end;
+  return ended ? f : null;
+}
+
+/** "The Immortal Game: Anderssen–Kieseritzky, London 1851"; "Lasker–Bauer, Amsterdam 1889" for a Game with no name. */
+export const famousLabel = (f) => `${f.name ? `${f.name}: ` : ""}${f.players}, ${f.place} ${f.year}${f.game ? `, ${f.game}` : ""}`;
 
 /**
  * How a Game ended, in words: from the entry's `ending`, for time from its `result` (a draw when the
@@ -192,7 +206,7 @@ export function timeControlText(tc) {
 export function readEntry(e) {
   if (e.redacted) return { h: e.h, redacted: true };
   const tc = e.timeControl;
-  let game = null, opening = null;
+  let game = null, opening = null, famous;
   const played = () => (game ??= replay(e.moves));
   return {
     h: e.h,
@@ -213,7 +227,15 @@ export function readEntry(e) {
       return g.error ? `Move ${g.error.ply} (${g.error.move}) is not legal here` : endingLabel(e.ending, e.result, g);
     },
     get opening() {
-      return (opening ??= openingOf(played().plies.slice(1).map((p) => p.san)));
+      return (opening ??= openingOf(played().plies));
+    },
+    /** The famous Game's label, when the entry replays one whole (PV60), else null. */
+    get famous() {
+      if (famous === undefined) {
+        const f = famousOf(e);
+        famous = f ? famousLabel(f) : null;
+      }
+      return famous;
     },
     get mated() {
       const g = played();
