@@ -1,6 +1,6 @@
 // v3 test helpers: every request is a fixed path with the ids in the body.
 import { newToken } from "../../src/secrets";
-import { call, digest, freshIp, freshV6, type Res } from "../helpers";
+import { call, freshIp, freshV6, trueHash, type Res } from "../helpers";
 import { tc } from "../v2/helpers";
 
 export const post3 = (path: string, body: Record<string, unknown>, opts: { secret?: string; ip?: string; headers?: Record<string, string> } = {}) =>
@@ -22,5 +22,6 @@ export async function read3(gameId: string, seatSecret: string, since = 0): Prom
   return res.json.results[0];
 }
 
-export const append3 = (gameId: string, secret: string, v: string, e: Record<string, unknown>): Promise<Res> =>
-  post3("/events", { hash: digest(e.seq as number), ...e, v, gameId }, { secret });
+/** Appends [e] with its true hash unless [e] names one. */
+export const append3 = async (gameId: string, secret: string, v: string, e: Record<string, unknown>): Promise<Res> =>
+  post3("/events", { hash: await trueHash(gameId, e as { seq: number; kind: string; uci?: string }), ...e, v, gameId }, { secret });

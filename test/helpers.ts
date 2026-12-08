@@ -1,5 +1,7 @@
 import { SELF, env, runInDurableObject } from "cloudflare:test";
+import { fenFields, replay } from "../public/chess.js";
 import type { Side } from "../src/protocol";
+import { sha256Hex } from "../src/rules/sha256";
 import { newToken } from "../src/secrets";
 
 export const ORIGIN = "https://relay.test";
@@ -28,8 +30,40 @@ export async function call<T = any>(
   return { status: res.status, headers: res.headers, json: text ? JSON.parse(text) : null };
 }
 
-/** A stand-in digest: the Relay checks only that it is 64 lowercase hex characters. */
+/** A well-formed digest of no Position, for requests the Relay refuses before the referee judges them. */
 export const digest = (n: number): string => n.toString(16).padStart(64, "0");
+
+/** The digest of the Position after [ucis] from the start: the SHA-256 of its first four FEN fields. */
+export function positionDigest(ucis: string[]): string {
+  const replayed = replay(ucis);
+  if (replayed.error) throw new Error(`not a legal Game: ${ucis.join(" ")}`);
+  return sha256Hex(fenFields(replayed.plies.at(-1)!.pos));
+}
+
+/** The Moves [gameId] stores before [seq], read back from its storage; none for a Game with no log. */
+export async function movesBefore(gameId: string, seq: number): Promise<string[]> {
+  let game;
+  try {
+    game = stub(gameId);
+  } catch {
+    return [];
+  }
+  return runInDurableObject(game, (_instance, state) => {
+    const sql = state.storage.sql;
+    if (sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'entries'").toArray().length === 0) return [];
+    return sql.exec<{ uci: string }>("SELECT uci FROM entries WHERE kind = 'move' AND seq < ? ORDER BY seq", seq).toArray().map((r) => r.uci);
+  });
+}
+
+/**
+ * The true hash of [e] appended to [gameId] at its seq: the digest of the Position after it for a
+ * legal Move, of the Position it follows for anything else (an illegal Move included).
+ */
+export async function trueHash(gameId: string, e: { seq: number; kind: string; uci?: string }): Promise<string> {
+  const moves = await movesBefore(gameId, e.seq);
+  if (e.kind === "move" && e.uci !== undefined && !replay([...moves, e.uci]).error) return positionDigest([...moves, e.uci]);
+  return positionDigest(moves);
+}
 
 // Each test file gets its own module instance and its own Miniflare rate-limit state (checked with
 // two files spending the same key), so these counters only need to be distinct within a file.
@@ -135,8 +169,9 @@ export interface AppendBody {
   end?: boolean;
 }
 
-export const append = (gameId: string, secret: string, e: AppendBody) =>
-  call("POST", `/v1/games/${gameId}/events`, { secret, body: { v: "1.0", hash: digest(e.seq), ...e } });
+/** Appends [e] with its true hash unless [e] names one. */
+export const append = async (gameId: string, secret: string, e: AppendBody) =>
+  call("POST", `/v1/games/${gameId}/events`, { secret, body: { v: "1.0", hash: await trueHash(gameId, e), ...e } });
 
 export const events = (gameId: string, secret: string, since = 0) =>
   call("GET", `/v1/games/${gameId}/events?since=${since}`, { secret });

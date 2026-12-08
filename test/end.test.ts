@@ -265,12 +265,11 @@ describe("rematch", () => {
 
   it("refuses an offer on an open log (R2)", async () => {
     const game = await start();
-    // Fool's mate sent without "end": the log stays open, so no rematch yet.
-    await play(game, ["f2f3", "e7e5", "g2g4", "d8h4"]);
+    await play(game, ["f2f3", "e7e5", "g2g4"]);
     const next = await create("black", { invite: "token" });
     const res = await append(game.gameId, game.white, {
-      seq: 5,
-      ply: 4,
+      seq: 4,
+      ply: 3,
       kind: "rematchOffer",
       rematch: { gameId: next.gameId, joinToken: next.joinToken! },
     });

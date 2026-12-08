@@ -2,13 +2,13 @@
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { sha256Hex } from "../src/secrets";
-import { append, call, create, digest, events, play, redeem, start, stub } from "./helpers";
+import { append, call, create, digest, events, play, positionDigest, redeem, start, stub } from "./helpers";
 
 describe("health and versions", () => {
   it("lists the served majors", async () => {
     const res = await call("GET", "/health");
     expect(res.status).toBe(200);
-    expect(res.json).toEqual({ status: "ok", protocol: "3.0", majors: [1, 2, 3], commit: "unknown" });
+    expect(res.json).toEqual({ status: "ok", protocol: "3.1", majors: [1, 2, 3], commit: "unknown" });
   });
 
   it("refuses an unsupported major in the path", async () => {
@@ -76,7 +76,7 @@ describe("happy path", () => {
     for (const [i, uci] of moves.entries()) {
       const res = await append(gameId, i % 2 === 0 ? white : black, { seq: i + 1, ply: i + 1, kind: "move", uci });
       expect(res.status).toBe(201);
-      expect(res.json.entry).toMatchObject({ v: "1.0", gameId, seq: i + 1, ply: i + 1, kind: "move", uci, hash: digest(i + 1) });
+      expect(res.json.entry).toMatchObject({ v: "1.0", gameId, seq: i + 1, ply: i + 1, kind: "move", uci, hash: positionDigest(moves.slice(0, i + 1)) });
       expect(res.json.entry.side).toBe(i % 2 === 0 ? "white" : "black");
       expect(typeof res.json.entry.serverTime).toBe("number");
     }
@@ -154,7 +154,7 @@ describe("compare-and-swap", () => {
   it("serialises two appends at the same seq started in one tick inside the Durable Object", async () => {
     const game = await start();
     const white = await sha256Hex(game.white);
-    const move = (uci: string) => ({ v: "1.0", seq: 1, ply: 1, kind: "move" as const, uci, hash: digest(1) });
+    const move = (uci: string) => ({ v: "1.0", seq: 1, ply: 1, kind: "move" as const, uci, hash: positionDigest([uci]) });
     const statuses = await runInDurableObject(stub(game.gameId), async (instance) => {
       const replies = await Promise.all([instance.append(white, move("e2e4")), instance.append(white, move("d2d4"))]);
       return replies.map((r) => r.status).sort();

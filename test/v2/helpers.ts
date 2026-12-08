@@ -4,7 +4,7 @@ import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test"
 import { vi } from "vitest";
 import type { Side } from "../../src/protocol";
 import { newToken } from "../../src/secrets";
-import { call, digest, freshIp, freshV6, stub, type Res } from "../helpers";
+import { call, freshIp, freshV6, stub, trueHash, type Res } from "../helpers";
 
 export const DAY = 86_400_000;
 export const HOUR = 3_600_000;
@@ -48,8 +48,9 @@ export interface Append2 {
   rematch?: { gameId: string; joinToken: string };
 }
 
-export const append2 = (gameId: string, secret: string, e: Append2): Promise<Res> =>
-  call("POST", `/v2/games/${gameId}/events`, { secret, body: { v: "2.0", hash: digest(e.seq), ...e } });
+/** Appends [e] with its true hash unless [e] names one. */
+export const append2 = async (gameId: string, secret: string, e: Append2): Promise<Res> =>
+  call("POST", `/v2/games/${gameId}/events`, { secret, body: { v: "2.0", hash: await trueHash(gameId, e), ...e } });
 
 export const events2 = (gameId: string, secret: string, since = 0) =>
   call("GET", `/v2/games/${gameId}/events?since=${since}`, { secret });
