@@ -152,6 +152,7 @@ export type ErrorCode =
   | "contact_already_offered"
   | "ticket_not_found"
   | "ticket_matched"
+  | "no_ticket_waiting"
   | "matchmaker_full"
   | "bad_live_ticket";
 
@@ -186,6 +187,7 @@ const STATUS: Record<ErrorCode, number> = {
   contact_already_offered: 409,
   ticket_not_found: 404,
   ticket_matched: 409,
+  no_ticket_waiting: 409,
   matchmaker_full: 429,
   bad_live_ticket: 401,
 };
@@ -413,6 +415,13 @@ export function parseMatch(body: unknown, d: Dialect): { v: string; timeControl:
   const v = checkVersion(o.v, d);
   const timeControl = parseTimeControl(o.timeControl);
   return { v, timeControl, seatSecret: parseSeatSecret(o.seatSecret) };
+}
+
+/** `POST /v2/match/switch` (2.1): the Time Control to switch a waiting Ticket to. */
+export function parseSwitch(body: unknown, d: Dialect): TimeControl {
+  const o = asObject(body);
+  checkVersion(o.v, d);
+  return parseTimeControl(o.timeControl);
 }
 
 /**
