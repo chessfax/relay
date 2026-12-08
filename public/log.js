@@ -199,18 +199,25 @@ export const famousFollowsFrom = (id) => { const s = famousScores().find((x) => 
 
 /**
  * The famous Game a Game follows, or null: {f, at}, [at] the deepest ply up to which every Position
- * is the famous score's Position at the same ply (a transposition inside that stretch counts), when
- * [at] is at least FOLLOW_PAST plies past the ply where the famous Game itself leaves the opening
- * list and at least FOLLOW_FLOOR plies (10 Moves). Played opening theory alone never follows anything. The deepest match wins, then the older
- * Game. Needs the opening list: without it nothing follows. A whole replay (famousOf) is not a follow.
+ * is the famous score's Position at the same ply, from some ply no later than the one where the
+ * famous Game leaves the opening list: a Game that reached its theory by another Move order (a
+ * transposition) still follows. [at] must be at least FOLLOW_PAST plies past that exit and at least
+ * FOLLOW_FLOOR plies (10 Moves). Played opening theory alone never follows anything. The deepest
+ * match wins, then the older Game. Needs the opening list: without it nothing follows. A whole replay (famousOf) is not a follow.
  */
 export function followsOf(e, plies) {
   if (!names?.read || famousOf(e)) return null;
   let best = null, keys = null;
   for (const s of famousScores()) {
     keys ??= plies.map((p) => positionKey(p.pos));
+    // The longest run of shared Positions that starts inside the famous Game's theory.
     let at = 0;
-    while (at + 1 < keys.length && at + 1 < s.keys.length && keys[at + 1] === s.keys[at + 1]) at++;
+    const end = Math.min(keys.length, s.keys.length);
+    for (let i = 1, start = 0; i < end; i++) {
+      if (keys[i] !== s.keys[i]) { start = 0; continue; }
+      if (!start) { if (i > s.leaves) break; start = i; }
+      at = i;
+    }
     if (at < followsFrom(s)) continue;
     if (!best || at > best.at || (at === best.at && s.f.year < best.f.year)) best = { f: s.f, at, whole: at === s.keys.length - 1 };
   }
@@ -235,7 +242,8 @@ export const leavesLabel = ({ f }) => `Leaves ${famousName(f)} here`;
  * contain [text], read without case or accents, for three letters or more. An empty Set otherwise.
  */
 export function famousNamed(text) {
-  const fold = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  // Accents off, and any dash is a hyphen: "Lasker-Bauer" finds Lasker–Bauer.
+  const fold = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2010-\u2015]/g, "-").toLowerCase();
   const q = fold(text.trim());
   if (q.replace(/[^a-z]/g, "").length < 3) return new Set();
   return new Set([...(names?.scores.values() ?? [])].filter((f) => [f.name ?? "", f.players, f.white, f.black].some((t) => fold(t).includes(q))).map((f) => f.id));

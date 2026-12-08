@@ -126,6 +126,7 @@ body.sample .about { top: 34px; }
 .games button.famous .op, .famous-c { color: var(--famous); }
 .games button.follows { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--follows) 55%, transparent); }
 .games button.follows .op, .follows-c { color: var(--follows); }
+.games button.famous[aria-pressed="true"] { background: var(--panel2); }
 .games .gone { color: var(--soft); font-style: italic; }
 .empty { color: var(--soft); font-size: 14px; padding: 14px 0; margin: 0; }
 .games .grp { display: grid; gap: 6px; }

@@ -414,7 +414,7 @@ function wireSearch() {
       across((items) => [
         ...findByFamous(items, fam).map((it) => ({ ...it, group: FAMOUS })),
         ...(read?.test ? findByCodeStart(items, words, read.test).map((it) => ({ ...it, group: CODE })) : []),
-      ], () => q.value !== text, { empty: "No Game replays or follows this famous Game.", groups: [FAMOUS, CODE] });
+      ], () => q.value !== text, { empty: read?.test ? "No Game has a Log code that starts this way." : "No Game replays or follows this famous Game.", groups: [FAMOUS, CODE] });
       return;
     }
     if (!state.words) {

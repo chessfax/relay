@@ -742,7 +742,8 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   Every famous Game opens with a well-known line, so sharing its opening is no claim at all.
   - A famous Game leaves the opening list at its first Position the list does not name
     (`famousLeaves`). A Log Entry follows it when, ply by ply, every Position is the famous score's
-    Position at the same ply (a transposition inside that stretch counts) to a depth at least
+    Position at the same ply, from a ply no later than that exit (so a Game that reached the
+    theory by another Move order, a transposition, still follows), to a depth at least
     `FOLLOW_PAST` = 4 plies (2 Moves) past that exit, and at least `FOLLOW_FLOOR` = 20 plies (10
     Moves) in all (owner, 2026-12-08). Without the floor, Lasker–Bauer and Ed. Lasker–Thomas, which
     leave the list at ply 3, were "followed" by any Game playing 1.f4 d5 2.e3 Nf6 3.b3 e6 4.Bb2, an

@@ -384,6 +384,13 @@ async function test() {
       assert.equal(readEntry(short).follows, null, `${f.id} cut at ${from - 1}`);
       assert.equal(readEntry(famousEntry(f)).follows, null, `${f.id} replayed whole is famous, not a follow`);
     }
+    // A transposition into the theory still follows: Ed. Lasker–Thomas by 1.Nf3 e6 2.d4 (review of #27).
+    const et = FAMOUS.find((f) => f.id === "edlasker-thomas");
+    assert.deepEqual(et.moves.slice(0, 3), ["d2d4", "e7e6", "g1f3"]);
+    const moved = famousEntry(et, { moves: ["g1f3", "e7e6", "d2d4", ...et.moves.slice(3, 26), "a2a3"], ending: "agreement", result: "1/2-1/2" });
+    assert.equal(readEntry(moved).follows?.id, "edlasker-thomas", "another Move order into the same theory");
+    assert.equal(readEntry(moved).follows.at, 26);
+    assert.equal(readEntry(moved).follows.label, readEntry(famousEntry(et, { moves: [...et.moves.slice(0, 26), "a2a3"], ending: "agreement", result: "1/2-1/2" })).follows.label);
     const lb = FAMOUS.find((f) => f.id === "lasker-bauer");
     assert.equal(readEntry(famousEntry(lb, { moves: lb.moves.slice(0, 7), ending: "agreement", result: "1/2-1/2" })).follows, null, "1.f4 d5 2.e3 Nf6 3.b3 e6 4.Bb2 follows nothing");
   });
@@ -395,6 +402,7 @@ async function test() {
     assert.equal(read("lasker-bauer").follows.label, "Follows Lasker–Bauer to its last Move");
     assert.equal(read("lasker-bauer").famous, null);
     assert.equal(read("theory").follows, null, "theory only");
+    assert.ok(famousNamed("Lasker-Bauer").has("lasker-bauer"), "a plain hyphen finds the en dash");
     const fs6 = FAMOUS.find((f) => f.id === "fischer-spassky-6");
     const cut = famousEntry(fs6, { moves: fs6.moves.slice(0, 39), ending: "agreement", result: "1/2-1/2" });
     assert.match(readEntry(cut).follows.label, /^Follows Fischer–Spassky game 6 to 20\./);
