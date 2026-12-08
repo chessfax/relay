@@ -56,6 +56,7 @@ Open before production:
 - The pull requests the release session carries over from light-chess (#81, the web client at /play;
   #74, protocol 2.1).
 - Deploys from this repository (Workers Builds) and a public daily check of what runs.
-- Protocol v3: the vectors run in both test projects (test/v3/vectors.test.ts). Next: deploy to
-  staging, run the bare-`?` check and the v3 checks there (migration-v3.md steps 2 to 4), then the
-  items above.
+- Protocol v3: ae2e431 passed on staging (2026-12-07): the smoke check, `relay-v3-check.mjs`, the
+  bare `?`. An alarm counts as a Durable Object request; an idle `live-ticket` instance forgets its
+  key after 10 s (results in #16). Next: the sample client's run of the vectors against staging
+  (migration-v3.md step 3), then the items above.
