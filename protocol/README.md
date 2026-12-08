@@ -37,9 +37,11 @@ each client to the new tag.
   the table of `protocol.md`;
 - that each case's status agrees with the Errors table, an unknown v3 path gets `404`, a v3 path
   with another method `405`, and any query string, a bare `?` included, `400`;
-- the pins: every answer that hands a client a Game says its pin in `v`, a new Game gets the
-  default pin for the request majors the Relay serves, `gameV` is only `"2.0"` or `"3.0"`, and an
-  append's `v` is the pin of its Game;
+- the pins: every answer that hands a client a Game says its pin in `v`, a new Game (a switch's
+  pairing included) gets the default pin for the request majors the Relay serves, `gameV` is only
+  `"2.0"` or `"3.0"`, and an append's `v` is the pin of its Game;
+- that `POST /v3/match/switch` reads its body before the bearer: a malformed `timeControl` gets
+  `400` with no bearer, and a well-formed switch with no bearer gets `401 bad_seat_secret`;
 - that the example secrets are valid base64url of 32 bytes, and the live socket's lists parse or
   fail as stated, a non-canonical ticket included;
 - the page's own links: the allowed paths and query words are pinned in the script, and the prose

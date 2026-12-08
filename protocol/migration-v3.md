@@ -6,8 +6,9 @@ part of the protocol.
 
 ## Order
 
-1. Tag this repository `v3.0.0-rc.1` when the document merges. The Relay and the sample client build
-   against the release candidate.
+1. Tag this repository `v3.0.0-rc.1` when the document merges, and `v3.0.0-rc.2` once v3.0 carries
+   v2.1's cross-match ("Cross-match (2.1) in v3", below). The Relay and the sample client build
+   against `v3.0.0-rc.2`.
 2. The Relay serves v3 alongside v1 and v2, deployed to staging only. Major 2 keeps working on
    production, unchanged.
 3. The sample client runs every request and case of `vectors/requests-v3.json` against staging.
@@ -25,8 +26,8 @@ part of the protocol.
    is on production.
 8. The operator retires major 2 when "Retiring a major" in `protocol.md` allows it.
 
-`/health` must never report a protocol older than a route it serves. The Offer (below) is v3.1, so
-it is not part of this order: it ships in a later Relay release.
+`/health` must never report a protocol older than a route it serves. v3.0 carries the cross-match,
+so the Relay that serves v3 answers `"3.0"`, and 3.0 is newer than every 2.x route it serves.
 
 ## The Relay (chessfax/relay)
 
@@ -77,8 +78,8 @@ it is not part of this order: it ships in a later Relay release.
   `X-Relay-Major: 3` and `X-Relay-Seat-Hash`, and forwards the upgrade to the Game. A ticket whose
   last character is not canonical is `400 bad_request`.
 - `src/matchmaker.ts`: a pairing gets the default pin (`"2.0"` while major 2 is served), not the
-  older Ticket's `v`. A Ticket records the request major it was last opened or read on. The
-  `matched` answer and `409 ticket_matched` carry `v`.
+  older Ticket's `v`, a pairing made by a switch included. A Ticket records the request major it
+  was last opened or read on. The `matched` answer and `409 ticket_matched` carry `v`.
 - The Public Log: `POST /v3/log/day`, `POST /v3/log/entry` and `POST /v3/find`, answered from the
   Workers Cache API ("The Public Log (v3)"): the key is the SHA-256 of the canonical JSON of the
   parsed fields under `https://log-cache.invalid/<kind>/`; only `200` answers for sealed days are
@@ -134,7 +135,7 @@ it is not part of this order: it ships in a later Relay release.
 
 ## The Light Phone Tool (yarosz/light-chess)
 
-- `protocol/` and `PROTOCOL_VERSION` move to tag `v3.0.0-rc.1` for development and `v3.0.0` for the
+- `protocol/` and `PROTOCOL_VERSION` move to tag `v3.0.0-rc.2` for development and `v3.0.0` for the
   release.
 - `relay/Protocol.kt`: the path a request takes no longer comes from the Game's `Major`. Every
   request goes to `/v3/`, for a Game of any pin. A Game keeps its pin, and an append keeps the
@@ -207,20 +208,19 @@ one value opens, and a socket that offers two values fails, whether the second i
 a ticket; one reviewer of this design reproduced the same failure on Node 20.11.1. On Node 22.14.0
 and 25.5.0 both open. The sample client needs Node 22 or later, or another WebSocket library.
 
-## The Offer (light-chess PR #74)
+## Cross-match (2.1) in v3
 
-PR #74 adds an Offer to Find an opponent as protocol 2.1: an `offer` field on the `waiting` answer of
-`POST /v2/match`, and `POST /v2/match/accept` with the Ticket's bearer and a body of `{ v,
-timeControl }`. Its accept already carries no id in its path. Rebuild it on v3 only, as v3.1, after
-v3.0:
+Protocol 2.1 (tag `v2.1.0`, ADR 0008 in chessfax/relay) added the cross-match to Find an opponent:
+`waitingTimeControls` on a waiting answer and `POST /v2/match/switch`. It replaced the Offer of
+light-chess PR #74 (`offer`, `/match/accept`, planned as v3.1), which is not built.
 
-- The protocol: a v3.1 section in this repository, with `POST /v3/match/accept` and the `offer`
-  field on the `waiting` answer of `POST /v3/match`, tagged `v3.1.0` before any Relay release that
-  serves the route. Protocol 2 gets no 2.1, so production's protocol 2 does not change.
-- The Relay: in a release after the one that serves v3.0, so that `/health` answers `"3.1"` from
-  the first release that serves `/v3/match/accept`. An accepted Offer gets the default pin, as a
-  v3 pairing does.
-- The Tool: the Offer screens from PR #74, on `POST /v3/match/accept`.
+- The protocol: v3.0 carries it from `v3.0.0-rc.2`, as `POST /v3/match/switch` and
+  `waitingTimeControls` on the waiting answers of `POST` and `GET /v3/match` ("Request shapes
+  (v3)"). There is no v3.1 for it.
+- The Relay: the release that serves v3 serves `POST /v3/match/switch` too, with v3's order of
+  checks (the body before the bearer) and the default pin for the Game a switch makes.
+- Each client moves to the v3 switch with the rest of v3. A client on major 2 keeps
+  `POST /v2/match/switch` until it moves.
 
 ## What does not change
 

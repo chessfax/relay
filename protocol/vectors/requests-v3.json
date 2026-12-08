@@ -360,6 +360,40 @@
       }
     },
     {
+      "name": "match_switch",
+      "method": "POST",
+      "path": "/v3/match/switch",
+      "auth": "bearer",
+      "replaces": "POST /v2/match/switch",
+      "example": {
+        "headers": {
+          "Authorization": "Bearer Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        },
+        "body": {
+          "v": "3.0",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 7
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "status": "matched",
+          "v": "2.0",
+          "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+          "side": "black",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 7
+          },
+          "startedAt": 1790000500000,
+          "serverTime": 1790000600000
+        }
+      }
+    },
+    {
       "name": "contact_invite_open",
       "method": "POST",
       "path": "/v3/contact-invites/open",
@@ -1728,6 +1762,209 @@
         "status": "matched",
         "v": "2.0"
       }
+    },
+    {
+      "name": "switch_pairing_default_pin",
+      "why": "A Ticket opened through /v3/ at 3 days switches to the older Ticket waiting at 7 days. The Game gets the default pin, 2.0 while major 2 is served, not the 3.0 of either Ticket.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "before": [
+        {
+          "method": "POST",
+          "path": "/v3/match",
+          "body": {
+            "v": "3.0",
+            "timeControl": {
+              "kind": "correspondence",
+              "days": 7
+            },
+            "seatSecret": "EySCHMhIFaFWuKE4EImaExOzAU6bHY5Sf9V08sTMIP0"
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/v3/match",
+          "body": {
+            "v": "3.0",
+            "timeControl": {
+              "kind": "correspondence",
+              "days": 3
+            },
+            "seatSecret": "Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/v3/match/switch",
+        "query": null,
+        "headers": {
+          "Authorization": "Bearer Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        },
+        "body": {
+          "v": "3.0",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 7
+          }
+        }
+      },
+      "status": 200,
+      "code": null,
+      "extra": {
+        "status": "matched",
+        "v": "2.0"
+      }
+    },
+    {
+      "name": "switch_pairing_default_pin_after_flip",
+      "why": "The same switch after major 2 is retired: the default pin is 3.0.",
+      "relayMajors": [
+        1,
+        3
+      ],
+      "game": null,
+      "before": [
+        {
+          "method": "POST",
+          "path": "/v3/match",
+          "body": {
+            "v": "3.0",
+            "timeControl": {
+              "kind": "correspondence",
+              "days": 7
+            },
+            "seatSecret": "EySCHMhIFaFWuKE4EImaExOzAU6bHY5Sf9V08sTMIP0"
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/v3/match",
+          "body": {
+            "v": "3.0",
+            "timeControl": {
+              "kind": "correspondence",
+              "days": 3
+            },
+            "seatSecret": "Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/v3/match/switch",
+        "query": null,
+        "headers": {
+          "Authorization": "Bearer Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        },
+        "body": {
+          "v": "3.0",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 7
+          }
+        }
+      },
+      "status": 200,
+      "code": null,
+      "extra": {
+        "status": "matched",
+        "v": "3.0"
+      }
+    },
+    {
+      "name": "switch_no_ticket_waiting",
+      "why": "No Ticket opened before the caller's waits at 7 days. The caller's Ticket keeps waiting at 3 days.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "before": [
+        {
+          "method": "POST",
+          "path": "/v3/match",
+          "body": {
+            "v": "3.0",
+            "timeControl": {
+              "kind": "correspondence",
+              "days": 3
+            },
+            "seatSecret": "Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/v3/match/switch",
+        "query": null,
+        "headers": {
+          "Authorization": "Bearer Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        },
+        "body": {
+          "v": "3.0",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 7
+          }
+        }
+      },
+      "status": 409,
+      "code": "no_ticket_waiting"
+    },
+    {
+      "name": "switch_missing_bearer",
+      "why": "A well-formed switch with no bearer: the body is read first (steps 6 to 10), then the bearer (step 11).",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/match/switch",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 7
+          }
+        }
+      },
+      "status": 401,
+      "code": "bad_seat_secret"
+    },
+    {
+      "name": "switch_bad_time_control",
+      "why": "A switch with no bearer and a live Time Control gets 400, not 401: v3 reads the body before the bearer, v2.1's switch reads the bearer first.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/match/switch",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "timeControl": {
+            "kind": "live"
+          }
+        }
+      },
+      "status": 400,
+      "code": "unsupported_time_control"
     },
     {
       "name": "not_found",
