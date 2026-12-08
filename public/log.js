@@ -169,6 +169,12 @@ export function famousOf(e) {
 /** How many plies past the famous Game's own exit from the opening list a Game must still match it. */
 export const FOLLOW_PAST = 4;
 
+/** And how many plies of the famous score a Game must share in all: 10 Moves, so a commonplace start never follows. */
+export const FOLLOW_FLOOR = 20;
+
+/** The ply a Game must match a famous score through to follow it. */
+const followsFrom = (s) => Math.max(s.leaves + FOLLOW_PAST, FOLLOW_FLOOR);
+
 /** Each famous Game's Position keys, ply by ply (the start first), and the first ply the list does not name. */
 let scoresRead = null;
 function famousScores() {
@@ -188,11 +194,14 @@ function famousScores() {
 /** The ply a famous Game leaves the opening list at, by its id (for tests and the ruling's figures). */
 export const famousLeaves = (id) => famousScores().find((s) => s.f.id === id)?.leaves ?? null;
 
+/** The ply a Game must match a famous Game through to follow it, by its id. */
+export const famousFollowsFrom = (id) => { const s = famousScores().find((x) => x.f.id === id); return s ? followsFrom(s) : null; };
+
 /**
  * The famous Game a Game follows, or null: {f, at}, [at] the deepest ply up to which every Position
  * is the famous score's Position at the same ply (a transposition inside that stretch counts), when
  * [at] is at least FOLLOW_PAST plies past the ply where the famous Game itself leaves the opening
- * list. Played opening theory alone never follows anything. The deepest match wins, then the older
+ * list and at least FOLLOW_FLOOR plies (10 Moves). Played opening theory alone never follows anything. The deepest match wins, then the older
  * Game. Needs the opening list: without it nothing follows. A whole replay (famousOf) is not a follow.
  */
 export function followsOf(e, plies) {
@@ -202,7 +211,7 @@ export function followsOf(e, plies) {
     keys ??= plies.map((p) => positionKey(p.pos));
     let at = 0;
     while (at + 1 < keys.length && at + 1 < s.keys.length && keys[at + 1] === s.keys[at + 1]) at++;
-    if (at < s.leaves + FOLLOW_PAST) continue;
+    if (at < followsFrom(s)) continue;
     if (!best || at > best.at || (at === best.at && s.f.year < best.f.year)) best = { f: s.f, at, whole: at === s.keys.length - 1 };
   }
   return best;
