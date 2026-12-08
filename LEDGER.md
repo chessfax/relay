@@ -9,6 +9,14 @@
 - The Public Log's daily witness: the `log-witness` branch here carries the branch of the same name
   from light-chess (every day witnessed there, unchanged) and continues it.
 
+## Staging behind Cloudflare Access, 2026-12-08 (decision log PV62)
+
+Branch `staging/access`, draft PR. Scripts send an Access service token to staging only
+(`scripts/staging-access.mjs`); `env.staging` has `workers_dev: false`; the sample switch keys on
+staging.chessfax.com. The Access application and token are made in the account, outside the repo.
+The relay workflow needs the repository secrets `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`
+before a tagged deploy's staging check can pass.
+
 ## Cross-match in Find an opponent, protocol 2.1, 2026-12-07 (ADR 0008)
 
 On branch `relay/cross-match-2.1`, draft PR, not deployed. A waiting answer of `/v2/match` lists

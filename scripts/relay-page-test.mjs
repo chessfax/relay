@@ -223,9 +223,9 @@ async function test() {
     assert.equal(sampleOf("?sample=busy"), null, "only the plain names");
     assert.equal(sampleOf("?q=e4"), null);
     assert.deepEqual(await samples(true), [], "run: node scripts/relay-page-test.mjs --samples");
-    assert.ok(showsSampleSwitch("chessfax-staging.example.workers.dev"));
+    assert.ok(showsSampleSwitch("staging.chessfax.com"));
     assert.ok(showsSampleSwitch("localhost") && showsSampleSwitch("127.0.0.1"));
-    for (const host of ["chessfax.com", "chess-relay.yarosz.com", "xchessfax-staging.example"]) assert.ok(!showsSampleSwitch(host), host);
+    for (const host of ["chessfax.com", "chess-relay.yarosz.com", "xstaging.chessfax.com", "staging.chessfax.com.example", "chessfax-staging.example.workers.dev"]) assert.ok(!showsSampleSwitch(host), host);
     assert.equal(sampleHref("https://chessfax.com/?sample=short&q=e4#2026-12-01", null), "/?q=e4");
     assert.equal(sampleHref("https://chessfax.com/?sample=huge", "full"), "/?sample");
     assert.equal(sampleHref("https://chessfax.com/", "lone-king"), "/?sample=lone-king");
@@ -727,7 +727,7 @@ async function test() {
   await check("(browser) the sample switch shows on staging and this machine, never on production", async () => {
     const local = await page("busy", "?sample=short");
     assert.ok(local.includes('<p class="samples" id="samples">Sample: <a href="/">Off</a> / <a href="/?sample">Full</a> / <b aria-current="page">Short</b> / <a href="/?sample=empty">Empty</a> / <a href="/?sample=lone-king">Lone king</a> / <a href="/?sample=huge">Huge</a></p>'), "the switch, in the owner's words");
-    const staging = await page("busy", "", { host: "chessfax-staging.example.test" });
+    const staging = await page("busy", "", { host: "staging.chessfax.com" });
     assert.match(staging, /id="samples"/, "on a staging host");
     assert.match(staging, /<footer class="pagefoot"><p class="samples"/, "the footer shows, holding the switch");
     for (const host of ["chessfax.test", "chess-relay.example.test"]) {

@@ -51,7 +51,7 @@ export const MIN_BARS = 2;
 export const FILE_SAMPLES = ["full", "short", "empty", "lone-king"];
 export const SAMPLES = [...FILE_SAMPLES, "huge"];
 const SAMPLE_LABELS = { full: "Full", short: "Short", empty: "Empty", "lone-king": "Lone king", huge: "Huge" };
-export const showsSampleSwitch = (hostname) => hostname.startsWith("chessfax-staging.") || hostname === "localhost" || hostname === "127.0.0.1";
+export const showsSampleSwitch = (hostname) => hostname === "staging.chessfax.com" || hostname === "localhost" || hostname === "127.0.0.1";
 
 /** The sample a query string names: "full" for a bare `?sample`, null for none or an unknown name. */
 export function sampleOf(search) {

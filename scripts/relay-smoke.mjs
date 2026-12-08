@@ -10,6 +10,7 @@
 // plays a v1 Game between two Seats: redeem, two Moves, an early claim refused, resign.
 
 import { randomBytes } from "node:crypto";
+import { stagingFetch } from "./staging-access.mjs";
 
 const STAGING = "https://staging.chessfax.com";
 const args = process.argv.slice(2);
@@ -40,7 +41,7 @@ const HASH = "0".repeat(64);
 async function call(method, path, body, bearer) {
   const headers = { "Content-Type": "application/json" };
   if (bearer) headers.Authorization = `Bearer ${bearer}`;
-  const response = await fetch(`${base}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const response = await stagingFetch(`${base}${path}`, { method, headers, body: body ? JSON.stringify(body) : undefined });
   const text = await response.text();
   let json = null;
   try {
@@ -62,7 +63,7 @@ if (expectedCommit) {
 // assets without the Worker (wrangler.jsonc run_worker_first), so they are not checked here.
 if (base.startsWith("https:")) {
   for (const path of ["/health", "/v2/log"]) {
-    const plain = await fetch(`${base.replace(/^https:/, "http:")}${path}`, { redirect: "manual" }).catch(() => null);
+    const plain = await stagingFetch(`${base.replace(/^https:/, "http:")}${path}`, { redirect: "manual" }).catch(() => null);
     check(plain?.status === 426, `plain HTTP to ${path} is refused with 426 (got ${plain?.status})`);
   }
 }
@@ -75,7 +76,7 @@ const PAGE_HEADERS = {
   "referrer-policy": "no-referrer",
 };
 for (const path of ["/", "/page.js"]) {
-  const res = await fetch(`${base}${path}`).catch(() => null);
+  const res = await stagingFetch(`${base}${path}`).catch(() => null);
   await res?.arrayBuffer();
   const wrong = Object.entries(PAGE_HEADERS).filter(([name, value]) => res?.headers.get(name) !== value).map(([name]) => name);
   check(res?.status === 200 && wrong.length === 0, `${path} answers 200 with the page's headers${wrong.length ? ` (wrong: ${wrong.join(", ")})` : ""}`);
