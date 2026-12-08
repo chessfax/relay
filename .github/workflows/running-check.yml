@@ -43,6 +43,7 @@ jobs:
     outputs:
       previous: ${{ steps.list.outputs.previous }}
       commits: ${{ steps.list.outputs.commits }}
+      error: ${{ steps.list.outputs.error }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -68,13 +69,19 @@ jobs:
             done
           fi
           commits='[]'
+          error=''
           if [ "$previous" != null ]; then
             printf '%s' "$previous" > "$RUNNER_TEMP/previous.json"
-            commits=$(node scripts/running-check.mjs --past-commits --previous "$RUNNER_TEMP/previous.json") || commits='[]'
+            if ! commits=$(node scripts/running-check.mjs --past-commits --previous "$RUNNER_TEMP/previous.json" 2> "$RUNNER_TEMP/error.txt"); then
+              commits='[]'
+              error=$(tr -d '\r\n' < "$RUNNER_TEMP/error.txt" | cut -c1-300)
+              error=${error:-the listing stopped with no message}
+            fi
           fi
-          echo "previous record: $previous; commits deployed since: $commits"
+          echo "previous record: $previous; commits deployed since: $commits; ${error:+could not list: $error}"
           echo "previous=$previous" >> "$GITHUB_OUTPUT"
           echo "commits=$(jq -c . <<<"$commits")" >> "$GITHUB_OUTPUT"
+          echo "error=$error" >> "$GITHUB_OUTPUT"
 
   build:
     needs: history
@@ -134,6 +141,7 @@ jobs:
           COMMIT: ${{ steps.health.outputs.commit }}
           COMMITS: ${{ needs.history.outputs.commits }}
         run: |
+          set +e
           past='[]'
           n=0
           for c in $(jq -r '.[]? | strings' <<<"${COMMITS:-[]}" 2>/dev/null); do
@@ -150,8 +158,9 @@ jobs:
             dir="$RUNNER_TEMP/past-$c"
             if git -C checker worktree add -q --detach "$dir" "$c" &&
               (cd "$dir" && npm ci --ignore-scripts --no-audit --no-fund) &&
-              node checker/scripts/bundle.mjs --root "$dir" --outdir "$RUNNER_TEMP/built-$c" --json > "$RUNNER_TEMP/built-$c.json"; then
-              past=$(jq -c --arg c "$c" --slurpfile b "$RUNNER_TEMP/built-$c.json" '. + [{commit: $c, modules: $b[0].modules, toolchain: $b[0].toolchain}]' <<<"$past")
+              node checker/scripts/bundle.mjs --root "$dir" --outdir "$RUNNER_TEMP/built-$c" --json > "$RUNNER_TEMP/built-$c.json" &&
+              added=$(jq -ce --arg c "$c" --slurpfile b "$RUNNER_TEMP/built-$c.json" '. + [{commit: $c, modules: $b[0].modules, toolchain: $b[0].toolchain}]' <<<"$past"); then
+              past=$added
             else
               echo "::warning::$c did not build (the judge says could not check)"
             fi
@@ -189,6 +198,7 @@ jobs:
           BUILD_RESULT: ${{ needs.build.result }}
           PREVIOUS: ${{ needs.history.outputs.previous }}
           HISTORY_RESULT: ${{ needs.history.result }}
+          HISTORY_ERROR: ${{ needs.history.outputs.error }}
         run: |
           set +e -uo pipefail
           now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -196,9 +206,6 @@ jobs:
           if [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$CLOUDFLARE_READ_TOKEN" ]; then
             jq -n --arg t "$now" --arg u "$run_url" --arg c "$GITHUB_SHA" \
               '{result: "not configured", reason: "The secrets CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_READ_TOKEN do not exist in the environment running-check (README.md \"The daily check\"). Nothing was checked.", checked_at: $t, run_url: $u, checker_commit: $c, items: []}' > result.json
-          elif [ "$HISTORY_RESULT" != success ]; then
-            jq -n --arg t "$now" --arg u "$run_url" --arg c "$GITHUB_SHA" --arg h "$HISTORY_RESULT" \
-              '{result: "could not check", reason: "the history job ended with \($h), so the previous record and the commits deployed since are unknown.", checked_at: $t, run_url: $u, checker_commit: $c, items: []}' > result.json
           elif [ -z "$COMMIT" ]; then
             jq -n --arg t "$now" --arg u "$run_url" --arg c "$GITHUB_SHA" --arg b "$BUILD_RESULT" \
               '{result: "could not check", reason: "/health did not report a 40-hex commit (the build job ended with \($b)).", checked_at: $t, run_url: $u, checker_commit: $c, items: []}' > result.json
@@ -206,6 +213,11 @@ jobs:
             printf '%s' "$BUILT" > "$RUNNER_TEMP/built.json"
             printf '%s' "${BUILT_PAST:-[]}" > "$RUNNER_TEMP/built-past.json"
             args=(--commit "$COMMIT" --built "$RUNNER_TEMP/built.json" --built-past "$RUNNER_TEMP/built-past.json" --record result.json)
+            if [ "$HISTORY_RESULT" != success ]; then
+              args+=(--history-error "the history job ended with $HISTORY_RESULT")
+            elif [ -n "$HISTORY_ERROR" ]; then
+              args+=(--history-error "$HISTORY_ERROR")
+            fi
             if [ -n "$PREVIOUS" ] && [ "$PREVIOUS" != null ]; then
               printf '%s' "$PREVIOUS" > "$RUNNER_TEMP/previous.json"
               args+=(--previous "$RUNNER_TEMP/previous.json")

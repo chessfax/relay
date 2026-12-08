@@ -66,7 +66,8 @@ instead: GitHub runs a `shell: bash` step with `-e`, so the judge step stopped w
 exited 1 and wrote no record. Now the judge step runs with `+e`, and step 12 counts a past version
 as verified when its code equals a clean build of the main commit its `RELAY_COMMIT` names: a new
 `history` job (read-only token) lists those commits, and the `build` job (no secrets) builds up to 6.
-A run after a failed one reaches back to the last record that verified a version.
+A record carries a verified version only when step 12 passed or was not checked, so a run never
+skips a deployment that an earlier run could not check.
 
 ## Protocol v3, 2026-12-07 and 2026-12-08 (merged, not deployed to production)
 

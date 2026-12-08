@@ -457,11 +457,19 @@ The steps:
     have been cut short, and the result is "could not check".
 
     The builds of past commits: the `history` job, with the read-only token, lists the commits that
-    the versions deployed since the previous record name, and the `build` job builds each one that
-    is on `main` the way step 3 builds the current one, at most 6 per run. A version whose commit
-    was not built (over the cap, or the build failed) gives "could not check", and so does a version
-    whose code could not be read. So several deploys of different commits between two runs pass,
-    and a run after a failed or missed one reaches back to the last record that verified a version.
+    the versions deployed since the previous record name (leaving out the current version and the
+    one that record verified), and the `build` job builds each one that is on `main` the way step 3
+    builds the current one, at most 6 per run. A version whose commit was not built (over the cap,
+    the build failed, or it was deployed after the `history` job listed the commits) gives "could
+    not check", and so does a version whose code could not be read. If the `history` job could not
+    list the commits, step 12 is "could not check" with its cause, and the other steps are still
+    judged. So several deploys of different commits between two runs pass.
+
+    A record carries a verified version only when step 12 passed or was not checked. After a run
+    whose step 12 failed or could not check, the next run compares against the same earlier record
+    again, so an unchecked deployment is never skipped. A "could not check" clears once the missing
+    build or answer is there. A fail stays on every run: nothing in the workflow clears it, and what
+    to do about it is the owner's call after looking at the deployment.
 13. The `build` job passes the commit to the `judge` job as an argument. The judge reads `/health`
     again before the API reads and after the download. If either read, or the deployment, differs,
     it reads everything once more; if they still differ, the result is "could not check". (In

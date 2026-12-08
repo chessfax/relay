@@ -1,5 +1,5 @@
 {
-  "about": "Answers of the Cloudflare API for the production Worker, read on 2026-12-07 with GET only, trimmed: three of seven deployments, the code replaced by a one-line module, and every id, name and address replaced (binding and class names are the repository's own). scripts/running-check.mjs --self-test replays them. Deployment ...011 (version ...012, commit dddd..., the build in past_builds) is made up: a deploy of another commit on main between two runs.",
+  "about": "Answers of the Cloudflare API for the production Worker, read on 2026-12-07 with GET only, trimmed: three of seven deployments, the code replaced by a one-line module, and every id, name and address replaced (binding and class names are the repository's own). scripts/running-check.mjs --self-test replays them. Deployment ...011 (version ...012, commit dddd..., the build in past_builds) is made up: a deploy of another commit on main between two runs. Version ...008 names commit bbbb... (made up; its code is the previous record's).",
   "account": "0a000000000000000000000000000001",
   "worker": "relay",
   "hostnames": [
@@ -831,6 +831,187 @@
             {
               "name": "RELAY_COMMIT",
               "text": "dddddddddddddddddddddddddddddddddddddddd",
+              "type": "plain_text"
+            }
+          ]
+        }
+      },
+      "success": true,
+      "errors": [],
+      "messages": []
+    },
+    "/accounts/0a000000000000000000000000000001/workers/scripts/relay/versions/00000000-0000-4000-8000-000000000008": {
+      "result": {
+        "id": "00000000-0000-4000-8000-000000000008",
+        "number": 7,
+        "metadata": {
+          "created_on": "2026-12-07T04:23:21.780711Z",
+          "source": "wrangler",
+          "author_id": "0c000000000000000000000000000001",
+          "author_email": "owner@example.com",
+          "has_preview": false
+        },
+        "annotations": {
+          "workers/triggered_by": "upload"
+        },
+        "resources": {
+          "script": {
+            "etag": "0000000000000000000000000000000000000000000000000000000000000000",
+            "handlers": [
+              "fetch",
+              "scheduled"
+            ],
+            "named_handlers": [
+              {
+                "name": "AddressKey",
+                "handlers": [
+                  "class"
+                ]
+              },
+              {
+                "name": "CorrespondenceGame",
+                "handlers": [
+                  "class"
+                ]
+              },
+              {
+                "name": "Heartbeat",
+                "handlers": [
+                  "class"
+                ]
+              },
+              {
+                "name": "Matchmaker",
+                "handlers": [
+                  "class"
+                ]
+              },
+              {
+                "name": "PublicLog",
+                "handlers": [
+                  "class"
+                ]
+              }
+            ],
+            "last_deployed_from": "wrangler"
+          },
+          "script_runtime": {
+            "migration_tag": "v4",
+            "assets": {
+              "raw_headers": "# Workers Static Assets reads this file and never serves it. Every file gets the page's headers\n# (src/page.ts PAGE_HEADERS; test/v2/page.test.ts checks that the two match).\n/*\n  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n  X-Frame-Options: DENY\n  Referrer-Policy: no-referrer\n  Strict-Transport-Security: max-age=31536000\n",
+              "static_routing": {
+                "user_worker": [
+                  "/health",
+                  "/v*"
+                ]
+              },
+              "serve_directly": true,
+              "raw_run_worker_first": [
+                "/health",
+                "/v*"
+              ],
+              "base_path": "/"
+            },
+            "compatibility_date": "2026-08-01",
+            "usage_model": "standard"
+          },
+          "bindings": [
+            {
+              "class_name": "AddressKey",
+              "name": "ADDRESS_KEY",
+              "namespace_id": "d0000000000000000000000000000015",
+              "type": "durable_object_namespace"
+            },
+            {
+              "dataset": "relay",
+              "name": "ANALYTICS",
+              "type": "analytics_engine"
+            },
+            {
+              "name": "ASSETS",
+              "type": "assets"
+            },
+            {
+              "name": "CREATE_LIMITER",
+              "namespace_id": "1002",
+              "simple": {
+                "limit": 10,
+                "period": 60
+              },
+              "type": "ratelimit"
+            },
+            {
+              "name": "CREATE_WIDE_LIMITER",
+              "namespace_id": "1004",
+              "simple": {
+                "limit": 100,
+                "period": 60
+              },
+              "type": "ratelimit"
+            },
+            {
+              "class_name": "CorrespondenceGame",
+              "name": "GAME",
+              "namespace_id": "d0000000000000000000000000000016",
+              "type": "durable_object_namespace"
+            },
+            {
+              "class_name": "Heartbeat",
+              "name": "HEARTBEAT",
+              "namespace_id": "d0000000000000000000000000000017",
+              "type": "durable_object_namespace"
+            },
+            {
+              "name": "MATCH_LIMITER",
+              "namespace_id": "1005",
+              "simple": {
+                "limit": 10,
+                "period": 60
+              },
+              "type": "ratelimit"
+            },
+            {
+              "class_name": "Matchmaker",
+              "name": "MATCHMAKER",
+              "namespace_id": "d0000000000000000000000000000018",
+              "type": "durable_object_namespace"
+            },
+            {
+              "name": "MATCH_WIDE_LIMITER",
+              "namespace_id": "1006",
+              "simple": {
+                "limit": 100,
+                "period": 60
+              },
+              "type": "ratelimit"
+            },
+            {
+              "class_name": "PublicLog",
+              "name": "PUBLIC_LOG",
+              "namespace_id": "d0000000000000000000000000000019",
+              "type": "durable_object_namespace"
+            },
+            {
+              "name": "REDEEM_LIMITER",
+              "namespace_id": "1001",
+              "simple": {
+                "limit": 10,
+                "period": 60
+              },
+              "type": "ratelimit"
+            },
+            {
+              "name": "REDEEM_WIDE_LIMITER",
+              "namespace_id": "1003",
+              "simple": {
+                "limit": 100,
+                "period": 60
+              },
+              "type": "ratelimit"
+            },
+            {
+              "name": "RELAY_COMMIT",
+              "text": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
               "type": "plain_text"
             }
           ]
