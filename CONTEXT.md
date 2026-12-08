@@ -59,12 +59,18 @@ of a new Correspondence Game: Share or enter a code, in Play online. It works on
 _Avoid_: game code, link, token
 
 **Contact**:
-Two players who have played once and can play again: a secret only their two phones hold, built from
-two halves passed through a Game. The Relay holds the halves until both phones have read them (at
-most until the Game is deleted), then forgets them. From then on no one else, the Relay included,
-can link a Contact Invite to that Game or tell that the two phones know each other. Its screens are
-parked (decision log PV10).
+Two players who have played once and can play again: a secret only their two phones hold. From
+protocol 3.2 the phones build it by a Diffie-Hellman exchange of two Contact keys passed through a
+Game, so the Relay, which sees only the public keys, can't compute it (decision log PV70). Protocol
+2.0's two halves, which the Relay could combine while it held them, are still accepted and forgotten
+as before. Its screens are parked (decision log PV10).
 _Avoid_: friend list, buddy, follower
+
+**Contact key**:
+A phone's ephemeral P-256 public key for one Contact offer, sent as `contactKey` on a `contactOffer`
+(protocol 3.2). The Relay checks its form only and forgets it once both Seats' reads say, by their
+`since`, that they hold it (at most until the Game is deleted).
+_Avoid_: public key (alone), contact half
 
 **Contact Invite**:
 An invite between the two phones of a Contact, opened at an id both phones derive from the Contact's
