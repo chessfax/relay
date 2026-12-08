@@ -3,7 +3,8 @@
 The relay at https://chessfax.com: a Cloudflare Worker that carries Correspondence Games between two
 Seats and publishes finished Games in the Public Log. It holds no chess of its own (ADR 0002): since
 protocol 3.1 it judges every append by calling a rules module per kind of Game (`src/rules/`, PV67),
-and the chess module is the page's `public/chess.js`. Its clients
+and the chess module is chessfax/protocol's `rules/chess.js` (MIT, PV70), from the pinned
+`protocol/` copy. Its clients
 are Chess for the Light Phone III (yarosz/light-chess), the Playdate client and the web page it
 serves.
 
@@ -17,16 +18,16 @@ serves.
 ## Layout
 
 - `src/`: the Worker and its Durable Objects. `src/rules/`: the referee's boundary (`index.ts`), one
-  module per kind of Game (`chess.ts`, over `public/chess.js`), and a synchronous SHA-256. A change to
-  `public/chess.js` is a change to the referee: `scripts/rules-conformance.mjs` and
-  `test/rules/` must pass. `test/`: tests in workerd (`npm test`).
-- `public/`: the public page at `/`, served as static assets.
+  module per kind of Game (`chess.ts`, over `protocol/rules/chess.js`), and a synchronous SHA-256. The
+  chess rules change only in chessfax/protocol, where they are held to the vectors and to random
+  Games, and arrive with a new tag; `test/rules/` must pass. `test/`: tests in workerd (`npm test`).
+- `public/`: the public page at `/`, served as static assets. `public/chess.js` is a copy of
+  `protocol/rules/chess.js` for the page; `scripts/protocol-check.sh` fails when they differ.
 - `protocol/`: a copy of chessfax/protocol at the tag in `PROTOCOL_VERSION`. Never edit it here:
   change chessfax/protocol, tag it, and copy the tag in. `scripts/protocol-check.sh` guards it.
 - `scripts/`: `verify-log.mjs` (verifies the Public Log; the daily `log-witness` workflow runs it),
   `relay-smoke.mjs` (checks a deployed Relay), `staging-access.mjs` (staging's Access headers), `relay-page-test.mjs` (the page's tests),
-  `rules-conformance.mjs` (the page's chess rules against `protocol/vectors`), `rules-mutations.mjs`
-  (plants bugs in a copy of `public/chess.js`; not in CI), `relay-favicon.py`, `openings.mjs` (builds `public/openings.json` from the pinned Lichess opening
+  `relay-favicon.py`, `openings.mjs` (builds `public/openings.json` from the pinned Lichess opening
   list), `play-games.mjs`,
   `relay-v3-check.mjs` (checks a v3 Relay on staging), `board.mjs`, `dev-config.mjs`, `protocol-check.sh`, `public-files-check.sh`,
   `bundle.mjs` (builds the bundle and prints its SHA-256), `deploy.mjs` (`npm run deploy`, the only
@@ -37,7 +38,7 @@ serves.
 
 `npm ci && npm run check` (typecheck, tests, dry-run bundles), `scripts/protocol-check.sh`,
 `scripts/public-files-check.sh`, `node scripts/verify-log.mjs --self-test`, `node scripts/staging-access.mjs --self-test`, `node scripts/relay-page-test.mjs`,
-`node scripts/relay-page-test.mjs --samples --check`, `node scripts/rules-conformance.mjs`, `node scripts/openings.mjs --check`, `python3 scripts/relay-favicon.py --check`,
+`node scripts/relay-page-test.mjs --samples --check`, `node scripts/openings.mjs --check`, `python3 scripts/relay-favicon.py --check`,
 `node scripts/bundle.mjs --self-test`, `node scripts/deploy.mjs --self-test`,
 `node scripts/running-check.mjs --self-test`.
 The `relay` workflow runs all of them on every pull request. Node 22 (`.node-version`).

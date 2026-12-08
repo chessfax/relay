@@ -51,8 +51,8 @@ on every change.
 | Insufficient material, the order of the Result rules, the time rule, resignation, draw offers, and the strict Move reader | A second implementation in `cross-check.py`, written from this README. python-chess has none of these rules, or has a different insufficient-material rule. Where python-chess's rule would give another Result, the script prints a known difference. |
 | FEN refusals | python-chess, except for three FENs it reads: "five fields", "a castling right written twice" and "a fullmove number of 0". These three rest on the reference alone, and the script lists them. |
 
-The time rule lives outside the page's `chess.js` (chessfax/relay), which has no clock. A referee
-that uses `chess.js` needs the time rule from somewhere else.
+`rules/chess.js` is checked against these files by `scripts/rules-vectors.mjs`, and against fresh
+random Games by `rules/check-games.mjs` (`rules/README.md`).
 
 ## Common rules
 

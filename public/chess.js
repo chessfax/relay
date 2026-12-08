@@ -1,5 +1,7 @@
-// The chess rules of the page and of the Relay's referee (ADR 0002 as amended, src/rules/chess.ts),
-// held to protocol/vectors by scripts/rules-conformance.mjs. The page replays each Log Entry's UCI Moves. A square is rank * 8 + file (a1 = 0, h8 = 63); a piece is one letter,
+// SPDX-License-Identifier: MIT
+// The chess rules of ChessFax in JavaScript (rules/README.md): legal Moves, SAN, the Position key the
+// digest is taken of, the Result rules and the time rule of vectors/README.md. The Relay's referee and
+// its page both run this file. A square is rank * 8 + file (a1 = 0, h8 = 63); a piece is one letter,
 // upper case for White ("PNBRQK"), lower case for Black.
 
 const KNIGHT = [[1, 2], [2, 1], [-1, 2], [-2, 1], [1, -2], [2, -1], [-1, -2], [-2, -1]];

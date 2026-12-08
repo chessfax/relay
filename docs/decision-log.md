@@ -813,3 +813,18 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   Why: the old projection published `1-0` for a Game the rules call a draw (Black out of time
   against a lone king), and a Public Log entry is permanent. Found while migrating the tests to the
   referee (relay#31).
+
+## The rules as a gift (coordinator, owner's yes of 2026-12-08)
+- PV70 RULING (owner's yes, 2026-12-08; AMENDS PV67 on where the chess module lives): the chess
+  rules (`public/chess.js`), their vector runner (`scripts/rules-conformance.mjs`) and the mutation
+  script (`scripts/rules-mutations.mjs`) move to chessfax/protocol under MIT, relicensed by their
+  author, as `rules/chess.js`, `scripts/rules-vectors.mjs` and `scripts/rules-mutations.mjs`. Nothing
+  else moves: the rules file imports nothing, and the referee's state and boundary (`src/rules/`)
+  stay here under AGPL. The referee imports `protocol/rules/chess.js` from the pinned copy; the page
+  serves `public/chess.js`, a byte copy that `scripts/protocol-check.sh` holds equal to it. The rules
+  change only in chessfax/protocol, whose CI holds them to the vectors and to random Games from
+  python-chess (`rules/check-games.mjs`; 200 per change, 20,000 nightly); yarosz/light-chess replays
+  random Games of its Kotlin rules core through the same file.
+  Why: the vectors cover only the Positions someone wrote down, and a bug anywhere else makes the
+  referee refuse an honest Move; one MIT file lets any client writer run the same rules, and lets
+  every rules book test itself against it on fresh Games.

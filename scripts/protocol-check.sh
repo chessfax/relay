@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fails if the committed protocol/ is not chessfax/protocol at the tag and commit in PROTOCOL_VERSION
-# ("<tag> <commit>"), minus that repository's own .github/ and scripts/. The tests read this copy.
+# ("<tag> <commit>"), minus that repository's own .github/ and scripts/, or if public/chess.js, which
+# the page serves, is not protocol/rules/chess.js (PV70). The tests and the referee read this copy.
 #   scripts/protocol-check.sh            compare with chessfax/protocol on GitHub
 #   scripts/protocol-check.sh <dir>      compare with a local clone of chessfax/protocol
 set -euo pipefail
@@ -30,5 +31,11 @@ if diff -r "$work/want" "$work/have/protocol" >/dev/null; then
 else
   echo "protocol: protocol/ at HEAD differs from chessfax/protocol $tag ($commit):" >&2
   diff -r "$work/want" "$work/have/protocol" >&2 || true
+  exit 1
+fi
+if git show HEAD:public/chess.js | cmp -s - "$work/have/protocol/rules/chess.js"; then
+  echo "protocol: public/chess.js is protocol/rules/chess.js"
+else
+  echo "protocol: public/chess.js is not protocol/rules/chess.js; copy it from there (PV70)" >&2
   exit 1
 fi

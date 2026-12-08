@@ -1,11 +1,11 @@
-// The chess rules module: the rules of public/chess.js (the page's, held to protocol/vectors by
-// scripts/rules-conformance.mjs), stepped one entry at a time from a stored state.
+// The chess rules module: protocol/rules/chess.js (chessfax/protocol's, under MIT, held there to its
+// vectors and to random Games, PV70), stepped one entry at a time from a stored state.
 //
 // The state is the first four fields of the canonical FEN, the halfmove clock, and the digests (their
 // first 16 hex characters) of the Positions since the last pawn Move or capture: no earlier Position
 // can occur again, so those are all that threefold repetition needs.
 
-import { endOf, positionKey, legalMoves, playMove, squareName, startPosition, timeResult } from "../../public/chess.js";
+import { endOf, positionKey, legalMoves, playMove, squareName, startPosition, timeResult } from "../../protocol/rules/chess.js";
 import type { Judged, RulesModule, Verdict } from "./index";
 import { sha256Hex } from "./sha256";
 
