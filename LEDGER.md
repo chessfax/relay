@@ -6,9 +6,20 @@
   scripts, workflows, ADRs, rulings and the service's privacy statement moved in. Production runs
   55cff23 from this repository, deployed by hand on 2026-12-06 (README.md "How deploys happen today").
 - `protocol/` is chessfax/protocol v3.0.0 (since #22, 2026-12-08); the referee PR moves it to
-  v3.1.0-rc.2.
+  v3.1.0-rc.2, and the Contacts PR (branch `contacts/dh`) to v3.2.0-rc.1.
 - The Public Log's daily witness: the `log-witness` branch here carries the branch of the same name
   from light-chess (every day witnessed there, unchanged) and continues it.
+
+## Contacts by Diffie-Hellman, protocol 3.2, 2026-12-08 (PV70)
+
+Draft PR, not deployed. A `contactOffer` may carry `contactKey` (a P-256 public key, form checked
+only) in place of `contact`; reads, sync and live pushes carry it until both Seats' reads' `since`
+pass it, then `contactForgotten`. Storage: `contact` holds either value, the new `contact_field`
+column says which (added to older Games' tables by the Game's constructor), and `heldSeq` in the
+Game's meta keeps each Seat's highest `since`. `/health` says 3.2. Tests: `test/v3/contact-keys.test.ts`
+replays `protocol/vectors/contacts-v3.2.json` on `/v2/` and `/v3/` for pins 2.0 and 3.0. Time per
+append inside the Game (`test/v3/contact-key-cpu.test.ts`): p99 at most 0.24 ms over 5 runs.
+Before production: the privacy statement's text on Contacts (another PR), and the referee's deploy.
 
 ## The referee, protocol 3.1, 2026-12-08 (PV67, amends ADR 0002)
 

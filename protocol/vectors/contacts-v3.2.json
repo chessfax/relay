@@ -1,0 +1,418 @@
+{
+  "description": "Protocol v3.2 Contacts: each Seat's contactKey (P-256 public key, SEC1 uncompressed, unpadded base64url), the ECDH output z (X coordinate, 32 bytes), the HKDF-SHA256 info and contact secret, and the first Contact Invite ids. 'keys' lists contactKey values with the Relay's format check ('accept' or '400') and the phone's ('accept' or 'refuse'); a phone also refuses a contactKey equal to its own. Written by scripts/contact-vectors.mjs.",
+  "curve": "P-256",
+  "kdf": {
+    "hash": "SHA-256",
+    "salt": "",
+    "infoPrefix": "chessfax-contact-3.2",
+    "length": 32
+  },
+  "derivation": [
+    {
+      "name": "pair_1",
+      "white": {
+        "privateKey": "608b5e09c47cc247f6464677a073c52fa41cb2e65e332d5f6139fcae30e1be20",
+        "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOc"
+      },
+      "black": {
+        "privateKey": "045eaf1dc16c3b6744030cf315480613fefdfdbdc6a3ebf460266e0cf62af722",
+        "contactKey": "BCXsfS1Ba9FOv93W1pOOaNEyiNAGyru6BW447NUDNDU_rDJK_OISO5-eFH-_Z35R9mpn8_23lCw8PyhrUTIn9n0"
+      },
+      "z": "763b6d534c3e932f75b2bec45d0d3ad4fc5f0c669f0f5a7ea962ca24748bb7b8",
+      "info": "chessfax-contact-3.2.BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOc.BCXsfS1Ba9FOv93W1pOOaNEyiNAGyru6BW447NUDNDU_rDJK_OISO5-eFH-_Z35R9mpn8_23lCw8PyhrUTIn9n0",
+      "secret": "c92b20281c6e4f49e931bad717329c0d69beeaa5780cb42c6ba3c139389348dc",
+      "ids": [
+        {
+          "n": 1,
+          "id": "75fc63d36a6684dba83ad70b7e89f2891e59f60c3a2ba4f399c42681279de5b9"
+        },
+        {
+          "n": 2,
+          "id": "11717f105226bddf53acd7d91e58c2890a685840f793db3f37abecd3d03146c5"
+        },
+        {
+          "n": 3,
+          "id": "4ff3c4b909fc647f50ad6a8d362ff6afa0b5516832abe179dcfde39f55390654"
+        }
+      ]
+    },
+    {
+      "name": "pair_2",
+      "white": {
+        "privateKey": "0a5b3ca290a7938346a47233493b989530f0b1ce0cc2aafab20f52e5a3a41b3a",
+        "contactKey": "BJ5bbxrbyt_j4fUzIkNG4OU4Vj55Q09awkBI-RogVI1jzJqeIkdOymL__EH6MvTPaKWA4Q8u4VFgnc9BJG5D8TA"
+      },
+      "black": {
+        "privateKey": "6b8da430faa6b9a27fd1519384400f28bc793fd72f06bc79564a34a0d00c5e2e",
+        "contactKey": "BEY-FNH0sM99tQHf-B2XXlXng6i_mo-__6jCeI2-k45IGGl48IQRDg2QVvi4--p4d8HvxuuKl11HbUlBHfD86cc"
+      },
+      "z": "97a8a7f54902a28fa011fccf0683a7bf146d6c6a307e72931a8ff3d6ed1eb567",
+      "info": "chessfax-contact-3.2.BEY-FNH0sM99tQHf-B2XXlXng6i_mo-__6jCeI2-k45IGGl48IQRDg2QVvi4--p4d8HvxuuKl11HbUlBHfD86cc.BJ5bbxrbyt_j4fUzIkNG4OU4Vj55Q09awkBI-RogVI1jzJqeIkdOymL__EH6MvTPaKWA4Q8u4VFgnc9BJG5D8TA",
+      "secret": "bdbb56cc4a8eea268db032d10b455e42aa534491cb7d68addcd35d4e2f633ffa",
+      "ids": [
+        {
+          "n": 1,
+          "id": "d260fbe0f618a37bdd1b89c694d3d96b2942cf2c298f1e4d3ebb2857e419613e"
+        },
+        {
+          "n": 2,
+          "id": "ac3608965323daa441d539477aae2a3fd494461de8b795c2e76cc4efa17bf49e"
+        },
+        {
+          "n": 3,
+          "id": "3b153e3afaa42528022d4f1177268d910112be468ce52e69f4c76e5d5bb92ce8"
+        }
+      ]
+    },
+    {
+      "name": "pair_3",
+      "white": {
+        "privateKey": "5067e2ffe0919d905b21483727f2bfab98db8241d2db6dbd4722b7b7fbf042ab",
+        "contactKey": "BCZAHd34SnTzwTBrm_ayPPyHp83nMfc-dm89M6VOXVfh49CIjMTFPHYsubHP0Csrx8cegJAfjZjfGa2FonOrG94"
+      },
+      "black": {
+        "privateKey": "acb930dc87c07ae485cbcdbcc7fa7f89bb75eeb63a0af276d38179be696132e6",
+        "contactKey": "BBD3nOcgKb-nWebtvtM1CgqQBR6bk0kbT2Fx5d0129YHL_wO6fbQERwjTnPTA5oLQWoOnL76GB85Nyfu3Ct3L08"
+      },
+      "z": "7137d29d57d00be15f9803246516a7620cfeca486514816f929229d88c5eb6e0",
+      "info": "chessfax-contact-3.2.BBD3nOcgKb-nWebtvtM1CgqQBR6bk0kbT2Fx5d0129YHL_wO6fbQERwjTnPTA5oLQWoOnL76GB85Nyfu3Ct3L08.BCZAHd34SnTzwTBrm_ayPPyHp83nMfc-dm89M6VOXVfh49CIjMTFPHYsubHP0Csrx8cegJAfjZjfGa2FonOrG94",
+      "secret": "f23ecd4c46a60283574068d055a5c45ec99731d165b320743f0a944989edaf91",
+      "ids": [
+        {
+          "n": 1,
+          "id": "f33de0ae17750222ee7e3a788166ca6ba9ab470c4266253790cf420721dcd199"
+        },
+        {
+          "n": 2,
+          "id": "65965164e321f3e9bcc6cae8c54821eeb9ea009663a5fe11df16acf560d2c8ca"
+        },
+        {
+          "n": 3,
+          "id": "a78b179b708858e17ed6c6fae91d35cdfe56a3b9f38fe74dba377f28d8e96bad"
+        }
+      ]
+    },
+    {
+      "name": "ascii_order_is_not_byte_order",
+      "white": {
+        "privateKey": "8d681331c36b5bcef9697293bbb0640c4420b3759e8fdf9c3a1863cbdaaad572",
+        "contactKey": "BH4y_gv9Yq00dJDOKvikod2zb0n-EsWURiRyJiOhAvHCq2SYUmvU9LYd3-YdM4EtyWtmKMgQkHCUMn7gJHHonTs"
+      },
+      "black": {
+        "privateKey": "9aa689145ef8a98485dad417693703ad1fb469ad7974264d7f0cf088001a2bbf",
+        "contactKey": "BHPo9n0yahVtPW_QExPE4EGiv9hLMPejS4czAhZjPD9yVY8pObaWEc_dISDPIU_DFUbe_a8If3ssq8dIov_tcJ4"
+      },
+      "z": "c43cfd58bcc6f159af73e3b22b02427ab7cd1da2f4365b170d1e724a732f00c4",
+      "info": "chessfax-contact-3.2.BH4y_gv9Yq00dJDOKvikod2zb0n-EsWURiRyJiOhAvHCq2SYUmvU9LYd3-YdM4EtyWtmKMgQkHCUMn7gJHHonTs.BHPo9n0yahVtPW_QExPE4EGiv9hLMPejS4czAhZjPD9yVY8pObaWEc_dISDPIU_DFUbe_a8If3ssq8dIov_tcJ4",
+      "secret": "3869442129beda5eb38ede3ef4e671fd1f8275add71e91642555f3642b8a2e98",
+      "ids": [
+        {
+          "n": 1,
+          "id": "3fcfcc1586a9346bb9adfd664f7fc4016c639e392617f0a648c28f3c2594b0c7"
+        },
+        {
+          "n": 2,
+          "id": "14a36938f3eee473be8093029c62ef2a338911f841560cf89c2755de9e8361b1"
+        },
+        {
+          "n": 3,
+          "id": "32f5afcaf072405c305fb9727a0264bc1d1b2b6cc15d9d6fd4061c7c72bdebd8"
+        }
+      ]
+    },
+    {
+      "name": "z_starts_with_zero",
+      "white": {
+        "privateKey": "172073549d2419b3ab9f5c9bbe9a32a7dbfb7526cbaeace404da9d37e9fa0fca",
+        "contactKey": "BJNSWqN0HkdAYKfJKmPcbuF1HhXPoEvBwDL5hxx7BtotSBdf6ZWHvVM4jehg5acfE27cowpW1AJmwiT6KBkQ7Hs"
+      },
+      "black": {
+        "privateKey": "71a917daf9a7cb76891d4d87f2ee1b47a55e23af9c5d163e770804bf64bff4bd",
+        "contactKey": "BHXs7REH3k1CBdqVObx2HyQgOyXZTdFDDSgqONrp6HiWkgQwLxndPSh3iJIlOCPa4Glyic_M7zftZk7KSVadn0g"
+      },
+      "z": "00c0264a2308594fad58e19e4411545544fbeebb54546349f028e136e4a62abb",
+      "info": "chessfax-contact-3.2.BHXs7REH3k1CBdqVObx2HyQgOyXZTdFDDSgqONrp6HiWkgQwLxndPSh3iJIlOCPa4Glyic_M7zftZk7KSVadn0g.BJNSWqN0HkdAYKfJKmPcbuF1HhXPoEvBwDL5hxx7BtotSBdf6ZWHvVM4jehg5acfE27cowpW1AJmwiT6KBkQ7Hs",
+      "secret": "804cb75dccd38c9e5daab6641e88752eb709f17f3d05c49c9e4c472fe1666941",
+      "ids": [
+        {
+          "n": 1,
+          "id": "c979e9fc7bcc2e73cd406a111113b3c520ee5827786f8b0d8c89d4b3626ebc20"
+        },
+        {
+          "n": 2,
+          "id": "98ab4db4ee91a2512543fe05072b238146dfaa968db1742eefb247f2820f61ce"
+        },
+        {
+          "n": 3,
+          "id": "e66880268ecb089476dcd525b07d09a18d8fbdfa2ce40e6031c083344725edc8"
+        }
+      ]
+    },
+    {
+      "name": "coordinate_starts_with_zero",
+      "white": {
+        "privateKey": "aa4b4fc904d47748964f385bfb9ebd678c121e260b4b1dbcb7cc237996c88fa4",
+        "contactKey": "BAD7y3GBP7_XpJg4jWt-kmqi-Y9U4-nQwhPl-2dXFzNQpBJNSZGcc15HIg2UWgd6Ve70LN53WlWjzy0ztVD-NmI"
+      },
+      "black": {
+        "privateKey": "063a43d43330a6525114c3bdec5525ad8ed6ea6b66237c3cdf2f0f5741fe1f89",
+        "contactKey": "BJ57j3d8vVHR8nfrJN15t2yzziylJI1X2LwuBlUTDUsSxSKCwh-cDqSsVfa0b9APMjvAwuWRfG_M-lm2gV2TTt0"
+      },
+      "z": "591d63b6a6ba45fc0d6fe3d809899dc61f151aa71f3fabb92c8ba3f1c2083453",
+      "info": "chessfax-contact-3.2.BAD7y3GBP7_XpJg4jWt-kmqi-Y9U4-nQwhPl-2dXFzNQpBJNSZGcc15HIg2UWgd6Ve70LN53WlWjzy0ztVD-NmI.BJ57j3d8vVHR8nfrJN15t2yzziylJI1X2LwuBlUTDUsSxSKCwh-cDqSsVfa0b9APMjvAwuWRfG_M-lm2gV2TTt0",
+      "secret": "64b8889120a25a035807be70842e3928cea14b898ff0ccb85410353bd1ef4c46",
+      "ids": [
+        {
+          "n": 1,
+          "id": "fa8e66090da4dbd4f397de8bff6318dd77598f9f76782fe61f09eaf9bcae18ce"
+        },
+        {
+          "n": 2,
+          "id": "ad1369f8269efb1afb3e6581c9c76c680b8b7a6d759bd53d524df66730bc2642"
+        },
+        {
+          "n": 3,
+          "id": "2fd0fc5eaf4f6cc55bab3b5a247de7e19fbcd9720ec9a761573a12ca9f065a9f"
+        }
+      ]
+    }
+  ],
+  "keys": [
+    {
+      "name": "valid",
+      "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOc",
+      "relay": "accept",
+      "phone": "accept"
+    },
+    {
+      "name": "valid_other",
+      "contactKey": "BCXsfS1Ba9FOv93W1pOOaNEyiNAGyru6BW447NUDNDU_rDJK_OISO5-eFH-_Z35R9mpn8_23lCw8PyhrUTIn9n0",
+      "relay": "accept",
+      "phone": "accept"
+    },
+    {
+      "name": "off_curve",
+      "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOY",
+      "relay": "accept",
+      "phone": "refuse"
+    },
+    {
+      "name": "x_not_below_p",
+      "contactKey": "BP__________________________________________fsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOc",
+      "relay": "accept",
+      "phone": "refuse"
+    },
+    {
+      "name": "x_not_reduced",
+      "contactKey": "BP____8AAAABAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAERZJDuapYGAb-kTvOmYF63hHKUDxk2aPFM0FcCDJI-8w",
+      "relay": "accept",
+      "phone": "refuse"
+    },
+    {
+      "name": "prefix_not_04",
+      "contactKey": "BgE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOc",
+      "relay": "400",
+      "phone": "refuse"
+    },
+    {
+      "name": "compressed_point",
+      "contactKey": "AwE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-Qk",
+      "relay": "400",
+      "phone": "refuse"
+    },
+    {
+      "name": "too_short",
+      "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHO",
+      "relay": "400",
+      "phone": "refuse"
+    },
+    {
+      "name": "too_long",
+      "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOcA",
+      "relay": "400",
+      "phone": "refuse"
+    },
+    {
+      "name": "padded",
+      "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOc=",
+      "relay": "400",
+      "phone": "refuse"
+    },
+    {
+      "name": "standard_base64",
+      "contactKey": "BAE5LPAW+iedBQPDMFoGUVj8OpboKekkXB4AUq0WA+QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOc",
+      "relay": "400",
+      "phone": "refuse"
+    },
+    {
+      "name": "non_canonical_last_character",
+      "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOd",
+      "relay": "400",
+      "phone": "refuse"
+    },
+    {
+      "name": "v2_half",
+      "contactKey": "GSMcksf4_j8i3ZEiW_sE09ArXtoA_RhbMqfczAAvLGw",
+      "relay": "400",
+      "phone": "refuse"
+    }
+  ],
+  "appendsDescription": "Appends by one Seat of a started v2 or v3 Game to a Relay that serves 3.2. 'stored' lists that Seat's entries already in the log (as a read would return them); the append takes the stored offer's seq when 'newSeq' is absent and stored is not empty (a retry), else the next seq.",
+  "appends": [
+    {
+      "name": "offer_with_contact_key",
+      "stored": [],
+      "append": {
+        "kind": "contactOffer",
+        "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOc"
+      },
+      "expect": {
+        "status": 201
+      }
+    },
+    {
+      "name": "offer_with_both_fields",
+      "stored": [],
+      "append": {
+        "kind": "contactOffer",
+        "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOc",
+        "contact": "GSMcksf4_j8i3ZEiW_sE09ArXtoA_RhbMqfczAAvLGw"
+      },
+      "expect": {
+        "status": 400,
+        "code": "bad_request"
+      }
+    },
+    {
+      "name": "offer_with_neither_field",
+      "stored": [],
+      "append": {
+        "kind": "contactOffer"
+      },
+      "expect": {
+        "status": 400,
+        "code": "bad_request"
+      }
+    },
+    {
+      "name": "contact_key_on_a_draw_offer",
+      "stored": [],
+      "append": {
+        "kind": "drawOffer",
+        "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOc"
+      },
+      "expect": {
+        "status": 400,
+        "code": "bad_request"
+      }
+    },
+    {
+      "name": "contact_key_off_curve_stored",
+      "stored": [],
+      "append": {
+        "kind": "contactOffer",
+        "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOY"
+      },
+      "expect": {
+        "status": 201
+      }
+    },
+    {
+      "name": "contact_key_padded",
+      "stored": [],
+      "append": {
+        "kind": "contactOffer",
+        "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOc="
+      },
+      "expect": {
+        "status": 400,
+        "code": "bad_request"
+      }
+    },
+    {
+      "name": "second_offer_same_seat",
+      "stored": [
+        {
+          "kind": "contactOffer",
+          "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOc"
+        }
+      ],
+      "append": {
+        "kind": "contactOffer",
+        "contactKey": "BCXsfS1Ba9FOv93W1pOOaNEyiNAGyru6BW447NUDNDU_rDJK_OISO5-eFH-_Z35R9mpn8_23lCw8PyhrUTIn9n0"
+      },
+      "newSeq": true,
+      "expect": {
+        "status": 409,
+        "code": "contact_already_offered"
+      }
+    },
+    {
+      "name": "key_offer_after_v2_half",
+      "stored": [
+        {
+          "kind": "contactOffer",
+          "contact": "GSMcksf4_j8i3ZEiW_sE09ArXtoA_RhbMqfczAAvLGw"
+        }
+      ],
+      "append": {
+        "kind": "contactOffer",
+        "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOc"
+      },
+      "newSeq": true,
+      "expect": {
+        "status": 409,
+        "code": "contact_already_offered"
+      }
+    },
+    {
+      "name": "retry_same_key",
+      "stored": [
+        {
+          "kind": "contactOffer",
+          "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOc"
+        }
+      ],
+      "append": {
+        "kind": "contactOffer",
+        "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOc"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "name": "retry_after_forgetting",
+      "stored": [
+        {
+          "kind": "contactOffer",
+          "contactForgotten": true
+        }
+      ],
+      "append": {
+        "kind": "contactOffer",
+        "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOc"
+      },
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "name": "retry_with_another_key",
+      "stored": [
+        {
+          "kind": "contactOffer",
+          "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOc"
+        }
+      ],
+      "append": {
+        "kind": "contactOffer",
+        "contactKey": "BCXsfS1Ba9FOv93W1pOOaNEyiNAGyru6BW447NUDNDU_rDJK_OISO5-eFH-_Z35R9mpn8_23lCw8PyhrUTIn9n0"
+      },
+      "expect": {
+        "status": 409,
+        "code": "seq_conflict"
+      }
+    }
+  ]
+}
