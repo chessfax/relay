@@ -77,7 +77,11 @@ What it reveals:
   older.
 - When an older Ticket ends. A caller who polls `GET /v2/match` sees an entry vanish when the Ticket
   there is paired, cancelled or expires, so it learns when that happened.
-- Anyone can learn it: opening a Ticket, reading the list and cancelling commits no one to a Game.
+- When an older Ticket began waiting, and so how long it waited. A caller who opens, reads and
+  cancels Tickets again and again sees the entry appear in the first list after that Ticket was
+  opened, to within the limit on opening Tickets.
+- Anyone can learn it: a Ticket opened only to read the list is paired only if someone arrives at
+  its Time Control before it is cancelled.
 
 The relay does not change this in 2.1; whether to list only on `POST`, or freeze the list, is the
 owner's call.

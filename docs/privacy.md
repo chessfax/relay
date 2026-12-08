@@ -1,8 +1,8 @@
 # ChessFax privacy
 
 What ChessFax, the relay at https://chessfax.com, does with what it receives. It covers every
-client. Approved by the maintainer. Last revised on 2026-12-08, to say what another player looking for an opponent can see of your
-wait.
+client. Approved by the maintainer. Last revised on 2026-12-08, to say what another player looking
+for an opponent can see of your wait.
 What Chess for the Light Phone III does on the phone (Puzzles, Games against the computer, what it
 stores) is in yarosz/light-chess `docs/privacy.md`.
 

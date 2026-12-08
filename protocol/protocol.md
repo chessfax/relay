@@ -944,7 +944,11 @@ pairs at once, so at most one Ticket waits at each.) Over several answers a call
 
 - A caller who reads its Ticket again with `GET /v2/match` sees an entry vanish when the older
   Ticket at that Time Control is paired, cancelled or expires, so it learns when that happened.
-- Anyone can open a Ticket, read the list and cancel it, without ever joining a Game.
+- A caller who opens, reads and cancels Tickets again and again sees an entry appear in the first
+  list after that Ticket was opened, so it learns when that wait began, to within the limit on
+  opening Tickets. With the above, it learns how long the wait lasted.
+- Anyone can do this: a Ticket opened only to read the list is paired only if someone arrives at its
+  Time Control before it is cancelled.
 
 **`POST /v2/match/switch`.** With `Authorization: Bearer <seatSecret>`, the secret of the caller's
 waiting Ticket:
