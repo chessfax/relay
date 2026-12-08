@@ -35,7 +35,8 @@ export interface CaseVector {
   game: { v: string } | null;
   request: VectorRequest;
   before?: VectorRequest[];
-  repeat?: number;
+  /** A rate limit (protocol.md "Rate limits are approximate"): the refusal arrives by request `by`. */
+  rateLimit?: { limit: number; windowSeconds: number; by: number; retryAfter: number };
   rawUrl?: string;
   status: number;
   code: string | null;

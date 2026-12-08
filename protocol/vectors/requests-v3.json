@@ -1,5 +1,5 @@
 {
-  "about": "Protocol v3.0 (protocol.md \"v3.0\"): every request with its method, fixed path, authentication, the v2 request it replaces, an example and its answer; cases of behaviour and errors (each case names the request majors the Relay serves, the Game's pin where one exists, any earlier requests in before, and a repeat count for a rate limit); /v3/sync's per-Game errors; the live socket's subprotocol lists; and the page's own URLs. No path or query string carries an id. A client's tests record every request the client sends and check that its method and path are one of these pairs, with no query string. scripts/check.mjs checks this file against itself, against the Errors and Request shapes tables of protocol.md, and against vectors/log-code.json.",
+  "about": "Protocol v3.0 (protocol.md \"v3.0\"): every request with its method, fixed path, authentication, the v2 request it replaces, an example and its answer; cases of behaviour and errors (each case names the request majors the Relay serves, the Game's pin where one exists, any earlier requests in before, and, for a rate limit, the limit and the request by which the refusal must arrive); /v3/sync's per-Game errors; the live socket's subprotocol lists; and the page's own URLs. No path or query string carries an id. A client's tests record every request the client sends and check that its method and path are one of these pairs, with no query string. scripts/check.mjs checks this file against itself, against the Errors and Request shapes tables of protocol.md, and against vectors/log-code.json.",
   "requests": [
     {
       "name": "health",
@@ -2141,14 +2141,19 @@
     },
     {
       "name": "rate_limited_find",
-      "why": "The 31st /v3/find or /v3/log/entry from one client address within 60 seconds; sends Retry-After: 60.",
+      "why": "/v3/find or /v3/log/entry past 30 per 60 seconds from one client address: a 429 rate_limited with Retry-After: 60 arrives by the 33rd request within 60 seconds (protocol.md \"Rate limits are approximate\").",
       "relayMajors": [
         1,
         2,
         3
       ],
       "game": null,
-      "repeat": 31,
+      "rateLimit": {
+        "limit": 30,
+        "windowSeconds": 60,
+        "by": 33,
+        "retryAfter": 60
+      },
       "request": {
         "method": "POST",
         "path": "/v3/find",
@@ -2167,14 +2172,19 @@
     },
     {
       "name": "rate_limited_create",
-      "why": "The 11th create from one client address within 60 seconds, as v2.",
+      "why": "Creates past 10 per 60 seconds from one client address, as v2: a 429 rate_limited with Retry-After: 60 arrives by the 13th within 60 seconds (protocol.md \"Rate limits are approximate\").",
       "relayMajors": [
         1,
         2,
         3
       ],
       "game": null,
-      "repeat": 11,
+      "rateLimit": {
+        "limit": 10,
+        "windowSeconds": 60,
+        "by": 13,
+        "retryAfter": 60
+      },
       "request": {
         "method": "POST",
         "path": "/v3/games",
