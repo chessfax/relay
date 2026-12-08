@@ -9,6 +9,12 @@
 - The Public Log's daily witness: the `log-witness` branch here carries the branch of the same name
   from light-chess (every day witnessed there, unchanged) and continues it.
 
+## Opening names and famous Games, 2026-12-08 (decision log PV61)
+
+The page names openings from Lichess's chess-openings list (CC0, pinned; `scripts/openings.mjs`),
+looked up by Position, and labels a Log Entry that replays a famous Game whole (`public/famous.json`,
+12 Games, each with two or more sources). Next, to design: "follows the famous Game for N Moves".
+
 ## Cross-match in Find an opponent, protocol 2.1, 2026-12-07 (ADR 0008)
 
 Merged as #18 (726a439) and deployed to production. A waiting answer of `/v2/match` lists

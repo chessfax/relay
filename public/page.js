@@ -6,7 +6,7 @@
 // is wired here only if its element is in the page.
 
 import { replay } from "./chess.js";
-import { ZERO, verifyDay, expectedDay, readEntry, dayFigures, sha256hex } from "./log.js";
+import { ZERO, verifyDay, expectedDay, readEntry, dayFigures, sha256hex, loadNames } from "./log.js";
 import { WORDLIST_FILE, WORDLIST_SHA256, parseWordList, logCode, codeNumber, digits, readCode, readCodeStart, suggest } from "./logcode.js";
 import { hugeSample } from "./sample.js";
 import { esc, num, plural, dayLabel, utcDay, addDays, tips, panel, strip, calendar, gameList, pickFirst, viewer, chainRow } from "./parts.js";
@@ -48,9 +48,9 @@ export const MIN_BARS = 2;
  * asked of the Relay while a sample is shown. The parameter is unlisted, not secret. A visible
  * switch shows only on staging and on this machine.
  */
-export const FILE_SAMPLES = ["full", "short", "empty", "lone-king"];
+export const FILE_SAMPLES = ["full", "short", "empty", "lone-king", "famous"];
 export const SAMPLES = [...FILE_SAMPLES, "huge"];
-const SAMPLE_LABELS = { full: "Full", short: "Short", empty: "Empty", "lone-king": "Lone king", huge: "Huge" };
+const SAMPLE_LABELS = { full: "Full", short: "Short", empty: "Empty", "lone-king": "Lone king", famous: "Famous", huge: "Huge" };
 export const showsSampleSwitch = (hostname) => hostname.startsWith("chessfax-staging.") || hostname === "localhost" || hostname === "127.0.0.1";
 
 /** The sample a query string names: "full" for a bare `?sample`, null for none or an unknown name. */
@@ -219,7 +219,14 @@ async function loadDay(day) {
   if (state.days.has(day)) return state.days.get(day);
   const listing = state.log.days;
   const i = listing.findIndex((d) => d.day === day);
+  // The opening and famous-Game names are read with the first day shown, never before (PV61).
+  const names = loadNames(async (file) => {
+    const r = await fetch(file);
+    if (!r.ok) throw new Error(`${file} answered ${r.status}`);
+    return r.json();
+  });
   const record = await relayJson(LOG_DAY, { v: "3.0", day });
+  await names;
   const check = canVerify() ? await verifyDay(record, listing[i], i === 0 ? ZERO : listing[i - 1].fingerprint, expectedDay(state.log, i)) : null;
   const loaded = { day, record, check, entries: record.entries.map(readEntry) };
   state.days.set(day, loaded);

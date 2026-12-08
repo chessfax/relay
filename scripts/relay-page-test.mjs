@@ -3,7 +3,7 @@
 //
 //   node scripts/relay-page-test.mjs                       run the assertions
 //   node scripts/relay-page-test.mjs --serve <name> [port]  serve public with the fixture <name>
-//                                                          (unpublished, empty, quiet, three-days, tampered, mixed, busy)
+//                                                          (unpublished, empty, quiet, three-days, tampered, famous, mixed, busy)
 //                                                          on 127.0.0.1
 //   node scripts/relay-page-test.mjs --samples [--check]   write public/sample/<name>.json from the
 //                                                          fixtures the page's ?sample= reads, or check them
@@ -32,8 +32,11 @@ const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), "..", "public");
 const PROTOCOL = join(dirname(fileURLToPath(import.meta.url)), "..", "protocol");
 const entryVector = JSON.parse(await readFile(join(PROTOCOL, "vectors", "log-entry.json"), "utf8"));
 const codeVectors = JSON.parse(await readFile(join(PROTOCOL, "vectors", "log-code.json"), "utf8"));
-const { replay, startPosition, legalMoves, playMove } = await import(join(PUBLIC, "chess.js"));
-const { verifyDay, expectedDay, readEntry, dayFigures, ZERO, openingOf } = await import(join(PUBLIC, "log.js"));
+const { replay, startPosition, legalMoves, playMove, moveOfSan, squareName } = await import(join(PUBLIC, "chess.js"));
+const { verifyDay, expectedDay, readEntry, dayFigures, ZERO, openingOf, setNames, famousOf, famousLabel, NO_OPENING, OPENING_UNREAD } = await import(join(PUBLIC, "log.js"));
+const OPENINGS = JSON.parse(await readFile(join(PUBLIC, "openings.json"), "utf8"));
+const FAMOUS = JSON.parse(await readFile(join(PUBLIC, "famous.json"), "utf8"));
+setNames({ openings: OPENINGS, famous: FAMOUS });
 const { boardSvg } = await import(join(PUBLIC, "board.js"));
 const { num } = await import(join(PUBLIC, "parts.js"));
 const { latestHeading, figureList, searchKind, readHash, logFailure, dayFailure, parseSan, findByMoves, findByCodeStart, moveStart, findByMoveStart, SAMPLES, FILE_SAMPLES, showsSampleSwitch, sampleHref, sampleOf, searchOf, searchHash } = await import(join(PUBLIC, "page.js"));
@@ -128,6 +131,18 @@ const FIXTURES = {
   },
   // three-days served with a word list one byte off the EFF's: the page must compute no Log code.
   "bad-wordlist": () => ({ ...FIXTURES["three-days"](), wordList: (bytes) => Buffer.from(bytes.toString("utf8").replace("acid", "acie")) }),
+  // The owner's first two famous Games, as the Public Log holds them (PV61).
+  famous: () =>
+    seal("2026-12-06", ["immortal", "evergreen"].map((id, i) => {
+      const f = FAMOUS.find((x) => x.id === id);
+      return { day: `2026-12-0${6 + i}`, entries: [entry({ id: `famous ${id}`, moves: f.moves, dayOf: f.moves.map(() => 1), endDay: 1, ending: "final-move", result: f.result })] };
+    })),
+  // Every Game in public/famous.json, one a day from 2026-12-06 in the file's order: the "famous" sample.
+  "famous-all": () =>
+    seal("2026-12-06", FAMOUS.map((f, i) => ({
+      day: `2026-12-${String(6 + i).padStart(2, "0")}`,
+      entries: [entry({ id: `famous ${f.id}`, moves: f.moves, dayOf: f.moves.map(() => 1), endDay: 1, ending: f.end === "checkmate" ? "final-move" : f.end, result: f.result })],
+    }))),
   mixed: () =>
     seal("2026-12-02", [
       { day: "2026-12-02", entries: [castles] },
@@ -158,7 +173,7 @@ const FIXTURES = {
 
 /** The page's sample files (?sample=<name>): each fixture's log and day records, as served. */
 const SAMPLE_DIR = join(PUBLIC, "sample");
-const SAMPLE_FIXTURES = { full: "busy", short: "three-days", empty: "empty", "lone-king": "loneKing" };
+const SAMPLE_FIXTURES = { full: "busy", short: "three-days", empty: "empty", "lone-king": "loneKing", famous: "famous-all" };
 const sampleJson = (name) => JSON.stringify(FIXTURES[SAMPLE_FIXTURES[name]]()) + "\n";
 
 /** Writes the sample files, or with [check] lists those that differ from the fixtures. */
@@ -215,7 +230,7 @@ async function test() {
   });
 
   await check("the page's sample files match the fixtures, and the switch shows on staging only", async () => {
-    assert.deepEqual(SAMPLES, ["full", "short", "empty", "lone-king", "huge"]);
+    assert.deepEqual(SAMPLES, ["full", "short", "empty", "lone-king", "famous", "huge"]);
     assert.deepEqual(FILE_SAMPLES, Object.keys(SAMPLE_FIXTURES));
     assert.equal(sampleOf("?sample"), "full");
     assert.equal(sampleOf("?sample="), "full");
@@ -262,15 +277,83 @@ async function test() {
     const e = readEntry(fools);
     assert.equal(e.endingText, "Checkmate, by queen");
     assert.equal(e.mated, "h4");
-    assert.equal(e.opening, "Barnes Opening");
+    assert.equal(e.opening, "Barnes Opening: Fool's Mate");
   });
 
   await check("SAN of castling, captures and a recapture", () => {
     const sans = replay(CASTLES).plies.slice(1).map((p) => p.san);
     assert.deepEqual(sans.slice(8), ["O-O", "O-O", "d3", "d6", "Bg5", "h6", "Bxf6", "Qxf6", "Nd5", "Qd8"]);
-    assert.equal(openingOf(sans), "Réti Opening");
-    assert.equal(openingOf(["a3"]), "Other first moves");
-    assert.equal(openingOf(replay(SCHOLAR).plies.slice(1).map((p) => p.san)), "Bishop's Opening");
+    assert.equal(openingOf(replay(CASTLES).plies), "Italian Game: Giuoco Pianissimo");
+    assert.equal(openingOf(replay(SCHOLAR).plies), "King's Pawn Game: Wayward Queen Attack");
+  });
+
+  // Opening names come from Lichess's list (public/openings.json, scripts/openings.mjs), looked up by
+  // Position, so a Game that reaches a named Position by another Move order gets its name (PV61).
+  const fromSan = (text) => {
+    let pos = startPosition();
+    return parseSan(text).map((s) => {
+      const m = moveOfSan(pos, s);
+      assert.ok(m, `${s} is legal in ${text}`);
+      pos = playMove(pos, m).pos;
+      return squareName(m.from) + squareName(m.to) + m.promo;
+    });
+  };
+  const named = (text) => openingOf(replay(fromSan(text)).plies);
+  await check("opening names by Position, whatever the Move order", () => {
+    assert.equal(named("1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. b4"), "Italian Game: Evans Gambit");
+    assert.equal(named("1. e4 c5 2. Nf3 d6 3. d4 cxd4 4. Nxd4 Nf6 5. Nc3 a6"), "Sicilian Defense: Najdorf Variation");
+    // Byrne–Fischer, New York 1956, starts as a Réti and reaches a Grünfeld at 5...d5.
+    assert.equal(named("1. Nf3 Nf6 2. c4 g6 3. Nc3 Bg7 4. d4 O-O 5. Bf4 d5 6. Qb3 dxc4"), "Grünfeld Defense: Three Knights Variation, Hungarian Attack");
+    // Fischer–Spassky, Reykjavík 1972, game 6, starts as an English and reaches the Queen's Gambit Declined.
+    assert.equal(named("1. c4 e6 2. Nf3 d5 3. d4 Nf6 4. Nc3 Be7 5. Bg5 O-O 6. e3 h6 7. Bh4 b6"), "Queen's Gambit Declined: Tartakower Defense");
+    // The same Position by two Move orders.
+    assert.equal(named("1. Nf3 d5 2. d4 Nf6 3. c4 e6 4. Nc3"), named("1. d4 d5 2. c4 e6 3. Nc3 Nf6 4. Nf3"));
+    // The list names a Position the Game passes on the way, not one it never reached: Ed. Lasker–Thomas
+    // (1. d4 e6 2. Nf3 f5 3. Nc3 Nf6 4. Bg5) reaches no Dutch Position the list names.
+    assert.equal(named("1. d4 e6 2. Nf3 f5 3. Nc3 Nf6 4. Bg5 Be7"), "Horwitz Defense");
+    assert.equal(named("1. a3"), "Anderssen's Opening");
+    assert.equal(openingOf(replay([]).plies), NO_OPENING, "a Game with no Move has no opening");
+    setNames({ openings: null, famous: FAMOUS });
+    assert.equal(openingOf(replay(SCHOLAR).plies), OPENING_UNREAD, "without the list, no name is made up");
+    setNames({ openings: OPENINGS, famous: FAMOUS });
+  });
+
+  await check("public/openings.json is the pinned list, every Position replayable", () => {
+    assert.equal(OPENINGS.licence, "CC0-1.0");
+    assert.match(OPENINGS.source, /^https:\/\/github\.com\/lichess-org\/chess-openings\/tree\/[0-9a-f]{40}$/);
+    assert.equal(new Set(OPENINGS.positions.map(([k]) => k)).size, OPENINGS.positions.length, "each Position once");
+    assert.ok(OPENINGS.positions.every(([, i]) => typeof OPENINGS.names[i] === "string"));
+  });
+
+  // Famous Games (public/famous.json): the label only for the whole score, ended the same way (PV61).
+  const famousEntry = (f, over = {}) => {
+    const moves = over.moves ?? f.moves;
+    return entry({ id: `famous ${f.id} ${JSON.stringify(over)}`, moves, dayOf: moves.map(() => 1), endDay: 1, ending: over.ending ?? (f.end === "checkmate" ? "final-move" : "resignation"), result: over.result ?? f.result });
+  };
+  await check("famous Games: labelled only when replayed whole and ended the same way", () => {
+    const by = Object.fromEntries(FAMOUS.map((f) => [f.id, f]));
+    assert.equal(FAMOUS.length, 12);
+    for (const f of FAMOUS) {
+      assert.ok(f.sources.length >= 2 && f.sources.every((u) => u.startsWith("https://")), `${f.id} cites two sources`);
+      const g = replay(f.moves);
+      assert.ok(!g.error, `${f.id} replays`);
+      assert.equal(g.end === "checkmate", f.end === "checkmate", `${f.id} ends as recorded`);
+      assert.equal(readEntry(famousEntry(f)).famous, famousLabel(f));
+    }
+    // The three already in the Public Log: 2026-12-06, 2026-12-07 and 2026-12-08.
+    assert.equal(readEntry(famousEntry(by.immortal)).famous, "The Immortal Game: Anderssen–Kieseritzky, London 1851");
+    assert.equal(readEntry(famousEntry(by.evergreen)).famous, "The Evergreen Game: Anderssen–Dufresne, Berlin 1852");
+    assert.equal(readEntry(famousEntry(by.opera)).famous, "The Opera Game: Morphy–Duke of Brunswick and Count Isouard, Paris 1858");
+    assert.equal(readEntry(famousEntry(by["lasker-bauer"])).famous, "Lasker–Bauer, Amsterdam 1889");
+    assert.equal(readEntry(famousEntry(by["fischer-spassky-6"])).famous, "Fischer–Spassky, Reykjavík 1972, game 6");
+    // One ply short, another ending, another Result: no label.
+    assert.equal(readEntry(famousEntry(by.immortal, { moves: by.immortal.moves.slice(0, -1), ending: "resignation" })).famous, null);
+    assert.equal(readEntry(famousEntry(by.immortal, { ending: "resignation" })).famous, null);
+    assert.equal(readEntry(famousEntry(by["lasker-bauer"], { ending: "final-move" })).famous, null);
+    assert.equal(readEntry(famousEntry(by["lasker-bauer"], { result: "0-1" })).famous, null);
+    assert.equal(readEntry(famousEntry(by["lasker-bauer"], { moves: [...by["lasker-bauer"].moves, "d6d3"] })).famous, null);
+    assert.equal(readEntry(fools).famous, null);
+    assert.equal(famousOf(famousEntry(by.opera)), by.opera);
   });
 
   await check("SAN disambiguation, en passant, promotion with check", () => {
@@ -739,7 +822,7 @@ async function test() {
 
   await check("(browser) the sample switch shows on staging and this machine, never on production", async () => {
     const local = await page("busy", "?sample=short");
-    assert.ok(local.includes('<p class="samples" id="samples">Sample: <a href="/">Off</a> / <a href="/?sample">Full</a> / <b aria-current="page">Short</b> / <a href="/?sample=empty">Empty</a> / <a href="/?sample=lone-king">Lone king</a> / <a href="/?sample=huge">Huge</a></p>'), "the switch, in the owner's words");
+    assert.ok(local.includes('<p class="samples" id="samples">Sample: <a href="/">Off</a> / <a href="/?sample">Full</a> / <b aria-current="page">Short</b> / <a href="/?sample=empty">Empty</a> / <a href="/?sample=lone-king">Lone king</a> / <a href="/?sample=famous">Famous</a> / <a href="/?sample=huge">Huge</a></p>'), "the switch, in the owner's words");
     const staging = await page("busy", "", { host: "chessfax-staging.example.test" });
     assert.match(staging, /id="samples"/, "on a staging host");
     assert.match(staging, /<footer class="pagefoot"><p class="samples"/, "the footer shows, holding the switch");
@@ -851,6 +934,15 @@ async function test() {
     assert.ok(!/Runs in your browser/.test(main), "no privacy note on the search box");
     assert.equal(count(main, /<input id="q"/g), 1, "one search box");
     assert.equal(count(main, /<input id="code"/g), 0);
+  });
+
+  await check("(browser) a famous Game shows its label in the list and its opening in the replay", async () => {
+    const html = await page("famous", "#2026-12-06");
+    assert.match(html, /<span class="op">The Immortal Game: Anderssen–Kieseritzky, London 1851<\/span>/, "the row names the famous Game");
+    assert.match(html, /<span><b>1-0<\/b><\/span><span>The Immortal Game: Anderssen–Kieseritzky, London 1851<\/span><span>Checkmate, by bishop on e7<\/span>/, "the replay's last caption names it");
+    assert.ok(seen.includes("/openings.json") && seen.includes("/famous.json"), "the names were read");
+    const quiet = await page("empty");
+    assert.ok(!seen.includes("/openings.json"), "a log with no day to show never reads the names");
   });
 
   await check("(browser) a live Game replays without day labels", async () => {
