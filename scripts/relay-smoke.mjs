@@ -12,7 +12,7 @@
 import { randomBytes } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
-import { STAGING_HOST, stagingFetch } from "./staging-access.mjs";
+import { STAGING_HOST, accessHeaders, stagingFetch } from "./staging-access.mjs";
 
 const STAGING = "https://staging.chessfax.com";
 const args = process.argv.slice(2);
@@ -58,7 +58,7 @@ async function call(method, path, body, bearer) {
 function rawGet(path) {
   const url = new URL(base);
   return new Promise((resolve, reject) => {
-    const req = (url.protocol === "https:" ? https : http).request({ host: url.hostname, port: url.port || undefined, path, method: "GET" }, (res) => {
+    const req = (url.protocol === "https:" ? https : http).request({ host: url.hostname, port: url.port || undefined, path, method: "GET", headers: accessHeaders(base) }, (res) => {
       let text = "";
       res.on("data", (c) => (text += c));
       res.on("end", () => {
