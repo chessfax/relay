@@ -60,6 +60,14 @@ self-test replays real answers, trimmed and with every id, name and address repl
 Not running yet: the owner creates the token and the environment's two secrets; until then each run
 records "not configured" and fails. Workers Builds: the owner's steps are in README.md; not connected.
 
+2026-12-08: the secrets exist and the workflow runs. The first two runs failed step 12 on the
+legitimate deploy of 726a439 (made while the check had no token), and recorded "could not check"
+instead: GitHub runs a `shell: bash` step with `-e`, so the judge step stopped when the checker
+exited 1 and wrote no record. Now the judge step runs with `+e`, and step 12 counts a past version
+as verified when its code equals a clean build of the main commit its `RELAY_COMMIT` names: a new
+`history` job (read-only token) lists those commits, and the `build` job (no secrets) builds up to 6.
+A run after a failed one reaches back to the last record that verified a version.
+
 ## Protocol v3, 2026-12-07 and 2026-12-08 (merged, not deployed to production)
 
 The stack (#13 to #16, then #21 with `POST /v3/match/switch`) is merged to main as 88c0f87, with
