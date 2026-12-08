@@ -343,8 +343,9 @@ a check. Production runs 55cff23 (deployed 2026-12-06).
 
 ### The same bytes everywhere
 
-A commit must build to the same Worker bundle on any machine, so that anyone can rebuild the
-running code from this repository and compare it. `npm run bundle` builds the production bundle with
+A commit must build to the same Worker bundle on any machine, so that anyone can rebuild a commit
+and get the bytes that were deployed. Comparing that build with the code Cloudflare runs needs the
+owner's token: the daily check below does it, and others see its records. `npm run bundle` builds the production bundle with
 the wrangler in `package-lock.json` and prints the SHA-256 of each module it would upload, with the
 wrangler, esbuild and Node versions that built it. The `relay` workflow prints the same lines on
 every pull request (Ubuntu), and builds the commit twice from two clean copies with
@@ -373,6 +374,265 @@ system builds the same bundle and has the same `public/` files.
 After the first deploy, in the Cloudflare dashboard, confirm that Workers Logs, Logpush and Tail
 are off for `chessfax` (C6: the Relay logs nothing). `observability.enabled: false` in
 `wrangler.jsonc` covers Workers Logs only.
+
+### The daily check
+
+The `running-check` workflow runs every day at 01:30 UTC and on demand. It asks one question: does
+`https://chessfax.com` run, unchanged, the code and settings of a commit on `main`?
+
+What a result means:
+
+- `pass`: every item below was checked and passed.
+- `pass, with items not checked`: every item that was checked passed, and at least one item was
+  not checked; the record says which and why. Today Logpush jobs are always in this list (step 14).
+- `fail`: at least one item failed.
+- `could not check`: an answer was missing, malformed or changed during the run, so no result is
+  claimed. A field missing from an API answer is "could not check", never "off".
+- `not configured`: the secrets below do not exist yet. Nothing was checked, and the run fails.
+
+Every outcome is written as `checks/<time>-<run id>.json` on the branch `running-check`, with the
+run's URL, the checker's own commit and the time. The run fails unless the result is a pass. A
+record older than about 26 hours is not a pass: it means the check did not run. GitHub disables a
+scheduled workflow after 60 days without activity in the repository, after which no record appears.
+The record branch is writable by the repository's owner, so the records are not tamper-evident
+against the owner.
+
+The steps:
+
+1. Read the commit `https://chessfax.com/health` reports, once. Anything that is not a 40-hex commit
+   (for example `"unknown"`) stops the run as "could not check".
+2. The commit is an ancestor of `origin/main` (`git merge-base --is-ancestor`, full history).
+   Otherwise: fail, "commit not on main". A commit that exists only in a fork never passes. "On
+   main" means that someone who can push to `main` put it there; it does not mean the commit was
+   reviewed. A rollback to an older commit on `main` passes: the check asks whether production runs
+   a commit on `main`, not the newest one.
+3. Build that commit with its own pinned wrangler (`npm ci --ignore-scripts`, then
+   `scripts/bundle.mjs`) in a job with no secrets and no permissions. The build's checkout must be
+   the commit from step 1.
+4. Every file of the commit's `public/` is served unchanged at `https://chessfax.com`, and every
+   one has the headers the commit's `public/_headers` gives it. `public/_headers` itself is never
+   served and is compared in step 6 instead. `public/_redirects` is not compared: a commit that has
+   one gets "could not check" (`scripts/public-files-check.sh` refuses one in a pull request).
+5. The deployment: exactly one version takes 100 percent of traffic, that version is the newest
+   uploaded one (the script download serves the newest), and the deployment did not change during
+   the run. Then download the code (`GET .../workers/scripts/chessfax`), read the newest uploaded
+   version again, and require the same version as before the download (otherwise "could not
+   check": a version uploaded during the download may be what was downloaded). Compare each
+   module's SHA-256 with the build.
+6. The deployed version's `RELAY_COMMIT` is the commit, and its bindings are exactly the ones the
+   commit's `wrangler.jsonc` declares: no binding missing, none added, and no Durable Object or
+   service binding pointing at another Worker. Its compatibility date and flags, cron schedules,
+   `_headers`, `run_worker_first` and last migration tag are the commit's.
+7. The custom domains (`GET /accounts/{id}/workers/domains`): `chessfax.com` and
+   `chess-relay.yarosz.com` belong to the Worker `chessfax` and are enabled, and no other enabled
+   hostname does. The list has no page parameter, so its `total_count` must equal the number of
+   domains it holds; otherwise "could not check".
+8. No Worker route on either zone (`GET /zones/{id}/workers/routes`). A route's pattern is published
+   only when it names a Relay hostname or the Worker; other routes are counted.
+9. No workers.dev address (`GET .../workers/scripts/chessfax/subdomain`).
+10. Logpush for the Worker is `false`, `tail_consumers` is null or empty, and `observability` is null
+    or has `enabled: false`, with each of `logs`, `traces`, `agents` and `issues` null or
+    `enabled: false`, and no `destinations` for logs or traces (`GET .../script-settings`).
+11. No live tail session is open (`GET .../workers/scripts/chessfax/tails`).
+12. Every deployment since the previous record that verified a version was of a verified version, at
+    100 percent. A version counts as verified when it is the version that record verified, the
+    version this run verifies, or another version whose modules and `_headers` have the same SHA-256
+    as either (read with `GET .../workers/workers/chessfax/versions/{id}?include=modules`). Only the
+    code is compared for such a version, not its bindings or settings. A deploy of other code and a
+    revert between two runs fails the next run. If Cloudflare's list of deployments starts after the
+    previous record, it may have been cut short, and the result is "could not check".
+
+    A day with two production deploys: a redeploy of the same code (a new version of the same
+    bundle, such as a deploy of a commit that changed only documents) passes. Two deploys of
+    different code between two runs fail the next run, because the code of the first is never
+    compared with a build of its commit. To avoid that, run the workflow by hand after each deploy:
+    its record makes that version the verified one.
+13. The `build` job passes the commit to the `judge` job as an argument. The judge reads `/health`
+    again before the API reads and after the download. If either read, or the deployment, differs,
+    it reads everything once more; if they still differ, the result is "could not check". (In
+    `--no-api` mode the whole run, build included, is repeated once.) So a deploy in the middle of a
+    run records "could not check": the build job has already built the old commit and cannot build
+    the new one. A deploy of the same commit during the run can pass on the second reading. The
+    next run checks the new deploy.
+14. Logpush jobs on the account and the zones: Cloudflare lets only a token with Logs Write list them,
+    and Logs Write can also create them. The check's token therefore does not have it, and the
+    result says "not checked". With the optional second token below, the check reads the jobs and
+    fails if any is on.
+
+Cloudflare's Logpush page (https://developers.cloudflare.com/logs/logpush/, "Availability") lists
+Logpush as available on the Free, Pro, Business and Enterprise plans, and says: "Workers Trace
+Events Logpush requires the Workers Paid plan and retains separate request-based pricing." The
+changelog entry of 2026-09-30
+(https://developers.cloudflare.com/changelog/post/2026-09-30-logpush-usage-based-pricing/) made it
+available on all plans. So a zone's plan does not show whether a Logpush job exists, and the check
+does not read plans.
+
+`node scripts/running-check.mjs --self-test` checks the judging, including each field missing from
+an answer. In the workflow (`.github/workflows/running-check.yml`) the steps run in three jobs:
+`build` (steps 1 and 3; no secrets, no permissions), `judge` (the rest; the read-only token, and only
+the checker of the workflow's own commit, never the deployed commit's code) and `record` (writes the
+record; `contents: write` only, and only for a run of `main`). To see the check fail, run the
+workflow by hand with "Change the build's index.js"; that result is not recorded.
+
+#### Who can repeat what
+
+Anyone can repeat steps 1 to 4 and the `/health` re-read of step 13 without a token:
+
+```sh
+git clone https://github.com/chessfax/relay checker       # main: the checker
+git clone https://github.com/chessfax/relay deployed      # the deployed commit, built with its own wrangler
+git -C deployed checkout $(curl -s https://chessfax.com/health | jq -r .commit)
+(cd deployed && npm ci --ignore-scripts)
+node checker/scripts/running-check.mjs --no-api --root deployed
+```
+
+`--no-api` reads `/health`, checks that the commit is on `main`, builds it, and compares the served
+files and their headers. It prints the SHA-256 of each built module; the owner's records on
+`running-check` list the same hashes for the build they compared with the running code. Its result is at best "pass, with items not
+checked".
+
+The build runs the deployed commit's own wrangler and esbuild on your machine.
+`npm ci --ignore-scripts` installs the commit's dependencies without running their install scripts,
+but the build itself runs their code. Run it in a container or a virtual machine you can throw
+away if you do not trust that commit's dependencies. Steps 5 to 12 and 14
+rest on the owner's Cloudflare token and on this workflow, which only the owner can run with that
+token: outside readers see their records, not the answers behind them.
+
+#### What this check does not show
+
+- Anything between two runs that leaves no deployment: a change to a zone setting, a rule or a
+  token, made and undone within a day.
+- Transform Rules, Snippets, WAF rules and other zone rules that can change requests or responses
+  before or after the Worker. The check reads none of them.
+- Zone-level and account-level Logpush jobs, unless the owner adds the second token (step 14).
+- Secrets and variables' values. The check sees binding names and types, and would see a secret
+  binding as an undeclared binding, but never a value.
+- Staging (`chessfax-staging`, `staging.chessfax.com`). The check reads production only.
+- Anything served differently by address, user agent or location: the check fetches the page from a
+  GitHub runner, once.
+- Files served that are not in the commit. The check fetches the commit's files; the Cloudflare API
+  has no read call that lists a Worker's assets (only upload calls), so an added file at a path the
+  commit does not have would not be seen.
+- Response headers added beyond those `_headers` sets. The check compares the headers `_headers`
+  names, not the whole response.
+- The build hand-over. The `build` job runs the deployed commit's own wrangler, so its result is as
+  trustworthy as that commit's toolchain, which step 2 requires to be on `main`.
+- What the owner does with the record branch (it is writable by the owner).
+- The bindings and settings of a version that was deployed and replaced between two runs. Step 12
+  compares only its code.
+- A `_redirects` file in the deployed version that the commit does not have. Files of the commit
+  that it would redirect are fetched without following redirects and would fail step 4; other paths
+  are not fetched.
+
+#### The token and the secrets (the owner's steps)
+
+The token, made by the owner in the Cloudflare dashboard (Manage Account > Account API Tokens, or My
+Profile > API Tokens), Create Token > Custom token:
+
+- Name: `chessfax relay running-check (read-only)`.
+- Permissions:
+  - Account > Workers Content Read-Only (Cloudflare's API description lists it for every Worker read
+    the check makes: the download, versions, a version's modules, deployments, settings, schedules,
+    subdomain, custom domains and the tail list). It cannot deploy, change a setting, or start a
+    tail.
+  - Zone > Workers Routes > Read, on the zones `chessfax.com` and `yarosz.com` (step 8).
+  - No Zone > Zone > Read: the check finds the zones from the custom domains, and no zone's plan
+    affects the result.
+- Account resources: the one account that holds the Worker `chessfax`.
+- No client IP filtering (GitHub's runners have no fixed address).
+
+If the dashboard does not offer Workers Content Read-Only, use Account > Workers Scripts > Read
+instead. Cloudflare's API description does not list Workers Scripts Read for the tail list, so step
+11 then says "not checked"; do not add Workers Tail Read, which can also start a tail and read live
+requests.
+
+Both read permissions are account-wide: the token can read the source code, bindings and settings
+of every Worker in the account, not only `chessfax`. Whoever can read the secret can read them all.
+So: keep the token only in the GitHub environment below, where only a run of `main` can use it; keep
+nothing in the account's other Workers that must not be read by someone holding this token, or move
+the Relay to an account of its own. Cloudflare also has roles scoped to one Worker ("Individual
+Workers" in the API description); they cover every read above except the custom-domain list, and
+this check has not been tried with one.
+
+Then in GitHub, chessfax/relay > Settings > Environments > New environment `running-check`:
+
+- Deployment branches and tags: Selected branches, `main` only.
+- Environment secrets:
+  - `CLOUDFLARE_READ_TOKEN`: the token.
+  - `CLOUDFLARE_ACCOUNT_ID`: the account's id.
+
+If the environment does not exist when the workflow first runs, GitHub creates it with no branch
+rule; create it with the rule first. Until both secrets exist, every run records "not configured"
+and fails.
+
+Optional, and not recommended for a public repository: `CLOUDFLARE_LOGPUSH_TOKEN`, a second token
+with Account > Logs > Edit and Zone > Logs > Edit on the same account and zones. Cloudflare has no
+read-only permission for Logpush jobs, so whoever holds this token could also create a job that
+exports request logs, the very thing the check rules out.
+
+### Connecting Workers Builds (the owner's steps; not done)
+
+Workers Builds makes Cloudflare build and deploy the Relay from this repository when `main` changes.
+It narrows the ways production is deployed; it does not close the others. A hand deploy with
+`npm run deploy` (or any wrangler with a deploy token) stays possible, and Cloudflare's
+documentation says the default build variables, `WORKERS_CI_COMMIT_SHA` among them, "can be
+overridden" in the Worker's settings
+(https://developers.cloudflare.com/workers/ci-cd/builds/configuration/). `npm run deploy:workers-builds` refuses to deploy unless the
+checkout is the commit `WORKERS_CI_COMMIT_SHA` names and that commit is on `origin/main`, and it sets
+`RELAY_COMMIT` from the checkout. The daily check (step 12) is what shows a deploy made another way.
+
+Connecting it changes how production is deployed: from then on, every push to `main` that touches a
+watched path deploys production at once, with its Durable Object migrations. Production serves
+Games on protocol 2 that must not break until at least 2026-12-17; decide when to connect with that
+in mind.
+
+Every deploy also replaces the AddressKey's HMAC key. The key lives only in the Durable Object's
+memory (`src/address-key.ts`), and Cloudflare starts a Durable Object on new code in a fresh isolate,
+discarding its in-memory state, at most 300 seconds after a deploy by default
+(https://developers.cloudflare.com/durable-objects/best-practices/access-durable-objects-storage/).
+After a deploy, the 60-second rate limits start again for every client, and the Matchmaker's daily
+summary for that UTC day can count one client as two sources, each with a smaller share of the
+day's Tickets. Nothing is stored under the old
+key, so nothing else changes. Fewer deploys mean fewer of these resets, which is a reason for the
+watch paths below.
+
+1. Merge the pull request that adds `.node-version` (Workers Builds otherwise builds with Node 24).
+2. In GitHub, chessfax/relay > Settings > Branches: require the `relay` workflow's `check` job to
+   pass on `main` before Workers Builds is connected, so that only checked commits reach `main`.
+3. Cloudflare dashboard > Workers & Pages > `chessfax` > Settings > Builds > Connect.
+4. Choose GitHub. Install Cloudflare's GitHub app on the organisation `chessfax`, for the repository
+   `relay` only. Select `chessfax/relay`, production branch `main`.
+5. Build command: leave empty. Root directory: `/`.
+6. Deploy command: `npm run deploy:workers-builds`.
+7. Build watch paths: include `src/*`, `public/*`, `protocol/*`, `wrangler.jsonc`, `package.json`,
+   `package-lock.json`, `.node-version`. A push that changes only documents or workflows then does
+   not redeploy (and does not replace the AddressKey's key). Cloudflare builds anyway when a push
+   has no file changes, 3000 or more, or 20 or more commits
+   (https://developers.cloudflare.com/workers/ci-cd/builds/build-watch-paths/).
+8. Preview builds (Settings > Build > Branch control > Enable Preview Builds): off. Cloudflare's
+   documentation says that new Workers Builds projects run `npx wrangler preview` for branches other
+   than the production branch, which creates or updates a Preview with a Preview URL, and that
+   "Previews are not Worker versions, active deployments, or gradual deployments"
+   (https://developers.cloudflare.com/workers/ci-cd/builds/build-branches/,
+   https://developers.cloudflare.com/workers/ci-cd/builds/). A Preview is not a Version URL: if the
+   Preview command is changed to `npx wrangler versions upload`, each branch build uploads a Worker
+   version instead, which is the newest version afterwards, and the daily check then says "could
+   not check" (step 5), because the script download serves the newest; Cloudflare generates no
+   Version URLs for a Worker with Durable Objects. Not known, because no Preview of `chessfax` has
+   been made: whether a Preview appears in the Worker's version list, and so whether step 5 would
+   still pass while Previews are on; and which Durable Objects and other resources a Preview of
+   this Worker would use (https://developers.cloudflare.com/workers/previews/resources/). Turn
+   Previews on only after a pull request settles both.
+9. API token: let Workers Builds create its own.
+10. Save. Workers Builds deploys on the next push to `main` that touches a watched path, not at once.
+11. After that first deploy: `curl https://chessfax.com/health` shows the merged commit, and
+    `curl https://chess-relay.yarosz.com/health` the same; run the `running-check` workflow by hand.
+12. Then, in a pull request: remove the `relay` workflow's deploy job, and decide whether
+    `chessfax-staging` is connected the same way or stays deployed by hand. Workers Builds does not
+    deploy staging first and check it before production, as the hand deploy does.
+
+A hand deploy, from then on, is for emergencies only and must come from a commit pushed to `main`;
+`npm run deploy -- production` refuses any other.
 
 ### Changing the Durable Object later
 

@@ -14,6 +14,7 @@ export type AnalyticsEvent =
   | "invite_redeemed"
   | "match_waiting"
   | "match_paired"
+  | "match_switched"
   | `game_ended:${EndReason}`
   | "log_day_sealed";
 
