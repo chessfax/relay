@@ -1,0 +1,192 @@
+name: running-check
+
+# Once a day, check that https://chessfax.com runs the public code of the commit it reports at
+# /health, from main, with the settings wrangler.jsonc declares and its logging off
+# (README.md "The daily check"). Three jobs, so that the deployed commit's code never runs beside a
+# secret or a write permission:
+#   build   no secrets, no permissions: reads /health once, checks out that commit, installs its
+#           dependencies with --ignore-scripts and builds it. Hands over only {module: sha256}.
+#   judge   the read-only Cloudflare token, from the environment running-check (restricted to main):
+#           runs only this commit's checker (scripts/running-check.mjs), never the deployed commit's.
+#   record  contents: write only: writes every outcome (pass, pass with items not checked, fail,
+#           could not check, not configured) as checks/<time>-<run id>.json on the branch
+#           running-check, then fails the run unless the result is a pass.
+# Records are written through GitHub's contents API; GitHub signs those commits (seen on the
+# log-witness branch, which is written the same way). The branch's first commit is made with the
+# Git Data API, whose signature was not checked.
+
+on:
+  schedule:
+    - cron: "30 1 * * *"
+  workflow_dispatch:
+    inputs:
+      change_build:
+        description: "Change the build's index.js before comparing, to see the check fail (not recorded)"
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency: running-check
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {}
+    outputs:
+      commit: ${{ steps.health.outputs.commit }}
+      built: ${{ steps.build.outputs.built }}
+    steps:
+      - name: The commit production reports, read once
+        id: health
+        run: |
+          set -euo pipefail
+          commit=$(curl -fsS --proto '=https' https://chessfax.com/health | jq -r .commit)
+          shown=$(printf '%s' "$commit" | tr -d '\r\n' | cut -c1-80)
+          echo "chessfax.com reports commit $shown"
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::/health does not report a 40-hex commit"; exit 1; }
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: checker
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ steps.health.outputs.commit }}
+          path: deployed
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: checker/.node-version
+      - name: Build the deployed commit with its own pinned wrangler (no lifecycle scripts)
+        id: build
+        shell: bash
+        env:
+          COMMIT: ${{ steps.health.outputs.commit }}
+          CHANGE_BUILD: ${{ inputs.change_build && 'yes' || '' }}
+        run: |
+          set -euo pipefail
+          [ "$(git -C deployed rev-parse HEAD)" = "$COMMIT" ] || { echo "::error::the checkout is not $COMMIT"; exit 1; }
+          (cd deployed && npm ci --ignore-scripts --no-audit --no-fund)
+          node checker/scripts/bundle.mjs --root deployed --outdir "$RUNNER_TEMP/built" --json > "$RUNNER_TEMP/built.json"
+          if [ -n "$CHANGE_BUILD" ]; then
+            printf '\n' >> "$RUNNER_TEMP/built/index.js"
+            changed=$(sha256sum "$RUNNER_TEMP/built/index.js" | cut -d' ' -f1)
+            jq --arg h "$changed" '.modules["index.js"] = $h' "$RUNNER_TEMP/built.json" > "$RUNNER_TEMP/built2.json"
+            mv "$RUNNER_TEMP/built2.json" "$RUNNER_TEMP/built.json"
+          fi
+          echo "built=$(jq -c --arg c "$COMMIT" '{commit: $c, modules, toolchain}' "$RUNNER_TEMP/built.json")" >> "$GITHUB_OUTPUT"
+
+  judge:
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: running-check
+    permissions:
+      contents: read
+    outputs:
+      record: ${{ steps.judge.outputs.record }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - name: Judge with this commit's checker
+        id: judge
+        shell: bash
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_READ_TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
+          CLOUDFLARE_LOGPUSH_TOKEN: ${{ secrets.CLOUDFLARE_LOGPUSH_TOKEN }}
+          COMMIT: ${{ needs.build.outputs.commit }}
+          BUILT: ${{ needs.build.outputs.built }}
+          BUILD_RESULT: ${{ needs.build.result }}
+        run: |
+          set -uo pipefail
+          now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$CLOUDFLARE_READ_TOKEN" ]; then
+            jq -n --arg t "$now" --arg u "$run_url" --arg c "$GITHUB_SHA" \
+              '{result: "not configured", reason: "The secrets CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_READ_TOKEN do not exist in the environment running-check (README.md \"The daily check\"). Nothing was checked.", checked_at: $t, run_url: $u, checker_commit: $c, items: []}' > result.json
+          elif [ -z "$COMMIT" ]; then
+            jq -n --arg t "$now" --arg u "$run_url" --arg c "$GITHUB_SHA" --arg b "$BUILD_RESULT" \
+              '{result: "could not check", reason: "/health did not report a 40-hex commit (the build job ended with \($b)).", checked_at: $t, run_url: $u, checker_commit: $c, items: []}' > result.json
+          else
+            printf '%s' "$BUILT" > "$RUNNER_TEMP/built.json"
+            args=(--commit "$COMMIT" --built "$RUNNER_TEMP/built.json" --record result.json)
+            if git rev-parse -q --verify origin/running-check >/dev/null; then
+              for f in $(git ls-tree --name-only origin/running-check checks/ | sort -r | head -n 60); do
+                if git show "origin/running-check:$f" | jq -e '.verified_version != null' >/dev/null 2>&1; then
+                  git show "origin/running-check:$f" | jq '{checked_at, verified_version}' > "$RUNNER_TEMP/previous.json"
+                  args+=(--previous "$RUNNER_TEMP/previous.json")
+                  break
+                fi
+              done
+            fi
+            node scripts/running-check.mjs "${args[@]}"
+            status=$?
+            if [ ! -s result.json ]; then
+              jq -n --arg t "$now" --arg u "$run_url" --arg c "$GITHUB_SHA" --arg s "$status" \
+                '{result: "could not check", reason: "the checker stopped (exit \($s)) without a result.", checked_at: $t, run_url: $u, checker_commit: $c, items: []}' > result.json
+            fi
+          fi
+          {
+            echo "record<<RECORD_END"
+            jq -c . result.json
+            echo "RECORD_END"
+          } >> "$GITHUB_OUTPUT"
+
+  record:
+    needs: [build, judge]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Record the outcome on running-check
+        if: github.ref == 'refs/heads/main' && !inputs.change_build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECORD: ${{ needs.judge.outputs.record }}
+          JUDGE_RESULT: ${{ needs.judge.result }}
+          CHECKER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$RECORD" ]; then
+            RECORD=$(jq -cn --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg u "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+              --arg c "$CHECKER" --arg j "$JUDGE_RESULT" \
+              '{result: "could not check", reason: "the judge job ended with \($j) and wrote no result.", checked_at: $t, run_url: $u, checker_commit: $c, items: []}')
+          fi
+          repo="repos/$GITHUB_REPOSITORY"
+          if ! gh api "$repo/git/ref/heads/running-check" >/dev/null 2>&1; then
+            readme=$(gh api -X POST "$repo/git/blobs" -f encoding=utf-8 \
+              -f content="The daily running-check results (README.md \"The daily check\")." --jq .sha)
+            tree=$(gh api -X POST "$repo/git/trees" -f "tree[][path]=README.md" -f "tree[][mode]=100644" \
+              -f "tree[][type]=blob" -f "tree[][sha]=$readme" --jq .sha)
+            commit=$(gh api -X POST "$repo/git/commits" -f message="running-check results branch" -f tree="$tree" --jq .sha)
+            gh api -X POST "$repo/git/refs" -f ref=refs/heads/running-check -f sha="$commit" >/dev/null
+          fi
+          stamp=$(date -u +%Y-%m-%dT%H%M)
+          result=$(jq -r .result <<<"$RECORD")
+          commit=$(jq -r '.commit // "no commit"' <<<"$RECORD")
+          gh api -X PUT "$repo/contents/checks/$stamp-$GITHUB_RUN_ID.json" \
+            -f branch=running-check \
+            -f message="Check $stamp: $result for $commit" \
+            -f content="$(jq . <<<"$RECORD" | base64 -w0)" >/dev/null
+          echo "recorded checks/$stamp-$GITHUB_RUN_ID.json: $result"
+      - name: Pass or fail
+        env:
+          RECORD: ${{ needs.judge.outputs.record }}
+        run: |
+          result=$(jq -r '.result // "could not check"' <<<"${RECORD:-null}")
+          echo "result: $result"
+          case "$result" in
+            "pass" | "pass, with items not checked") exit 0 ;;
+            *) echo "::error::$result: see the judge job's summary"; exit 1 ;;
+          esac

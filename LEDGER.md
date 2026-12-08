@@ -9,6 +9,16 @@
 - The Public Log's daily witness: the `log-witness` branch here carries the branch of the same name
   from light-chess (every day witnessed there, unchanged) and continues it.
 
+## Cross-match in Find an opponent, protocol 2.1, 2026-12-07 (ADR 0008)
+
+On branch `relay/cross-match-2.1`, draft PR, not deployed. A waiting answer of `/v2/match` lists
+`waitingTimeControls` (older Tickets only, in offer order: longest wait first, within an hour the
+nearest days, then shorter, per the owner's ruling of 2026-12-08; absent when none); `POST /v2/match/switch`
+joins the oldest older Ticket at the named Time Control, or answers `409 no_ticket_waiting`.
+`/health` says `"protocol": "2.1"`. `protocol/` is chessfax/protocol at the commit in
+`PROTOCOL_VERSION`; `scripts/protocol-check.sh` fails until `v2.1.0` is tagged at that commit. Next:
+the protocol review and tag, then staging; the v3 stack must carry `/v3/match/switch`.
+
 ## IP addresses, phase 1, 2026-12-06 (decision log PV59)
 
 Carried over from yarosz/light-chess draft PR #83. The Relay keys its limits by an HMAC of the
@@ -25,7 +35,24 @@ esbuild 0.25.4) used for the rebuild; the pinned wrangler gives the deployed byt
 bundle` prints the bundle's SHA-256 and toolchain; the `relay` workflow prints it on every pull
 request and fails if two clean builds differ. `npm run deploy` is the only deploy command: it refuses
 a wrangler or esbuild other than the lockfile's, a changed working tree, and a production commit not
-on origin/main. Still to come: the daily public check, and Workers Builds (the owner connects it).
+on origin/main.
+
+## Phase 4, the daily check, 2026-12-07
+
+The `running-check` workflow (README.md "The daily check") is written: three jobs (build with no
+secrets, judge with the read-only token from the environment `running-check`, record), 14 steps,
+results pass / pass with items not checked / fail / could not check / not configured, every outcome
+recorded on the branch `running-check`. Proved against production with recorded API answers on
+2026-12-07: "pass, with items not checked" (Logpush jobs), production running 55cff23 as version
+7b67875a; and "fail" or "could not check" for a commit not on main, a changed build, a missing
+settings field, a second version in the deployment, a route, and a Durable Object of another Worker.
+Second review round: nested binding values compared, custom domains must be enabled and the list
+complete, the newest version re-read after the download, a cut-short history is "could not check",
+a redeploy of the same code between two runs passes, the build hand-over checked by pattern. The
+self-test replays real answers, trimmed and with every id, name and address replaced
+(`scripts/running-check-fixture.json`). The workflow has never run on GitHub.
+Not running yet: the owner creates the token and the environment's two secrets; until then each run
+records "not configured" and fails. Workers Builds: the owner's steps are in README.md; not connected.
 
 ## Next
 

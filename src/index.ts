@@ -30,6 +30,7 @@ import {
   parseContactInvite,
   parseCreate,
   parseMatch,
+  parseSwitch,
   parseSeatRequest,
   parseSince,
   parseSync,
@@ -248,6 +249,13 @@ async function cancelTicket(request: Request, env: Env): Promise<Response> {
   return respond(await matchmaker(env, request).cancel(await ticketHash(request)));
 }
 
+/** 2.1: the bearer first, then the body, then the Matchmaker (protocol.md "Switching Time Control (v2.1)"). */
+async function switchTicket(request: Request, env: Env, d: Dialect): Promise<Response> {
+  const seatHash = await ticketHash(request);
+  const timeControl = parseSwitch(await body(request), d);
+  return respond(await matchmaker(env, request).switchTo(seatHash, timeControl, d.major));
+}
+
 // ---- v2: Contact Invites ----------------------------------------------------------------------
 
 function contactInvite(env: Env, id: string): DurableObjectStub<CorrespondenceGame> {
@@ -314,6 +322,7 @@ const LEGACY: Record<LegacyName, Handler> = {
   match_open: openTicket,
   match_read: readTicket,
   match_cancel: cancelTicket,
+  match_switch: switchTicket,
   contact_invite_open: openContactInvite,
   contact_invite_read: readContactInvite,
   contact_invite_redeem: redeemContactInvite,

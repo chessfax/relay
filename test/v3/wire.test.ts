@@ -25,7 +25,7 @@ describe("the wire table", () => {
   it("routes each legacy name on the majors that had it", () => {
     const names = (m: 1 | 2) => (Object.keys(WIRE) as WireName[]).filter((n) => m in WIRE[n]).sort();
     expect(names(1)).toEqual(["events_append", "events_read", "game_join", "games_create", "invite_cancel", "invite_redeem", "live", "sync"]);
-    expect(names(2)).toHaveLength(18);
+    expect(names(2)).toHaveLength(19);
   });
 });
 
