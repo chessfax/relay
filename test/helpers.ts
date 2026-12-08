@@ -1,5 +1,5 @@
 import { SELF, env, runInDurableObject } from "cloudflare:test";
-import { fenFields, replay } from "../public/chess.js";
+import { positionKey, replay } from "../public/chess.js";
 import type { Side } from "../src/protocol";
 import { sha256Hex } from "../src/rules/sha256";
 import { newToken } from "../src/secrets";
@@ -37,7 +37,7 @@ export const digest = (n: number): string => n.toString(16).padStart(64, "0");
 export function positionDigest(ucis: string[]): string {
   const replayed = replay(ucis);
   if (replayed.error) throw new Error(`not a legal Game: ${ucis.join(" ")}`);
-  return sha256Hex(fenFields(replayed.plies.at(-1)!.pos));
+  return sha256Hex(positionKey(replayed.plies.at(-1)!.pos));
 }
 
 /** The Moves [gameId] stores before [seq], read back from its storage; none for a Game with no log. */

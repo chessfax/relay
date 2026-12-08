@@ -1,10 +1,12 @@
-# Relay protocol, v1.0, v2.0, v2.1 and v3.0
+# Relay protocol, v1.0, v2.0, v2.1, v3.0 and v3.1
 
 The contract between the Chess Tool and the Relay (ADR 0002). The Relay keeps each Correspondence
 Game's Game Events in order, stamps them with its own time, and passes them between the two Seats.
-It has no chess logic: it never checks a Move, never reads a Position and never derives a Result.
-Each phone checks every Game Event with its own rules core and derives the Result itself; in v2 the
-Relay keeps the Result a phone sends (on a final Move or a `timeResult`) without judging it.
+Each phone checks every Game Event with its own rules core and derives the Result itself. Until
+v3.1 the Relay had no chess logic: it never checked a Move, never read a Position and never derived
+a Result, and in v2 it kept the Result a phone sent (on a final Move or a `timeResult`) without
+judging it. From v3.1 the Relay also judges every entry by calling a rules module it does not
+contain, before the Opponent sees it (see "v3.1").
 
 The Relay serves three majors. v1.0 is the protocol of Chess 0.6.x and earlier, and every Game
 created with it keeps speaking it. v2.0 is the protocol of the Play online release (Chess 0.7.0): a
@@ -13,9 +15,10 @@ Public Log (ADR 0005). v2.1 adds one thing to Find an opponent: a waiting Ticket
 Time Controls have a Ticket waiting, and may switch to one of them (see "Switching Time Control
 (v2.1)"); nothing a 2.0 client sends or reads changes. v3.0 is v2.1 with no id in any request path
 or query string, so that no id a v3 client sends appears in Cloudflare's record of requests; "What
-the record still shows (v3)" lists what that record still holds. A Game keeps its pin whichever
+the record still shows (v3)" lists what that record still holds. v3.1 adds the referee: the Relay checks every
+entry against the rules before it stores it (see "v3.1"); nothing a client sends changes. A Game keeps its pin whichever
 major a request is sent on. The "Conventions", "Versions", "Errors" and "Endpoints" sections apply
-to all three. The "v1.0" section is unchanged from the v1.0 spec. The "v2.0" section says what v2.0
+to all of them. The "v1.0" section is unchanged from the v1.0 spec. The "v2.0" section says what v2.0
 changes and adds, and the "v3.0" section what v3.0 changes.
 
 The implementation is `relay/` (a Cloudflare Worker with one SQLite-backed Durable Object per
@@ -129,6 +132,9 @@ Every error has one shape:
 | 409 | `no_ticket_waiting` | v2.1: a switch (`POST /v2/match/switch`, or `POST /v3/match/switch` in v3) named a Time Control at which no Ticket opened before the caller's waits. The caller's Ticket keeps waiting at its own Time Control, unchanged. |
 | 409 | `contact_already_offered` | v2: this Seat has already sent its `contactOffer` in this Game. |
 | 413 | `body_too_large` | The request body is over 4,096 bytes. |
+| 422 | `illegal_move` | v3.1: the `uci` of a `move` is not a legal Move in the Game's Position (see "v3.1"). |
+| 422 | `wrong_result` | v3.1: a `move`'s `end` or `result`, or a `timeResult`'s `result`, disagrees with the rules. Adds `result`, the Result the rules give, or `null`. |
+| 422 | `wrong_hash` | v3.1: the `hash` is not the digest of the Game's Position (after the Move, for a `move`). Adds `hash`, the digest the rules give. |
 | 426 | `upgrade_required` | The request came over plain HTTP (use HTTPS), or the live endpoint needs a WebSocket upgrade. Sends `Upgrade`. |
 | 429 | `rate_limited` | Too many invite redemptions, Games created or Tickets from this address, or (v3) too many `/v3/find` and `/v3/log/entry` reads. Sends `Retry-After`. |
 | 429 | `matchmaker_full` | v2: the Matchmaker already holds 1,000 open Tickets. Sends `Retry-After: 60`. |
@@ -191,7 +197,7 @@ deployed Relay, the first `429` came on request N + 2.
 ### `GET /health`
 
 ```json
-{ "status": "ok", "protocol": "3.0", "majors": [1, 2, 3], "commit": "9f2c1e0…" }
+{ "status": "ok", "protocol": "3.1", "majors": [1, 2, 3], "commit": "9f2c1e0…" }
 ```
 
 `majors` lists every major the Relay serves [E9, C7]. Until the Relay that serves v3 is deployed, it
@@ -1868,7 +1874,7 @@ fragment, after `#`, never in the path or the query string. A browser never send
 In v3 two version numbers say different things, and the Relay keeps two separate lists.
 
 - The **request major** is the major in the path: how a request is sent. The Relay serves request
-  majors 1, 2 and 3, and `/health` lists them in `majors`: `[1, 2, 3]`, with `protocol` `"3.0"`.
+  majors 1, 2 and 3, and `/health` lists them in `majors`: `[1, 2, 3]`, with `protocol` `"3.0"` (`"3.1"` from v3.1).
   Retiring a request major removes it from this list ("Retiring a major").
 - The **pin** is a Game's `v`: what the Game is, its entry format and its rules. A Game may be pinned
   `"1.0"`, `"2.0"` or `"3.0"`. A Game pinned `"3.0"` has v2's entries and rules: v3.0 changes only
@@ -2087,3 +2093,83 @@ v2's list holds, with these changes:
   Time Control.
 - Never put an id in a path, a query string or the path or query of a link. A client's tests check
   every request it sends against `vectors/requests-v3.json`.
+
+## v3.1
+
+v3.1 adds one thing: the **referee**. The Relay checks every entry appended to a Game against the
+rules before it stores it, so the Opponent never receives an illegal Move, a false Result or a
+`hash` that would freeze its phone as "Out of sync". The Relay holds no chess of its own: it calls a
+rules module for the Game's kind of Game (every Game is chess), and the chess module is the rules
+the public page runs, held to the rules conformance vectors (`vectors/README.md`) [PV67].
+
+Nothing a 3.0, 2.x or 1.0 client sends or reads changes when its entries are legal and true. There
+is no new request, field, kind, pin or `v`: a client keeps sending its Game's pin, and `/health`
+says `protocol` `"3.1"`. The refusals below are new error codes, and they come only to an entry the
+rules refuse.
+
+### What the referee checks
+
+The referee judges every append, of every pin and on every request major, after every check of the
+order of checks has passed (so an entry that 3.0 refuses gets 3.0's answer, and an identical
+re-append is answered from the log before the referee sees it). The Position is the start Position
+with the Game's stored `move` entries played in order.
+
+| Entry | Checked |
+|---|---|
+| `move` | `uci` is a legal Move in the Position. `end` is present exactly when the Position after the Move has a Result by "The Result rules" of `vectors/README.md`. On a v2 or v3 Game, `result` is that Result: the mover wins a checkmate, and every other Result is `"1/2-1/2"`. `hash` is the digest of the Position after the Move. |
+| `timeResult` | `result` is the time rule's: the side that did not run out wins, unless it has only its king left, when the Game is drawn. |
+| every other kind | `hash` is the digest of the Position. |
+
+The checks run in this order, and the first that fails answers:
+
+| Status | `code` | When | Adds |
+|---|---|---|---|
+| 422 | `illegal_move` | A `move` whose `uci` is not a legal Move in the Position. | nothing |
+| 422 | `wrong_result` | A `move` whose `end` or `result` disagrees with the Result rules, or a `timeResult` whose `result` disagrees with the time rule. | `result`: the Result the rules give (`"1-0"`, `"0-1"` or `"1/2-1/2"`), or `null` when the Game goes on after this Move. |
+| 422 | `wrong_hash` | An entry whose `hash` is not the digest the rules give. | `hash`: that digest. |
+
+```json
+{ "error": { "code": "wrong_result", "message": "…", "result": null } }
+```
+
+The 400 answers of 3.0 stay as they were: a `uci` that is no UCI text, a `move` whose `result` is
+neither a win for the mover nor a draw, and a `timeResult` whose `result` is neither the win of the
+side that did not run out nor a draw are malformed whatever the Position, and get
+`400 bad_request` before the referee. A 422 says the entry is wrong for this Position.
+
+`result` and `hash` in a refusal are for logs and debugging. A client never resends an entry with
+the value a refusal returned: its own rules core disagrees with the referee, and an entry it cannot
+check itself would freeze its own Game on the next read.
+
+### A refused entry
+
+- It is not stored. `latestSeq`, the Deadline, `openDrawBy` and the log stay as they were, and the
+  Opponent hears nothing.
+- The mover's clock keeps running. A refusal costs nothing else in v3.1, and the Game goes on: the
+  same Seat may append another entry at the same `seq`.
+- A retry of the same entry gets the same refusal. A client does not resend it: it rolls the entry
+  back and tells the player, or for a `timeResult` drops it and does not draft it again.
+
+### Which Games are judged
+
+The Relay keeps, with each Game, the rules state after its latest entry, written in the same
+transaction as the entry. A Game created by a Relay that serves 3.1 is judged from its first entry.
+A Game created before, or one whose rules state is behind its log, is judged from its next append
+if it has at most 150 Moves, the most the Relay replays in one request; a longer one keeps 3.0's
+checks until it ends. If the rules module fails on an entry, the Relay accepts the entry with 3.0's
+checks rather than refuse an entry it could not judge.
+
+### Analytics (v3.1)
+
+As v3's, with three more events, written as v2's events are (`blobs = [event]`, `doubles = [1]`,
+`indexes = [event]`): `referee_refused:<code>` for each refused entry (`<code>` is `illegal_move`,
+`wrong_result` or `wrong_hash`), `referee_unjudged` when a Game is marked not judged (more than 150
+Moves to rebuild, or stored entries the rules refuse), and `referee_failed` when the rules module
+fails on an entry. None names the Game, its Seats or the Move.
+
+### What the phone does with this (v3.1)
+
+- Handle `422 illegal_move`, `422 wrong_result` and `422 wrong_hash` on every append: roll back the
+  pending entry at once, without a read and without a resend, and tell the player that ChessFax
+  refused it. A refused `timeResult` is dropped and not drafted again.
+- Nothing else changes.

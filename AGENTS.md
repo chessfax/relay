@@ -1,7 +1,9 @@
 # ChessFax relay
 
 The relay at https://chessfax.com: a Cloudflare Worker that carries Correspondence Games between two
-Seats and publishes finished Games in the Public Log. It has no chess logic (ADR 0002). Its clients
+Seats and publishes finished Games in the Public Log. It holds no chess of its own (ADR 0002): since
+protocol 3.1 it judges every append by calling a rules module per kind of Game (`src/rules/`, PV67),
+and the chess module is the page's `public/chess.js`. Its clients
 are Chess for the Light Phone III (yarosz/light-chess), the Playdate client and the web page it
 serves.
 
@@ -14,7 +16,10 @@ serves.
 
 ## Layout
 
-- `src/`: the Worker and its Durable Objects. `test/`: tests in workerd (`npm test`).
+- `src/`: the Worker and its Durable Objects. `src/rules/`: the referee's boundary (`index.ts`), one
+  module per kind of Game (`chess.ts`, over `public/chess.js`), and a synchronous SHA-256. A change to
+  `public/chess.js` is a change to the referee: `scripts/rules-conformance.mjs` and
+  `test/rules/` must pass. `test/`: tests in workerd (`npm test`).
 - `public/`: the public page at `/`, served as static assets.
 - `protocol/`: a copy of chessfax/protocol at the tag in `PROTOCOL_VERSION`. Never edit it here:
   change chessfax/protocol, tag it, and copy the tag in. `scripts/protocol-check.sh` guards it.

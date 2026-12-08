@@ -3,7 +3,9 @@
 ChessFax, at https://chessfax.com: the server for Correspondence Games (ADR 0002), a Cloudflare
 Worker (`chessfax`) that routes each Game to its
 own SQLite-backed Durable Object. It keeps each Game's Game Events in order, stamps them with its
-own time, and passes them between the two Seats. It has no chess logic. The wire protocol, and the
+own time, and passes them between the two Seats. From protocol 3.1 it also judges each entry before
+the other Seat sees it, by calling a rules module it does not contain (the page's `public/chess.js`,
+PV67). The wire protocol, and the
 contract the Kotlin client implements, is [`protocol/protocol.md`](protocol/protocol.md), a pinned copy of
 [chessfax/protocol](https://github.com/chessfax/protocol).
 

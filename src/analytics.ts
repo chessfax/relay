@@ -3,6 +3,7 @@
 // A write that fails is dropped, never surfaced: counting must not cost a phone its request.
 
 import type { EndReason } from "./protocol";
+import type { RefusalCode } from "./rules";
 import type { RouteName } from "./wire";
 
 export type RequestMajor = "v1" | "v2" | "v3" | "-";
@@ -16,7 +17,10 @@ export type AnalyticsEvent =
   | "match_paired"
   | "match_switched"
   | `game_ended:${EndReason}`
-  | "log_day_sealed";
+  | "log_day_sealed"
+  | `referee_refused:${RefusalCode}`
+  | "referee_unjudged"
+  | "referee_failed";
 
 function write(env: Env, point: AnalyticsEngineDataPoint): void {
   try {

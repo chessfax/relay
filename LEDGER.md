@@ -5,9 +5,19 @@
 - This repository was split from yarosz/light-chess at f981530 (`relay/` with its history), with the
   scripts, workflows, ADRs, rulings and the service's privacy statement moved in. Production runs
   55cff23 from this repository, deployed by hand on 2026-12-06 (README.md "How deploys happen today").
-- `protocol/` is chessfax/protocol v3.0.0 (since #22, 2026-12-08).
+- `protocol/` is chessfax/protocol v3.0.0 (since #22, 2026-12-08); the referee PR moves it to
+  v3.1.0-rc.2.
 - The Public Log's daily witness: the `log-witness` branch here carries the branch of the same name
   from light-chess (every day witnessed there, unchanged) and continues it.
+
+## The referee, protocol 3.1, 2026-12-08 (PV67, amends ADR 0002)
+
+Draft PR, not deployed. Every append is judged by the rules module of the Game's kind (`src/rules/`,
+chess = `public/chess.js`) after 3.0's checks: `422 illegal_move`, `wrong_result`, `wrong_hash`. The
+rules state is stored per Game (`rules` table); a Game with none is rebuilt from at most 150 Moves,
+else not judged; a module that throws fails open. CPU in workerd (`test/rules/cpu.test.ts`): p99
+0.18 ms per append, about 7 ms for a 150-Move rebuild. Before production: a staging run with the
+Tool and the sample client, and the coordinator's call on a count-only shadow period (not built).
 
 ## Opening names and famous Games, 2026-12-08 (decision log PV61)
 

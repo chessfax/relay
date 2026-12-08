@@ -776,3 +776,31 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   from a committed file, never to production, never in a release build. Why Access and not a
   tailnet: the Light Phone III cannot join one, and a Worker is not a host Tailscale can front. The
   page's sample switch now shows on staging.chessfax.com (it keyed on the workers.dev hostname).
+## The referee (plan 2 phase A, coordinator defaults, 2026-12-08; owner may override)
+- PV67 RULING (coordinator default under the owner's "get plan 2 to done without waiting on me",
+  2026-12-08; AMENDS ADR 0002; protocol v3.1): the Relay judges every append before it stores it,
+  by calling the rules module of the Game's kind (`src/rules/`); it holds no rules of its own. The
+  chess module is the page's `public/chess.js`, held to `protocol/vectors` by
+  `scripts/rules-conformance.mjs`, stepped from a state stored with the Game (the first four canonical
+  FEN fields, the halfmove clock, the repetition keys since the last pawn Move or capture). It checks a
+  Move's legality, its `end` and `result`, a `timeResult`'s `result` (the time rule), and every
+  entry's `hash`. Rulings within it:
+  1. A refused entry is not stored, the mover's clock keeps running, and the client gets `422`
+     `illegal_move`, `wrong_result` (adds `result`) or `wrong_hash` (adds `hash`), in that order, after
+     every 3.0 check. No other penalty in phase A; the conduct count (phase C) will count Games lost
+     on time after a refusal.
+  2. A stated Result the rules disagree with is refused the same way; the Game goes on.
+  3. The `hash` is judged too: a false one freezes the honest phone as "Out of sync", which ends its
+     play as surely as an illegal Move.
+  4. A Game with no state (created before the referee) or a stale one (after a rollback to a Relay
+     without it) is rebuilt from its entries when it has at most 150 Moves; otherwise, or when its
+     stored entries are refused, it is marked not judged and keeps 3.0's checks.
+  5. A module that throws never refuses: the entry gets 3.0's checks and the Game is marked not
+     judged. Analytics counts `referee_refused:<code>`, `referee_unjudged` and `referee_failed`.
+  6. The SHA-256 of the digest is computed synchronously (`src/rules/sha256.ts`), so no await splits
+     a check from its write.
+  Why: a public protocol invites hand-written clients, and a client that cannot check its Opponent
+  (a fax machine, a gateway) cannot defend itself; the phones' own checks stay as a second line.
+  Measured in workerd (`test/rules/cpu.test.ts`, 2,799 appends of games.json): judging one append
+  takes p50 0.04 ms, p99 0.18 ms, max 0.72 ms of CPU; rebuilding 150 Moves takes about 7 ms, inside
+  Workers Free's 10 ms per request, and runs once per Game at most.

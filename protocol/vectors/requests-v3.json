@@ -1,5 +1,5 @@
 {
-  "about": "Protocol v3.0 (protocol.md \"v3.0\"): every request with its method, fixed path, authentication, the v2 request it replaces, an example and its answer; cases of behaviour and errors (each case names the request majors the Relay serves, the Game's pin where one exists, any earlier requests in before, and, for a rate limit, the limit and the request by which the refusal must arrive); /v3/sync's per-Game errors; the live socket's subprotocol lists; and the page's own URLs. No path or query string carries an id. A client's tests record every request the client sends and check that its method and path are one of these pairs, with no query string. scripts/check.mjs checks this file against itself, against the Errors and Request shapes tables of protocol.md, and against vectors/log-code.json.",
+  "about": "Protocol v3.0 (protocol.md \"v3.0\"): every request with its method, fixed path, authentication, the v2 request it replaces, an example and its answer; cases of behaviour and errors (each case names the request majors the Relay serves, the Game's pin where one exists, any earlier requests in before, and, for a rate limit, the limit and the request by which the refusal must arrive); /v3/sync's per-Game errors; the live socket's subprotocol lists; and the page's own URLs. No path or query string carries an id. A client's tests record every request the client sends and check that its method and path are one of these pairs, with no query string. Since v3.1 the Relay checks each append against the rules, so an example append carries the true digest of its Position: the Move e7e5 at seq 3 and ply 2 follows the Move f2f3 and a draw offer, and the rematchOffer at seq 9 and ply 8 follows the Moves f2f3 e7e5 a2a3 b8c6 a3a4 c6b4 g2g4 d8h4, Black's checkmate. scripts/check.mjs checks this file against itself, against the Errors and Request shapes tables of protocol.md, and against vectors/log-code.json.",
   "requests": [
     {
       "name": "health",
@@ -211,7 +211,7 @@
           "ply": 2,
           "kind": "move",
           "uci": "e7e5",
-          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+          "hash": "0d0ec7aaadb6ec80028c5d60d30d1d61458044912bd27e3904f9972c2b1da0dc"
         }
       },
       "response": {
@@ -225,7 +225,7 @@
             "side": "black",
             "kind": "move",
             "uci": "e7e5",
-            "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+            "hash": "0d0ec7aaadb6ec80028c5d60d30d1d61458044912bd27e3904f9972c2b1da0dc",
             "serverTime": 1790001000000
           }
         }
@@ -678,7 +678,7 @@
           "ply": 2,
           "kind": "move",
           "uci": "e7e5",
-          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+          "hash": "0d0ec7aaadb6ec80028c5d60d30d1d61458044912bd27e3904f9972c2b1da0dc"
         }
       },
       "status": 404,
@@ -751,7 +751,7 @@
           "ply": 2,
           "kind": "move",
           "uci": "e7e5",
-          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+          "hash": "0d0ec7aaadb6ec80028c5d60d30d1d61458044912bd27e3904f9972c2b1da0dc"
         }
       },
       "status": 400,
@@ -872,7 +872,7 @@
           "ply": 2,
           "kind": "move",
           "uci": "e7e5",
-          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+          "hash": "0d0ec7aaadb6ec80028c5d60d30d1d61458044912bd27e3904f9972c2b1da0dc"
         }
       },
       "status": 409,
@@ -906,7 +906,7 @@
           "ply": 2,
           "kind": "move",
           "uci": "e7e5",
-          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+          "hash": "0d0ec7aaadb6ec80028c5d60d30d1d61458044912bd27e3904f9972c2b1da0dc"
         }
       },
       "status": 400,
@@ -1005,7 +1005,7 @@
           "ply": 2,
           "kind": "move",
           "uci": "e7e5",
-          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+          "hash": "0d0ec7aaadb6ec80028c5d60d30d1d61458044912bd27e3904f9972c2b1da0dc"
         }
       },
       "status": 201,
@@ -1036,7 +1036,7 @@
           "ply": 2,
           "kind": "move",
           "uci": "e7e5",
-          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+          "hash": "0d0ec7aaadb6ec80028c5d60d30d1d61458044912bd27e3904f9972c2b1da0dc"
         }
       },
       "status": 201,
@@ -1475,7 +1475,7 @@
           "seq": 9,
           "ply": 8,
           "kind": "rematchOffer",
-          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+          "hash": "da9187d7b4d5cb187c64d9ed258e21f5d8b48f2c89e4ba56a5c47201c26c9609",
           "rematch": {
             "gameId": "ad882fa6affb547f9d81dc41f75384fa62be9f3ec476bcd1c9125b8c69b41cc3",
             "joinToken": "pm4g3yrWpB3CrLtk1Q2tq7QWTVOQmh-CGNOmBX3Htaw"
@@ -1530,7 +1530,7 @@
           "ply": 2,
           "kind": "move",
           "uci": "e7e5",
-          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+          "hash": "0d0ec7aaadb6ec80028c5d60d30d1d61458044912bd27e3904f9972c2b1da0dc"
         }
       },
       "status": 400,
@@ -1564,7 +1564,7 @@
           "ply": 2,
           "kind": "move",
           "uci": "e7e5",
-          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+          "hash": "0d0ec7aaadb6ec80028c5d60d30d1d61458044912bd27e3904f9972c2b1da0dc"
         }
       },
       "status": 404,
@@ -1593,7 +1593,7 @@
           "ply": 2,
           "kind": "move",
           "uci": "e7e5",
-          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+          "hash": "0d0ec7aaadb6ec80028c5d60d30d1d61458044912bd27e3904f9972c2b1da0dc"
         }
       },
       "status": 401,
@@ -1706,7 +1706,7 @@
           "ply": 2,
           "kind": "move",
           "uci": "e7e5",
-          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+          "hash": "0d0ec7aaadb6ec80028c5d60d30d1d61458044912bd27e3904f9972c2b1da0dc"
         }
       },
       "status": 201,
@@ -2289,7 +2289,7 @@
           "ply": 2,
           "kind": "move",
           "uci": "e7e5",
-          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+          "hash": "0d0ec7aaadb6ec80028c5d60d30d1d61458044912bd27e3904f9972c2b1da0dc"
         }
       },
       "status": 401,

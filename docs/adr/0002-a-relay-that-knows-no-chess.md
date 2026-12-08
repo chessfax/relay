@@ -3,6 +3,16 @@
 Amended by ADR 0006 (protocol v2): in a v2 Game the Relay decides that a Deadline has passed, and
 each phone derives the Result from that fact. The Relay still knows no chess and writes no Result.
 
+Amended by PV67 (protocol v3.1, 2026-12-08): the Relay judges every entry before it stores it, by
+calling a rules module per kind of Game (`src/rules/`). It still contains no chess of its own: the
+chess module is the page's `public/chess.js`, held to the rules conformance vectors in
+`protocol/vectors`, and another kind of Game would be one more module. A refused entry is not stored
+and the client is told why (`422 illegal_move`, `wrong_result`, `wrong_hash`). The phones keep
+checking every entry and comparing digests as below: the referee is a first line, not a replacement,
+and the Relay still writes no Result of its own. This answers the risk the "authoritative chess
+server" option named: the referee's rules are one more implementation held to the same vectors as
+every client, and a module that fails never refuses an entry.
+
 Playing a friend uses Correspondence Games through a Relay: a Cloudflare Worker with one Durable
 Object per Game. The Relay keeps each Game's Game Events in order (append only, with
 compare-and-swap on the Ply) and stamps each one with its own time, and that is all it does. It has
