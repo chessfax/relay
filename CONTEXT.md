@@ -80,7 +80,7 @@ _Avoid_: server (alone), backend, lobby
 
 **Referee**:
 The Relay's check of every entry appended to a Game, before it stores it (protocol 3.1, PV67): it
-calls the rules module of the Game's kind (`src/rules/`; for chess, `protocol/rules/chess.js`, PV70) and
+calls the rules module of the Game's kind (`src/rules/`; for chess, `protocol/rules/chess.js`, PV71) and
 refuses an illegal Move, a Result the rules don't give or a wrong digest with a 422. A refused entry
 is not stored and the Game goes on. A Game it cannot judge (too long to rebuild, or a module that
 fails) keeps 3.0's checks.

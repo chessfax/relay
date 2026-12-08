@@ -3,7 +3,7 @@
 The relay at https://chessfax.com: a Cloudflare Worker that carries Correspondence Games between two
 Seats and publishes finished Games in the Public Log. It holds no chess of its own (ADR 0002): since
 protocol 3.1 it judges every append by calling a rules module per kind of Game (`src/rules/`, PV67),
-and the chess module is chessfax/protocol's `rules/chess.js` (MIT, PV70), from the pinned
+and the chess module is chessfax/protocol's `rules/chess.js` (MIT, PV71), from the pinned
 `protocol/` copy. Its clients
 are Chess for the Light Phone III (yarosz/light-chess), the Playdate client and the web page it
 serves.

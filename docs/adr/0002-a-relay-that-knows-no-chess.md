@@ -5,7 +5,7 @@ each phone derives the Result from that fact. The Relay still knows no chess and
 
 Amended by PV67 (protocol v3.1, 2026-12-08): the Relay judges every entry before it stores it, by
 calling a rules module per kind of Game (`src/rules/`). It still contains no chess of its own: the
-chess module is chessfax/protocol's `rules/chess.js` (MIT, PV70; the page serves the same bytes as
+chess module is chessfax/protocol's `rules/chess.js` (MIT, PV71; the page serves the same bytes as
 `public/chess.js`), held to the rules conformance vectors and to random Games there, and another kind of Game would be one more module. A refused entry is not stored
 and the client is told why (`422 illegal_move`, `wrong_result`, `wrong_hash`). The phones keep
 checking every entry and comparing digests as below: the referee is a first line, not a replacement,

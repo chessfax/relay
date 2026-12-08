@@ -1,5 +1,5 @@
 // The chess rules module: protocol/rules/chess.js (chessfax/protocol's, under MIT, held there to its
-// vectors and to random Games, PV70), stepped one entry at a time from a stored state.
+// vectors and to random Games, PV71), stepped one entry at a time from a stored state.
 //
 // The state is the first four fields of the canonical FEN, the halfmove clock, and the digests (their
 // first 16 hex characters) of the Positions since the last pawn Move or capture: no earlier Position

@@ -815,7 +815,7 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   referee (relay#31).
 
 ## The rules as a gift (coordinator, owner's yes of 2026-12-08)
-- PV70 RULING (owner's yes, 2026-12-08; AMENDS PV67 on where the chess module lives): the chess
+- PV71 RULING (owner's yes, 2026-12-08; AMENDS PV67 on where the chess module lives): the chess
   rules (`public/chess.js`), their vector runner (`scripts/rules-conformance.mjs`) and the mutation
   script (`scripts/rules-mutations.mjs`) move to chessfax/protocol under MIT, relicensed by their
   author, as `rules/chess.js`, `scripts/rules-vectors.mjs` and `scripts/rules-mutations.mjs`. Nothing

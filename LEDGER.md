@@ -10,7 +10,7 @@
 - The Public Log's daily witness: the `log-witness` branch here carries the branch of the same name
   from light-chess (every day witnessed there, unchanged) and continues it.
 
-## The rules from chessfax/protocol, 2026-12-08 (decision log PV70)
+## The rules from chessfax/protocol, 2026-12-08 (decision log PV71)
 
 Draft PR. The referee imports `protocol/rules/chess.js` (MIT); `public/chess.js` is its byte copy for
 the page, held equal by `scripts/protocol-check.sh`. The vector runner and the mutation script moved

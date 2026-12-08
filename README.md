@@ -5,7 +5,7 @@ Worker (`chessfax`) that routes each Game to its
 own SQLite-backed Durable Object. It keeps each Game's Game Events in order, stamps them with its
 own time, and passes them between the two Seats. From protocol 3.1 it also judges each entry before
 the other Seat sees it, by calling a rules module it does not contain (chessfax/protocol's `rules/chess.js`, PV67,
-PV70). The wire protocol, and the
+PV71). The wire protocol, and the
 contract the Kotlin client implements, is [`protocol/protocol.md`](protocol/protocol.md), a pinned copy of
 [chessfax/protocol](https://github.com/chessfax/protocol).
 
