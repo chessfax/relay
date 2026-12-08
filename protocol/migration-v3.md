@@ -79,7 +79,8 @@ so the Relay that serves v3 answers `"3.0"`, and 3.0 is newer than every 2.x rou
   last character is not canonical is `400 bad_request`.
 - `src/matchmaker.ts`: a pairing gets the default pin (`"2.0"` while major 2 is served), not the
   older Ticket's `v`, a pairing made by a switch included. A Ticket records the request major it
-  was last opened or read on. The `matched` answer and `409 ticket_matched` carry `v`.
+  was last opened, read or switched on, a switch refused with `409 no_ticket_waiting` included. The
+  `matched` answer and `409 ticket_matched` carry `v` on every request major.
 - The Public Log: `POST /v3/log/day`, `POST /v3/log/entry` and `POST /v3/find`, answered from the
   Workers Cache API ("The Public Log (v3)"): the key is the SHA-256 of the canonical JSON of the
   parsed fields under `https://log-cache.invalid/<kind>/`; only `200` answers for sealed days are

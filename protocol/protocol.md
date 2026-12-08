@@ -125,7 +125,7 @@ Every error has one shape:
 | 409 | `game_not_over` | A `rematchOffer` on an open log, or (v2) a `timeResult` on a log open before its Deadline. |
 | 409 | `log_full` | The Game already holds 2,000 entries (only `move`, `drawOffer` and `drawDecline`). |
 | 409 | `time_up` | v2: the side to move's Deadline has passed, so the Game is lost on time. Adds `deadline` and `side` (the side that ran out). |
-| 409 | `ticket_matched` | v2: cancel (or, v2.1, a switch) came too late, the Ticket is already matched. Adds, inside `error`, the matched answer's `status`, `gameId`, `side`, `timeControl`, `startedAt` and `serverTime`, and from v3 its `v`. |
+| 409 | `ticket_matched` | v2: cancel (or, v2.1, a switch) came too late, the Ticket is already matched. Adds, inside `error`, the matched answer's `status`, `gameId`, `side`, `timeControl`, `startedAt` and `serverTime`. A Relay that serves v3 also adds the Game's pin, `v`, on every request major, `/v2/` included. |
 | 409 | `no_ticket_waiting` | v2.1: a switch (`POST /v2/match/switch`, or `POST /v3/match/switch` in v3) named a Time Control at which no Ticket opened before the caller's waits. The caller's Ticket keeps waiting at its own Time Control, unchanged. |
 | 409 | `contact_already_offered` | v2: this Seat has already sent its `contactOffer` in this Game. |
 | 413 | `body_too_large` | The request body is over 4,096 bytes. |
@@ -991,7 +991,9 @@ invite, and pinned as "Pairing" says. A switch opens no Ticket, so it adds nothi
 Matchmaker's daily count of Tickets.
 
 `vectors/match-v2.1.json` holds the answers and refusals above as cases a client and the Relay can
-replay.
+replay. A Relay that also serves v3 answers these cases with the additions of "Versions in v3": `v`
+after `status` in each `matched` answer and inside each `409 ticket_matched`, and `majors`
+`[1, 2, 3]` in `400 unsupported_version`. A replay against such a Relay expects them.
 
 v3.0 carries the switch as `POST /v3/match/switch` (bearer, body `v` and `timeControl`), answering
 as here with v3's `v` (see "Request shapes (v3)"). `waitingTimeControls` comes on the waiting answers
@@ -1893,8 +1895,10 @@ The rules that join the two:
   `v` [PV23]; a Ticket's `v` is now a request major, not a pin.) A pairing made by a switch gets
   the default pin too. `GET /v3/match`, `POST /v3/match/cancel` and `POST /v3/match/switch` find a
   Ticket opened through `/v2/` too, since a Ticket is found by its seat secret.
-- Under `/v1/` and `/v2/` the requests, their answers and their errors are unchanged, with two
-  additions a v2 client ignores: the `v` in a `matched` answer, and the pin of a pairing (above). A
+- Under `/v1/` and `/v2/` the requests, their answers and their errors are unchanged, with these
+  additions a v1 or v2 client ignores: the `v` in a `matched` answer and inside a
+  `409 ticket_matched` (`DELETE /v2/match` and `POST /v2/match/switch` included), `3` in the
+  `majors` of `400 unsupported_version` and `/health`, and the pin of a pairing (above). A
   request acts only on a Game whose pin is its own major, and any other Game gets
   `409 version_mismatch` with `gameV`. A Game pinned `"3.0"` exists before the flip only if a client
   asked for it with `gameV`; a v3 client does so only to rematch a `"3.0"` Game, so a v2 Opponent
@@ -1930,7 +1934,7 @@ secret in `/sync` (create, redeem, join, append, read, cancel, live ticket or `/
 no address and no time. It writes the row only when the major changes, so it costs one row write per
 Seat per change of client, not one per request. A Seat with no record, in a Game created before the
 Relay began recording, counts as last heard on the Game's pin's major. A Game made by the
-Matchmaker gives each Seat the major its Ticket was last read or opened on.
+Matchmaker gives each Seat the major its Ticket was last opened, read or switched on.
 
 **What the totals count.** While the Relay serves a request major older than 3, every open Game (it
 exists and its log is not closed, a waiting invite included) writes one Analytics Engine data point

@@ -1967,6 +1967,139 @@
       "code": "unsupported_time_control"
     },
     {
+      "name": "switch_ticket_matched",
+      "why": "The caller's Ticket was paired at 3 days before its switch to 7 days arrived. The switch gets 409 ticket_matched with the matched answer inside error, the Game's pin included.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "before": [
+        {
+          "method": "POST",
+          "path": "/v3/match",
+          "body": {
+            "v": "3.0",
+            "timeControl": {
+              "kind": "correspondence",
+              "days": 3
+            },
+            "seatSecret": "EySCHMhIFaFWuKE4EImaExOzAU6bHY5Sf9V08sTMIP0"
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/v3/match",
+          "body": {
+            "v": "3.0",
+            "timeControl": {
+              "kind": "correspondence",
+              "days": 3
+            },
+            "seatSecret": "Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/v3/match/switch",
+        "query": null,
+        "headers": {
+          "Authorization": "Bearer Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        },
+        "body": {
+          "v": "3.0",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 7
+          }
+        }
+      },
+      "status": 409,
+      "code": "ticket_matched",
+      "extra": {
+        "status": "matched",
+        "v": "2.0"
+      }
+    },
+    {
+      "name": "switch_ticket_not_found",
+      "why": "A well-formed switch whose bearer opened no Ticket.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/match/switch",
+        "query": null,
+        "headers": {
+          "Authorization": "Bearer aID9LfwJQ8PVpyREZsZz-QWo3vOaiMaNvxdKTPHZQE4"
+        },
+        "body": {
+          "v": "3.0",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 7
+          }
+        }
+      },
+      "status": 404,
+      "code": "ticket_not_found"
+    },
+    {
+      "name": "waiting_time_controls_v3",
+      "why": "A Ticket opened through /v3/ at 3 days while an older one waits at 7 days: the waiting answer lists 7 days in waitingTimeControls, as in v2.1.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "before": [
+        {
+          "method": "POST",
+          "path": "/v3/match",
+          "body": {
+            "v": "3.0",
+            "timeControl": {
+              "kind": "correspondence",
+              "days": 7
+            },
+            "seatSecret": "EySCHMhIFaFWuKE4EImaExOzAU6bHY5Sf9V08sTMIP0"
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "path": "/v3/match",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 3
+          },
+          "seatSecret": "Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        }
+      },
+      "status": 200,
+      "code": null,
+      "extra": {
+        "status": "waiting",
+        "waitingTimeControls": [
+          {
+            "kind": "correspondence",
+            "days": 7
+          }
+        ]
+      }
+    },
+    {
       "name": "not_found",
       "why": "A path that matches no v3 path.",
       "relayMajors": [
