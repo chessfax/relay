@@ -223,7 +223,7 @@ async function loadDay(day) {
   if (state.days.has(day)) return state.days.get(day);
   const listing = state.log.days;
   const i = listing.findIndex((d) => d.day === day);
-  // The opening and famous-Game names are read with the first day shown, never before (PV60).
+  // The opening and famous-Game names are read with the first day shown, never before (PV61).
   const names = loadNames(async (file) => {
     const r = await fetch(file);
     if (!r.ok) throw new Error(`${file} answered ${r.status}`);

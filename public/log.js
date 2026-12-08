@@ -105,7 +105,7 @@ export async function verifyDay(record, listed, before, expected = record.day) {
 const RESULTS = { "1-0": "1-0", "0-1": "0-1", "1/2-1/2": "½-½" };
 const PIECE_NAMES = { K: "king", Q: "queen", R: "rook", B: "bishop", N: "knight", P: "pawn" };
 
-/* ---------- Names: openings by Position, famous Games by their whole score (decision log PV60). ---------- */
+/* ---------- Names: openings by Position, famous Games by their whole score (decision log PV61). ---------- */
 
 /** The files the names come from, next to this page. scripts/openings.mjs builds the first. */
 export const OPENINGS_FILE = "openings.json";
@@ -306,7 +306,7 @@ export function readEntry(e) {
     get opening() {
       return (opening ??= openingOf(played().plies));
     },
-    /** The famous Game's label, when the entry replays one whole (PV60), else null. */
+    /** The famous Game's label, when the entry replays one whole (PV61), else null. */
     get famous() {
       if (famous === undefined) {
         const f = famousOf(e);

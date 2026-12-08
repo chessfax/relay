@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds public/openings.json, the opening names the page shows, from Lichess's chess-openings list
-// (https://github.com/lichess-org/chess-openings, CC0-1.0) at a pinned commit (decision log PV60).
+// (https://github.com/lichess-org/chess-openings, CC0-1.0) at a pinned commit (decision log PV61).
 //
 //   node scripts/openings.mjs            download a.tsv..e.tsv at COMMIT and write public/openings.json
 //   node scripts/openings.mjs --check    download them again and fail unless the committed file is what they give
