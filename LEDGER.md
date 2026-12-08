@@ -15,8 +15,8 @@
 Draft PR. The referee imports `protocol/rules/chess.js` (MIT); `public/chess.js` is its byte copy for
 the page, held equal by `scripts/protocol-check.sh`. The vector runner and the mutation script moved
 to chessfax/protocol, whose CI also replays random Games from python-chess through the rules (200 per
-change, 20,000 nightly). `PROTOCOL_VERSION` names v3.1.0-rc.4, which the coordinator tags from the
-protocol PR's merge.
+change, 20,000 nightly). `PROTOCOL_VERSION` is chessfax/protocol v3.2.0-rc.2 (e556c8e), the first
+tag with `rules/`.
 
 ## The referee, protocol 3.1, 2026-12-08 (PV67, amends ADR 0002)
 
