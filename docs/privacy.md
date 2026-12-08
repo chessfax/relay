@@ -105,7 +105,7 @@ carries every request and can read it in transit. The record still holds:
 - for a search of the Public Log, roughly how many Games it found and how long they were, from the
   size of the answer;
 - for an old link to the public page with `?q=` or `?code=`, the code in that link;
-- while your Opponent's phone still uses protocol 1 or 2 (Chess 0.7.0 or earlier), your
+- while your Opponent's phone still uses protocol 1 or 2 (a version of Chess that does not speak protocol 3), your
   Opponent's requests, which name the Game, and whose times alternate with yours.
 
 Two addresses that act on the same Game within seconds of each other can also be linked by their

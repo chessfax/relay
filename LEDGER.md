@@ -11,13 +11,11 @@
 
 ## Cross-match in Find an opponent, protocol 2.1, 2026-12-07 (ADR 0008)
 
-On branch `relay/cross-match-2.1`, draft PR, not deployed. A waiting answer of `/v2/match` lists
+Merged as #18 (726a439) and deployed to production. A waiting answer of `/v2/match` lists
 `waitingTimeControls` (older Tickets only, in offer order: longest wait first, within an hour the
 nearest days, then shorter, per the owner's ruling of 2026-12-08; absent when none); `POST /v2/match/switch`
 joins the oldest older Ticket at the named Time Control, or answers `409 no_ticket_waiting`.
-`/health` says `"protocol": "2.1"`. `protocol/` is chessfax/protocol at the commit in
-`PROTOCOL_VERSION`; `scripts/protocol-check.sh` fails until `v2.1.0` is tagged at that commit. Next:
-the protocol review and tag, then staging; the v3 stack must carry `/v3/match/switch`.
+`/health` says `"protocol": "2.1"`. The v3 stack carries it (below).
 
 ## IP addresses, phase 1, 2026-12-06 (decision log PV59)
 
@@ -56,7 +54,11 @@ records "not configured" and fails. Workers Builds: the owner's steps are in REA
 
 ## Protocol v3, 2026-12-07 (not deployed)
 
-`protocol/` is chessfax/protocol v3.0.0-rc.1. The Relay serves request majors 1, 2 and 3
+The stack (#13 to #16) has main merged in, with protocol 2.1. The fifth PR (`relay/v3-switch`) adds
+`POST /v3/match/switch` and pins `protocol/` to the protocol commit that carries the switch into v3.0
+(tag `v3.0.0-rc.2` once reviewed). A switch pairs with the default pin, like every pairing; a 2.1
+answer on `/v2/` gains only what v3.0 adds everywhere (`v` in a matched answer, majors `[1, 2, 3]`).
+The Relay serves request majors 1, 2 and 3
 (src/majors.ts), every route named once in src/wire.ts; the v3 routes run "Order of checks (v3)"
 (src/v3/). A second test project runs the same build with major 2 retired (`SERVED_MAJORS`, tests
 only). The page, its samples and `relay-smoke.mjs` read the log through v3; a search is `#q=`, and an
