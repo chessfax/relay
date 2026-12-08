@@ -137,6 +137,12 @@ const FIXTURES = {
       const f = FAMOUS.find((x) => x.id === id);
       return { day: `2026-12-0${6 + i}`, entries: [entry({ id: `famous ${id}`, moves: f.moves, dayOf: f.moves.map(() => 1), endDay: 1, ending: "final-move", result: f.result })] };
     })),
+  // Every Game in public/famous.json, one a day from 2026-12-06 in the file's order: the "famous" sample.
+  "famous-all": () =>
+    seal("2026-12-06", FAMOUS.map((f, i) => ({
+      day: `2026-12-${String(6 + i).padStart(2, "0")}`,
+      entries: [entry({ id: `famous ${f.id}`, moves: f.moves, dayOf: f.moves.map(() => 1), endDay: 1, ending: f.end === "checkmate" ? "final-move" : f.end, result: f.result })],
+    }))),
   mixed: () =>
     seal("2026-12-02", [
       { day: "2026-12-02", entries: [castles] },
@@ -167,7 +173,7 @@ const FIXTURES = {
 
 /** The page's sample files (?sample=<name>): each fixture's log and day records, as served. */
 const SAMPLE_DIR = join(PUBLIC, "sample");
-const SAMPLE_FIXTURES = { full: "busy", short: "three-days", empty: "empty", "lone-king": "loneKing" };
+const SAMPLE_FIXTURES = { full: "busy", short: "three-days", empty: "empty", "lone-king": "loneKing", famous: "famous-all" };
 const sampleJson = (name) => JSON.stringify(FIXTURES[SAMPLE_FIXTURES[name]]()) + "\n";
 
 /** Writes the sample files, or with [check] lists those that differ from the fixtures. */
@@ -224,7 +230,7 @@ async function test() {
   });
 
   await check("the page's sample files match the fixtures, and the switch shows on staging only", async () => {
-    assert.deepEqual(SAMPLES, ["full", "short", "empty", "lone-king", "huge"]);
+    assert.deepEqual(SAMPLES, ["full", "short", "empty", "lone-king", "famous", "huge"]);
     assert.deepEqual(FILE_SAMPLES, Object.keys(SAMPLE_FIXTURES));
     assert.equal(sampleOf("?sample"), "full");
     assert.equal(sampleOf("?sample="), "full");
@@ -803,7 +809,7 @@ async function test() {
 
   await check("(browser) the sample switch shows on staging and this machine, never on production", async () => {
     const local = await page("busy", "?sample=short");
-    assert.ok(local.includes('<p class="samples" id="samples">Sample: <a href="/">Off</a> / <a href="/?sample">Full</a> / <b aria-current="page">Short</b> / <a href="/?sample=empty">Empty</a> / <a href="/?sample=lone-king">Lone king</a> / <a href="/?sample=huge">Huge</a></p>'), "the switch, in the owner's words");
+    assert.ok(local.includes('<p class="samples" id="samples">Sample: <a href="/">Off</a> / <a href="/?sample">Full</a> / <b aria-current="page">Short</b> / <a href="/?sample=empty">Empty</a> / <a href="/?sample=lone-king">Lone king</a> / <a href="/?sample=famous">Famous</a> / <a href="/?sample=huge">Huge</a></p>'), "the switch, in the owner's words");
     const staging = await page("busy", "", { host: "chessfax-staging.example.test" });
     assert.match(staging, /id="samples"/, "on a staging host");
     assert.match(staging, /<footer class="pagefoot"><p class="samples"/, "the footer shows, holding the switch");
