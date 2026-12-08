@@ -23,6 +23,8 @@ rest are in [yarosz/light-chess](https://github.com/yarosz/light-chess)'s
 | `vectors/referee-v3.1.json` | v3.1's referee: Games from the start Position as their stored entries, one more append, and the Relay's answer: stored, or `422 illegal_move`, `wrong_result` or `wrong_hash` with what it adds. Written by `scripts/referee-vectors.py`; a Relay's tests replay every case through its append path. |
 | `vectors/contacts-v3.2.json` | v3.2's Contacts: three pairs of P-256 key pairs with each Seat's `contactKey`, the ECDH output, the HKDF `info`, the contact secret and the first three Contact Invite ids; and `contactKey` values with what the Relay's form check and a phone's check do with each. Written by `scripts/contact-vectors.mjs`. |
 | `vectors/log-code.json` | Log codes: Game ids, the numbers on the way, the word indices and the three words, and the edge cases. |
+| `rules/chess.js` | The rules of `vectors/README.md` in JavaScript, with the time rule: the Relay's referee and its page run it, and a client may too. [`rules/README.md`](rules/README.md) says how. |
+| `rules/check-games.mjs` | Replays random Games written by another rules book through `chess.js` and stops at the first disagreement. |
 | `limits.json` | The largest WebSocket message and the presence timeout. |
 | `commons.json` | The Commons' address, the one clients ship. |
 
@@ -72,6 +74,11 @@ that every Move of a case that follows a Game of `vectors/games.json` states tha
 
 It then breaks the vectors and the prose on purpose and fails if any break goes unnoticed.
 
+`node scripts/rules-vectors.mjs` holds `rules/chess.js` to the rules vectors.
+`python3 scripts/random-games.py --seed <s> --games <n> | node rules/check-games.mjs` plays random Games
+with python-chess and replays them through `rules/chess.js` (`rules/README.md` "Random Games"); CI runs
+200 on every change and the `random-games` workflow 20,000 each night.
+
 `scripts/cross-check.py` checks the rules vectors against python-chess and the published perft counts
 (`vectors/README.md`). `scripts/referee-vectors.py` writes `vectors/referee-v3.1.json` from the same
 rules (`scripts/readme_rules.py`) and the Games of `vectors/games.json`, and fails when a chosen input
@@ -85,4 +92,5 @@ repository is in light-chess.
 
 ## Licence
 
-MIT (LICENSE), except the word list (CC BY 4.0). See NOTICE.
+MIT (LICENSE), except the word list (CC BY 4.0). `rules/chess.js` came from chessfax/relay, where it
+was under AGPL-3.0-or-later; its author relicensed it here under MIT. See NOTICE.

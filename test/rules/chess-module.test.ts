@@ -1,6 +1,6 @@
 // The chess rules module stepped one entry at a time from its stored state, the way the referee runs
 // it: every Game of games.json from the start Position, and every case of referee-v3.1.json. The page's
-// replay() is held to the same vectors by scripts/rules-conformance.mjs; this holds the stepped path.
+// replay() is held to the same vectors in chessfax/protocol (scripts/rules-vectors.mjs); this holds the stepped path.
 import { describe, expect, it } from "vitest";
 import gamesText from "../../protocol/vectors/games.json?raw";
 import refereeText from "../../protocol/vectors/referee-v3.1.json?raw";
