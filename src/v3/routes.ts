@@ -19,6 +19,7 @@ import {
   parseCreate,
   parseMatch,
   parseSeatRequest,
+  parseSwitch,
   parseSync,
   type Reply,
 } from "../protocol";
@@ -141,6 +142,12 @@ export const V3: Record<NamesOf<3>, V3Route> = {
     body: true,
     bearer: "ticket",
     run: (c, _none, ticket) => answer(matchmaker(c).cancel(ticket!)),
+  }),
+  match_switch: v3Route({
+    body: true,
+    parse: (o, d) => parseSwitch(o, d),
+    bearer: "ticket",
+    run: (c, timeControl, ticket) => answer(matchmaker(c).switchTo(ticket!, timeControl, 3)),
   }),
   contact_invite_open: v3Route({
     limit: "create",
