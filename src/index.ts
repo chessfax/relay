@@ -409,8 +409,8 @@ async function cancelTicket(request: Request, env: Env): Promise<Response> {
 /** 2.1: the bearer first, then the body, then the Matchmaker (protocol.md "Switching Time Control (v2.1)"). */
 async function switchTicket(request: Request, env: Env, major: number): Promise<Response> {
   const seatHash = await ticketHash(request);
-  const req = parseSwitch(await body(request), major);
-  return respond(await matchmaker(env, request).switchTo(seatHash, req.timeControl));
+  const timeControl = parseSwitch(await body(request), major);
+  return respond(await matchmaker(env, request).switchTo(seatHash, timeControl));
 }
 
 // ---- v2: Contact Invites ----------------------------------------------------------------------

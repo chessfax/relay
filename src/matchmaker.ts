@@ -139,45 +139,23 @@ export class Matchmaker extends DurableObject<Env> {
       source,
     );
     const tc = timeControlKey(timeControl);
-    const partner = this.sql
-      .exec<TicketRow>("SELECT * FROM tickets WHERE game_id IS NULL AND tc = ? ORDER BY created_at, rowid LIMIT 1", tc)
-      .toArray()[0];
-    if (!partner) {
-      this.sql.exec(
-        "INSERT INTO tickets (seat_hash, v, tc, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
-        seatHash,
-        v,
-        tc,
-        now,
-        now + TICKET_TTL_MS,
-      );
-      recordEvent(this.env, "match_waiting");
-      return this.answer(this.ticket(seatHash)!, now);
-    }
-
-    // Both Tickets become matched before the first await, so no other request can take the partner.
-    const gameId = this.env.GAME.newUniqueId().toString();
-    const partnerSide = SIDES[crypto.getRandomValues(new Uint8Array(1))[0]! & 1]!;
     this.sql.exec(
-      "UPDATE tickets SET game_id = ?, side = ?, started_at = ?, expires_at = ? WHERE seat_hash = ?",
-      gameId,
-      partnerSide,
-      now,
-      now + TICKET_TTL_MS,
-      partner.seat_hash,
-    );
-    this.sql.exec(
-      "INSERT INTO tickets (seat_hash, v, tc, created_at, expires_at, game_id, side, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO tickets (seat_hash, v, tc, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
       seatHash,
       v,
       tc,
       now,
       now + TICKET_TTL_MS,
-      gameId,
-      opponentOf(partnerSide),
-      now,
     );
-    recordEvent(this.env, "match_paired");
+    const partner = this.sql
+      .exec<TicketRow>("SELECT * FROM tickets WHERE game_id IS NULL AND tc = ? AND seat_hash != ? ORDER BY created_at, rowid LIMIT 1", tc, seatHash)
+      .toArray()[0];
+    if (partner) {
+      this.pair(partner.seat_hash, seatHash, tc, now);
+      recordEvent(this.env, "match_paired");
+    } else {
+      recordEvent(this.env, "match_waiting");
+    }
     return this.answer(this.ticket(seatHash)!, now);
   }
 
@@ -218,14 +196,16 @@ export class Matchmaker extends DurableObject<Env> {
       .toArray()[0];
     if (!partner) return fail("no_ticket_waiting", "No Ticket waits at that Time Control");
 
-    // Both Tickets become matched before the first await, so no other request can take either.
     this.pair(partner.seat_hash, seatHash, tc, now);
     recordEvent(this.env, "match_paired");
     recordEvent(this.env, "match_switched");
     return this.answer(this.ticket(seatHash)!, now);
   }
 
-  /** Marks [older] and [newer] (both stored) matched into one new Game on [tc], with random sides. */
+  /**
+   * Marks [older] and [newer] (both stored) matched into one new Game on [tc], with random sides.
+   * Callers pair before their first await, so no other request can take either Ticket.
+   */
   private pair(older: string, newer: string, tc: string, now: number): void {
     const gameId = this.env.GAME.newUniqueId().toString();
     const olderSide = SIDES[crypto.getRandomValues(new Uint8Array(1))[0]! & 1]!;

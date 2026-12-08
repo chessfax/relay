@@ -65,15 +65,22 @@ with the Time Control it asked for.
 
 ### 4. What the field says (privacy)
 
-`waitingTimeControls` holds Time Controls only: no Ticket, hash, time, count or anything about who
-waits. A phone learns no more than it could by opening a Ticket at each Time Control and seeing
-whether it pairs at once. Since a second Ticket at one Time Control pairs at once, at most one
-Ticket waits at each, so the field says "someone waits at 7 days", never how many or since when.
+`waitingTimeControls` names the Time Controls at which a Ticket opened before the caller's waits,
+in offer order. It holds no Ticket, hash, time, count or address. Since a second Ticket at one Time
+Control pairs at once, at most one Ticket waits at each, so the field never says how many.
 
-The order (section 5) is the one thing beyond that: when two Time Controls are listed, the first is
-either the one whose Ticket has waited more than an hour longer, or the nearer of two similar
-waits. It gives no time, and a phone cannot tell which of the two reasons put an entry first when
-the nearer is also the older.
+What it reveals:
+
+- Which Time Controls have an older Ticket waiting, and their offer order: when two are listed, the
+  first is either the one whose Ticket has waited more than an hour longer, or the nearer of two
+  similar waits. A phone cannot tell which reason put an entry first when the nearer is also the
+  older.
+- When an older Ticket ends. A caller who polls `GET /v2/match` sees an entry vanish when the Ticket
+  there is paired, cancelled or expires, so it learns when that happened.
+- Anyone can learn it: opening a Ticket, reading the list and cancelling commits no one to a Game.
+
+The relay does not change this in 2.1; whether to list only on `POST`, or freeze the list, is the
+owner's call.
 
 ### 5. Offer order (owner, 2026-12-08)
 

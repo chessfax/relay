@@ -400,10 +400,10 @@ export function parseMatch(body: unknown, pathMajor: number): { v: string; timeC
 }
 
 /** `POST /v2/match/switch` (2.1): the Time Control to switch a waiting Ticket to. */
-export function parseSwitch(body: unknown, pathMajor: number): { v: string; timeControl: TimeControl } {
+export function parseSwitch(body: unknown, pathMajor: number): TimeControl {
   const o = asObject(body);
-  const v = checkVersion(o.v, pathMajor);
-  return { v, timeControl: parseTimeControl(o.timeControl) };
+  checkVersion(o.v, pathMajor);
+  return parseTimeControl(o.timeControl);
 }
 
 /** `PUT /v2/contact-invites/{id}`: the creator chooses its own seat secret, so a retry is idempotent. */
