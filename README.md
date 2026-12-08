@@ -176,8 +176,7 @@ counts along and the page stays responsive); later ones take about 0.2 s, and th
 
 While a sample is shown, a banner says "Sample data, not real Games." with a link back. The page
 asks the Relay nothing (no `/health`, no `/v3/log`). Check runs on the sample's own Fingerprints.
-On staging's workers.dev address (a hostname starting `chessfax-staging.`; not yet
-staging.chessfax.com) and on localhost, the footer has a switch
+On staging.chessfax.com and on localhost, the footer has a switch
 (Off / Full / Short / Empty / Lone king / Huge). Production draws no link or control: the parameter
 is unlisted, not secret, since anyone can read `page.js`.
 
@@ -235,9 +234,18 @@ give `2xx` to `5xx`.
 
 `wrangler deploy --env staging` deploys a second Worker, `chessfax-staging`, with its own Durable
 Objects and rate-limit namespaces (`2001` to `2008`). Its address is https://staging.chessfax.com, a
-custom domain bound to it in the dashboard like chessfax.com (wrangler creates no DNS); it also
-answers at its workers.dev address, which carries the account name and is written nowhere here.
-Production keeps `workers_dev: false` and no `routes`.
+custom domain bound to it in the dashboard like chessfax.com (wrangler creates no DNS). Both keep
+`workers_dev: false` and no `routes`.
+
+Staging is visible only to the owner (decision log PV62). A Cloudflare Access self-hosted
+application on staging.chessfax.com lets in the owner's address (a one-time PIN by email; the
+browser then holds Access's cookie for the page, `/play` and the live socket) and one Access service
+token, for machines. A machine sends the token's two headers, `CF-Access-Client-Id` and
+`CF-Access-Client-Secret`. The scripts read them from `CF_ACCESS_CLIENT_ID` and
+`CF_ACCESS_CLIENT_SECRET` and send them to staging.chessfax.com only (`scripts/staging-access.mjs`);
+the relay workflow's staging check reads the repository secrets of the same names. Anyone else
+gets Access's sign-in page. The crons and Durable Object alarms run inside Cloudflare and do not
+pass through Access. Production is not behind Access.
 Bindings are not inherited by an environment, so `env.staging` repeats every one; change both
 places together.
 
@@ -262,6 +270,7 @@ carries real v2 Games played by `scripts/play-games.mjs`, so the page can be rev
 ## Playing Games against a Relay
 
 ```sh
+export CF_ACCESS_CLIENT_ID=... CF_ACCESS_CLIENT_SECRET=...   # staging's Access service token
 node scripts/play-games.mjs                                # staging, 4 Games
 node scripts/play-games.mjs http://127.0.0.1:8787 4
 node scripts/play-games.mjs https://staging.chessfax.com 8

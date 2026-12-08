@@ -17,6 +17,14 @@ looked up by Position, and labels a Log Entry that replays a famous Game whole (
 theory and leaves it reads "Follows the Opera Game to 12…Rd8" (PV63: at least 2 Moves
 past the famous Game's exit from the list and 10 Moves in all; famous rows in gold, follows muted). `?sample=follows` shows it.
 
+## Staging behind Cloudflare Access, 2026-12-08 (decision log PV62)
+
+Branch `staging/access`, draft PR. Scripts send an Access service token to staging only
+(`scripts/staging-access.mjs`); `env.staging` has `workers_dev: false`; the sample switch keys on
+staging.chessfax.com. The Access application and token are made in the account, outside the repo.
+The relay workflow needs the repository secrets `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`
+before a tagged deploy's staging check can pass.
+
 ## Cross-match in Find an opponent, protocol 2.1, 2026-12-07 (ADR 0008)
 
 Merged as #18 (726a439) and deployed to production. A waiting answer of `/v2/match` lists

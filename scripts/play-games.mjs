@@ -21,6 +21,7 @@
 
 import { randomBytes } from "node:crypto";
 import { Board } from "./board.mjs";
+import { stagingFetch } from "./staging-access.mjs";
 
 // Staging, the default target of every test (PV58): the chessfax-staging Worker's custom domain.
 const STAGING = "https://staging.chessfax.com";
@@ -58,7 +59,7 @@ async function api(method, path, { body, secret } = {}) {
     const headers = {};
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (secret) headers.Authorization = `Bearer ${secret}`;
-    const res = await fetch(origin + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    const res = await stagingFetch(origin + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
     const json = await res.json();
     if (res.status === 429) {
       const wait = Number(res.headers.get("Retry-After") ?? 60);

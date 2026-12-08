@@ -18,6 +18,7 @@ import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { randomBytes } from "node:crypto";
 import { Board } from "./board.mjs";
+import { accessHeaders, stagingFetch } from "./staging-access.mjs";
 import { rootFromProof } from "../public/merkle.js";
 
 const STAGING = "https://staging.chessfax.com";
@@ -53,7 +54,7 @@ async function api(method, path, { body, secret } = {}) {
     const headers = {};
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (secret) headers.Authorization = `Bearer ${secret}`;
-    const res = await fetch(origin + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    const res = await stagingFetch(origin + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
     const text = await res.text();
     const json = text ? JSON.parse(text) : null;
     if (res.status === 429) {
@@ -73,7 +74,7 @@ function must(res, status, what) {
 function raw(method, path, headers = {}) {
   return new Promise((resolve, reject) => {
     const send = base.protocol === "http:" ? httpRequest : httpsRequest;
-    const req = send({ host: base.hostname, port: base.port || (base.protocol === "http:" ? 80 : 443), method, path, headers });
+    const req = send({ host: base.hostname, port: base.port || (base.protocol === "http:" ? 80 : 443), method, path, headers: { ...headers, ...accessHeaders(base.href) } });
     req.on("upgrade", (res, socket) => {
       socket.destroy();
       resolve({ status: res.statusCode, headers: res.headers, json: null });
@@ -103,7 +104,8 @@ async function ticketFor(gameId, secret) {
 /** A live socket opened the way a browser opens it, collecting what the Relay sends. */
 function openLive(ticket) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(origin.replace(/^http/, "ws") + "/v3/live", ["chessfax.v3", `ticket.${ticket}`]);
+    // Node's WebSocket (undici) takes headers beside the protocols: staging's Access token.
+    const ws = new WebSocket(origin.replace(/^http/, "ws") + "/v3/live", { protocols: ["chessfax.v3", `ticket.${ticket}`], headers: accessHeaders(origin) });
     const messages = [];
     ws.addEventListener("message", (e) => messages.push(JSON.parse(e.data)));
     ws.addEventListener("open", () => resolve({ ws, messages }));
