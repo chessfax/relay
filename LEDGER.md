@@ -19,13 +19,12 @@ past the famous Game's exit from the list and 10 Moves in all; famous rows in go
 
 ## Staging behind Cloudflare Access, 2026-12-08 (decision log PV62)
 
-Branch `staging/access`, draft PR. Scripts send an Access service token to staging only
+Scripts send an Access service token to staging only
 (`scripts/staging-access.mjs`); `env.staging` has `workers_dev: false`; the sample switch keys on
 staging.chessfax.com. In the account (2026-12-08): the Access application "ChessFax staging" on staging.chessfax.com,
 the policies "chessfax-staging owner" (one-time PIN) and "chessfax-staging machines" (Service Auth),
-and the service token "chessfax-staging-machines" (1 year). Staging runs this PR on top of
-page/openings-by-position-2 (branch `staging/access-deploy`); any later staging deploy must carry it,
-or workers.dev comes back and bypasses Access.
+and the service token "chessfax-staging-machines" (1 year). With this merged, main
+deploys to staging as it is; before it, a staging deploy had to carry `workers_dev: false` by hand.
 The relay workflow needs the repository secrets `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`
 before a tagged deploy's staging check can pass.
 
