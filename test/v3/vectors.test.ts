@@ -88,6 +88,15 @@ const REQUEST_SETUP: Record<string, () => Promise<Subst>> = {
     await matchedTicket();
     return new Map();
   },
+  match_switch: async () => {
+    // The example's bearer is a Ticket at 3 days, opened after one that waits at 7 days.
+    const auth = V.requests.find((r) => r.name === "match_switch")!.example.headers!.Authorization!;
+    const days = (n: number) => ({ kind: "correspondence", days: n });
+    expect((await post("/v3/match", { v: "3.0", timeControl: days(7), seatSecret: newToken() })).json?.status).toBe("waiting");
+    const own = await post("/v3/match", { v: "3.0", timeControl: days(3), seatSecret: auth.slice("Bearer ".length) });
+    expect(own.json?.status, "the vectors' switching Ticket waits").toBe("waiting");
+    return new Map();
+  },
   contact_invite_open: async () => new Map([[P.contactInviteId, freshContactInviteId()], [P.creatorSecret, newToken()]]),
   contact_invite_read: async () => {
     const id = freshContactInviteId();
@@ -197,6 +206,14 @@ const CASES: Record<string, CaseSetup> = {
   v1_join_on_v2_game: { notStarted: true, joinToken: true },
   v3_append_on_v3_game: {},
   cross_major_pairing: {},
+  switch_pairing_default_pin: {},
+  switch_pairing_default_pin_after_flip: {},
+  switch_no_ticket_waiting: {},
+  switch_missing_bearer: {},
+  switch_bad_time_control: {},
+  switch_ticket_matched: {},
+  switch_ticket_not_found: {},
+  waiting_time_controls_v3: {},
   not_found: {},
   method_not_allowed: {},
   rate_limited_find: {},

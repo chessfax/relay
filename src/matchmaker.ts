@@ -23,7 +23,7 @@ interface TicketRow {
   seat_hash: string;
   /** The `v` the Ticket was opened with; once matched, its Game's pin. */
   v: string;
-  /** The request major the Ticket was last opened or read on; null in Tickets older than the column, all opened on major 2. */
+  /** The request major the Ticket was last opened, read or switched on; null in Tickets older than the column, all opened on major 2. */
   major: number | null;
   tc: string;
   created_at: number;
@@ -127,7 +127,7 @@ export class Matchmaker extends DurableObject<Env> {
     return offerOrder(waiting, (JSON.parse(ticket.tc) as TimeControl).days).map((w) => w.tc);
   }
 
-  /** Records the request major a Ticket was opened or read on, writing only a change. */
+  /** Records the request major a Ticket was opened, read or switched on, writing only a change. */
   private heard(ticket: TicketRow, major: number): void {
     if (ticket.major === major) return;
     this.sql.exec("UPDATE tickets SET major = ? WHERE seat_hash = ?", major, ticket.seat_hash);
@@ -253,6 +253,14 @@ export class Matchmaker extends DurableObject<Env> {
     return fail("ticket_matched", "The Ticket was already matched", matched.body as Record<string, unknown>);
   }
 
+  /**
+   * The pin of a matched Ticket's Game: the `v` of its oldest Ticket, as createGame reads it. A
+   * pairing writes the pin on both rows, but a Ticket matched by an older build kept its own `v`.
+   */
+  private pinOf(gameId: string): string {
+    return this.sql.exec<{ v: string }>("SELECT v FROM tickets WHERE game_id = ? ORDER BY created_at, rowid LIMIT 1", gameId).one().v;
+  }
+
   private async answer(ticket: TicketRow, now: number): Promise<Reply> {
     if (ticket.game_id === null) {
       const waitingTimeControls = this.waitingTimeControls(ticket);
@@ -262,7 +270,7 @@ export class Matchmaker extends DurableObject<Env> {
     if (!ticket.game_ready) await this.createGame(ticket.game_id);
     return ok({
       status: "matched",
-      v: ticket.v,
+      v: this.pinOf(ticket.game_id),
       gameId: ticket.game_id,
       side: ticket.side,
       timeControl: JSON.parse(ticket.tc) as TimeControl,

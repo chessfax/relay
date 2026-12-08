@@ -317,8 +317,7 @@ function asServedWithV3(body: unknown): unknown {
   if (o.error) return { error: asServedWithV3(o.error) };
   if (Array.isArray(o.majors)) return { ...o, majors: [1, 2, 3] };
   if (o.status !== "matched") return o;
-  const { status, ...rest } = o;
-  return { status, v: "2.0", ...rest };
+  return Object.fromEntries(Object.entries(o).flatMap(([k, v]) => (k === "status" ? [[k, v], ["v", "2.0"]] : [[k, v]])));
 }
 
 /** The example's shape, with each anyValue key's value replaced by "any value of the same type". */
@@ -357,9 +356,10 @@ async function open(before: VTicket[], secret: (letter: string) => string): Prom
 
 function check(got: { status: number; json: any }, want: VResponse, games: Map<string, string>): void {
   expect(got.status).toBe(want.status);
-  const body = asServedWithV3(want.body);
+  const body = asServedWithV3(want.body) as Record<string, any>;
   expect(got.json).toEqual(expected(body));
-  expect(Object.keys(got.json)).toEqual(Object.keys(body as object));
+  expect(Object.keys(got.json)).toEqual(Object.keys(body));
+  if (body.error) expect(Object.keys(got.json.error)).toEqual(Object.keys(body.error));
   if (want.sameGame) {
     const seen = games.get(want.sameGame);
     if (seen) expect(got.json.gameId).toBe(seen);

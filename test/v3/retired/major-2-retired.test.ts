@@ -75,5 +75,30 @@ describe("with major 2 retired", () => {
       expect((await post3("/match", { timeControl: tc(3), seatSecret: newToken() }, { ip: freshV6() })).json.status).toBe("waiting");
       expect((await call("GET", "/v3/match", { secret: old })).json.error.code).toBe("ticket_not_found");
     });
+
+    it("neither lists nor joins a Ticket still waiting from major 2, and a switch pairs on pin 3.0", async () => {
+      const old = newToken();
+      const now = Date.now() - 60_000;
+      await runInDurableObject(matchmaker(), async (_i, state) =>
+        state.storage.sql.exec(
+          "INSERT INTO tickets (seat_hash, v, major, tc, created_at, expires_at) VALUES (?, '2.0', 2, ?, ?, ?)",
+          await sha256Hex(old),
+          JSON.stringify(tc(7)),
+          now,
+          now + 86_400_000,
+        ),
+      );
+      const arriving = newToken();
+      const opened = await post3("/match", { timeControl: tc(3), seatSecret: arriving });
+      expect(opened.json).toEqual({ status: "waiting", ticketExpiresAt: expect.any(Number) });
+      expect((await post3("/match/switch", { timeControl: tc(7) }, { secret: arriving })).json.error.code).toBe("no_ticket_waiting");
+      await post3("/match", { timeControl: tc(1), seatSecret: newToken() });
+      const later = newToken();
+      expect((await post3("/match", { timeControl: tc(3), seatSecret: later })).json.status).toBe("matched");
+      const lone = newToken();
+      await post3("/match", { timeControl: tc(7), seatSecret: lone });
+      const switched = await post3("/match/switch", { timeControl: tc(1) }, { secret: lone });
+      expect(switched.json).toMatchObject({ status: "matched", v: "3.0", timeControl: tc(1) });
+    });
   });
 });
