@@ -16,7 +16,7 @@ On branch `relay/cross-match-2.1`, draft PR, not deployed. A waiting answer of `
 nearest days, then shorter, per the owner's ruling of 2026-12-08; absent when none); `POST /v2/match/switch`
 joins the oldest older Ticket at the named Time Control, or answers `409 no_ticket_waiting`.
 `/health` says `"protocol": "2.1"`. `protocol/` is chessfax/protocol at the commit in
-`PROTOCOL_VERSION`; `scripts/protocol-check.sh` fails until `v2.1.0` is tagged at that commit. Next:
+`PROTOCOL_VERSION` (v2.1.0, tagged). Next:
 the protocol review and tag, then staging; the v3 stack must carry `/v3/match/switch`.
 
 ## IP addresses, phase 1, 2026-12-06 (decision log PV59)
@@ -53,6 +53,28 @@ self-test replays real answers, trimmed and with every id, name and address repl
 (`scripts/running-check-fixture.json`). The workflow has never run on GitHub.
 Not running yet: the owner creates the token and the environment's two secrets; until then each run
 records "not configured" and fails. Workers Builds: the owner's steps are in README.md; not connected.
+
+## Rules conformance, 2026-12-06 and 2026-12-07
+
+Branch `test/rules-conformance`. `scripts/rules-conformance.mjs` holds the page's chess rules
+(`public/chess.js`) to chessfax/protocol's rules vectors: perft, legal Moves with SAN, Results,
+whole Games with the SAN, FEN and digest after every Move, and the refusals. It checks
+`protocol/vectors/manifest.json` first. CI runs it. It skips only what the page cannot compute (the
+time rule, Game Events other than Moves, FENs it never reads), and fails if those skips change in
+reason or number.
+
+`replay` takes an optional start Position and refuses a Move once the Game has a Result. Such a
+Game's page shows "Move N (uci) is not legal here".
+
+`scripts/rules-mutations.mjs` plants 22 single-line bugs in a copy of chess.js; the vectors catch all
+22. It takes about six minutes and is not in CI.
+
+`protocol/` is the tree of chessfax/protocol PR 3 on top of v2.1.0, which is not merged or tagged
+yet. `PROTOCOL_VERSION` names the proposed tag `v2.1.1` and that PR's head commit, so
+`scripts/protocol-check.sh` fails until the coordinator tags it.
+If PR 3 is the next merge on chessfax/protocol main, the tag holds these files byte for byte and only
+the commit in `PROTOCOL_VERSION` may change. If anything else lands there first (PR 5, v3.0.0-rc.2,
+or PR 1), `protocol/` is copied again from the tagged commit.
 
 ## Next
 
