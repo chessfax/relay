@@ -21,7 +21,8 @@ serves.
 - `scripts/`: `verify-log.mjs` (verifies the Public Log; the daily `log-witness` workflow runs it),
   `relay-smoke.mjs` (checks a deployed Relay), `relay-page-test.mjs` (the page's tests),
   `rules-conformance.mjs` (the page's chess rules against `protocol/vectors`), `rules-mutations.mjs`
-  (plants bugs in a copy of `public/chess.js`; not in CI), `relay-favicon.py`, `play-games.mjs`, `dev-config.mjs`, `protocol-check.sh`, `public-files-check.sh`,
+  (plants bugs in a copy of `public/chess.js`; not in CI), `relay-favicon.py`, `play-games.mjs`,
+  `relay-v3-check.mjs` (checks a v3 Relay on staging), `board.mjs`, `dev-config.mjs`, `protocol-check.sh`, `public-files-check.sh`,
   `bundle.mjs` (builds the bundle and prints its SHA-256), `deploy.mjs` (`npm run deploy`, the only
   way to deploy), `running-check.mjs` (the daily check of what runs; the `running-check` workflow; its self-test
   replays the recorded API answers in `running-check-fixture.json`).

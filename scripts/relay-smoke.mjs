@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Checks a deployed Relay the way a 0.6.x phone uses it (protocol v1), and that it runs the
-// expected commit. Needs Node 20 or later and nothing else.
+// Checks a deployed Relay the way a 0.6.x phone uses it (protocol v1), its Public Log through the v3
+// reads, and that it runs the expected commit. Needs Node 20 or later and nothing else.
 //
 //   node scripts/relay-smoke.mjs [base URL] [--commit <sha>] [--full]
 //
@@ -10,6 +10,8 @@
 // plays a v1 Game between two Seats: redeem, two Moves, an early claim refused, resign.
 
 import { randomBytes } from "node:crypto";
+import http from "node:http";
+import https from "node:https";
 
 const STAGING = "https://staging.chessfax.com";
 const args = process.argv.slice(2);
@@ -51,6 +53,26 @@ async function call(method, path, body, bearer) {
   return { status: response.status, json };
 }
 
+/** GET [path] exactly as written, the request line included. */
+function rawGet(path) {
+  const url = new URL(base);
+  return new Promise((resolve, reject) => {
+    const req = (url.protocol === "https:" ? https : http).request({ host: url.hostname, port: url.port || undefined, path, method: "GET" }, (res) => {
+      let text = "";
+      res.on("data", (c) => (text += c));
+      res.on("end", () => {
+        let json = null;
+        try {
+          json = JSON.parse(text);
+        } catch {}
+        resolve({ status: res.statusCode, json });
+      });
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
 const health = await call("GET", "/health");
 check(health.status === 200 && health.json.status === "ok", `/health answers ok (protocol ${health.json.protocol})`);
 check(Array.isArray(health.json.majors) && health.json.majors.includes(1), `/health serves major 1 (majors ${JSON.stringify(health.json.majors)})`);
@@ -61,11 +83,30 @@ if (expectedCommit) {
 // Plain HTTP is refused on every path that runs the Worker. The page's files are served by the
 // assets without the Worker (wrangler.jsonc run_worker_first), so they are not checked here.
 if (base.startsWith("https:")) {
-  for (const path of ["/health", "/v2/log"]) {
+  for (const path of ["/health", "/v3/log"]) {
     const plain = await fetch(`${base.replace(/^https:/, "http:")}${path}`, { redirect: "manual" }).catch(() => null);
     check(plain?.status === 426, `plain HTTP to ${path} is refused with 426 (got ${plain?.status})`);
   }
 }
+
+// The Public Log through v3: the index, its latest sealed day, and that day's first Game with its
+// proof, each matching the index's Fingerprint. A log with no sealed day yet has only the index.
+const index = await call("GET", "/v3/log");
+check(index.status === 200 && Array.isArray(index.json.days), `GET /v3/log answers 200 with its days (got ${index.status})`);
+const latest = index.json.days?.at(-1);
+if (latest) {
+  const day = await call("POST", "/v3/log/day", { v: "3.0", day: latest.day });
+  check(day.status === 200 && day.json.fingerprint === latest.fingerprint, `POST /v3/log/day reads ${latest.day} with the index's Fingerprint (got ${day.status})`);
+  const h = day.json.entries?.[0]?.h;
+  if (h) {
+    const one = await call("POST", "/v3/log/entry", { v: "3.0", day: latest.day, h });
+    check(one.status === 200 && one.json.entry?.h === h && one.json.fingerprint === latest.fingerprint, `POST /v3/log/entry reads one Game of ${latest.day} with its proof (got ${one.status})`);
+  }
+}
+// A /v3/ request with a query string is refused, even a bare "?". Sent with node:http, since fetch
+// drops an empty query from the request line.
+const bare = await rawGet("/v3/log?").catch(() => null);
+check(bare?.status === 400 && bare.json?.error?.code === "bad_request", `GET /v3/log? is refused with 400 bad_request (got ${bare?.status})`);
 
 // The page's files carry its headers (public/_headers, src/page.ts).
 const PAGE_HEADERS = {
