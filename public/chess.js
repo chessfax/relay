@@ -187,7 +187,7 @@ function repetitionKey(pos) {
 /**
  * A Position as the first four fields of its FEN (placement, side to move, castling, en passant), with
  * the en passant square only when a pawn can take there: the same Position reached by any Move order
- * gives the same key. Opening names are looked up by it (decision log PV60).
+ * gives the same key. Opening names are looked up by it (decision log PV61).
  */
 export function positionKey(pos) {
   const ranks = [];

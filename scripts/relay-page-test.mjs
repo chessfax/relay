@@ -131,7 +131,7 @@ const FIXTURES = {
   },
   // three-days served with a word list one byte off the EFF's: the page must compute no Log code.
   "bad-wordlist": () => ({ ...FIXTURES["three-days"](), wordList: (bytes) => Buffer.from(bytes.toString("utf8").replace("acid", "acie")) }),
-  // The owner's first two famous Games, as the Public Log holds them (PV60).
+  // The owner's first two famous Games, as the Public Log holds them (PV61).
   famous: () =>
     seal("2026-12-06", ["immortal", "evergreen"].map((id, i) => {
       const f = FAMOUS.find((x) => x.id === id);
@@ -288,7 +288,7 @@ async function test() {
   });
 
   // Opening names come from Lichess's list (public/openings.json, scripts/openings.mjs), looked up by
-  // Position, so a Game that reaches a named Position by another Move order gets its name (PV60).
+  // Position, so a Game that reaches a named Position by another Move order gets its name (PV61).
   const fromSan = (text) => {
     let pos = startPosition();
     return parseSan(text).map((s) => {
@@ -325,7 +325,7 @@ async function test() {
     assert.ok(OPENINGS.positions.every(([, i]) => typeof OPENINGS.names[i] === "string"));
   });
 
-  // Famous Games (public/famous.json): the label only for the whole score, ended the same way (PV60).
+  // Famous Games (public/famous.json): the label only for the whole score, ended the same way (PV61).
   const famousEntry = (f, over = {}) => {
     const moves = over.moves ?? f.moves;
     return entry({ id: `famous ${f.id} ${JSON.stringify(over)}`, moves, dayOf: moves.map(() => 1), endDay: 1, ending: over.ending ?? (f.end === "checkmate" ? "final-move" : "resignation"), result: over.result ?? f.result });
