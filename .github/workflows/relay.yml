@@ -62,7 +62,7 @@ jobs:
           node scripts/bundle.mjs > "$RUNNER_TEMP/bundle.txt"
           cat "$RUNNER_TEMP/bundle.txt" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: The Public Log verifier's self-test
-        run: node scripts/verify-log.mjs --self-test
+        run: node scripts/verify-log.mjs --self-test && node scripts/staging-access.mjs --self-test
       - name: public/ holds no stray hidden file (only _headers)
         run: scripts/public-files-check.sh
       - name: The daily check's self-test
@@ -130,6 +130,11 @@ jobs:
       # Staging's custom domain (PV58), bound to chessfax-staging in the dashboard like chessfax.com.
       - name: Check staging (a full v1 Game, the commit, the log)
         if: steps.creds.outputs.ready == 'true'
+        # Staging is behind Cloudflare Access; scripts/staging-access.mjs sends this service token
+        # to the staging host only (README.md "Staging").
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: |
           for i in 1 2 3 4 5 6; do
             node scripts/relay-smoke.mjs https://staging.chessfax.com --commit "$GITHUB_SHA" --full && break

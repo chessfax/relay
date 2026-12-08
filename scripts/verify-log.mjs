@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { EMPTY_ROOT, merkleRoot } from "../public/merkle.js";
+import { stagingFetch } from "./staging-access.mjs";
 
 const ZERO = "0".repeat(64);
 const sha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
@@ -66,7 +67,7 @@ export async function checkDay(served, expectedPrev) {
 }
 
 async function getJson(url, body) {
-  const response = await fetch(url, body === undefined
+  const response = await stagingFetch(url, body === undefined
     ? { headers: { Accept: "application/json" } }
     : { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
