@@ -23,7 +23,7 @@ interface TicketRow {
   seat_hash: string;
   /** The `v` the Ticket was opened with; once matched, its Game's pin. */
   v: string;
-  /** The request major the Ticket was last opened or read on; null in Tickets older than the column, all opened on major 2. */
+  /** The request major the Ticket was last opened, read or switched on; null in Tickets older than the column, all opened on major 2. */
   major: number | null;
   tc: string;
   created_at: number;
@@ -127,7 +127,7 @@ export class Matchmaker extends DurableObject<Env> {
     return offerOrder(waiting, (JSON.parse(ticket.tc) as TimeControl).days).map((w) => w.tc);
   }
 
-  /** Records the request major a Ticket was opened or read on, writing only a change. */
+  /** Records the request major a Ticket was opened, read or switched on, writing only a change. */
   private heard(ticket: TicketRow, major: number): void {
     if (ticket.major === major) return;
     this.sql.exec("UPDATE tickets SET major = ? WHERE seat_hash = ?", major, ticket.seat_hash);

@@ -1,9 +1,9 @@
 // Switching Time Control through v3 (protocol.md "Switching Time Control (v2.1)", carried into v3.0):
 // POST /v3/match/switch, and waitingTimeControls on /v3/match's waiting answers.
-import { env, runInDurableObject } from "cloudflare:test";
+import { SELF, env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { newToken, sha256Hex } from "../../src/secrets";
-import { call, freshV6 } from "../helpers";
+import { ORIGIN, call, freshV6 } from "../helpers";
 import { events2, matchmaker, resetMatchmaker, tc } from "../v2/helpers";
 import { post3 } from "./helpers";
 
@@ -62,6 +62,9 @@ describe("POST /v3/match/switch", () => {
     await open2(waiting, 7);
     const arriving = newToken();
     await open3(arriving, 3);
+    // The older /v2/ Ticket hears of nothing newer: its waiting answer is byte for byte the 2.0 one.
+    const before = await SELF.fetch(`${ORIGIN}/v2/match`, { headers: { Authorization: `Bearer ${waiting}`, "CF-Connecting-IP": freshV6() } });
+    expect(await before.text()).toMatch(/^\{"status":"waiting","ticketExpiresAt":\d+\}$/);
 
     const switched = await switch3(arriving, tc(7));
     expect(switched.status).toBe(200);
@@ -69,9 +72,44 @@ describe("POST /v3/match/switch", () => {
     expect(switched.json).toMatchObject({ status: "matched", v: "2.0", timeControl: tc(7) });
 
     const theirs = await read2(waiting);
+    expect(Object.keys(theirs.json)).toEqual(MATCHED_KEYS);
     expect(theirs.json).toMatchObject({ status: "matched", gameId: switched.json.gameId, timeControl: tc(7) });
     expect([theirs.json.side, switched.json.side].sort()).toEqual(["black", "white"]);
     expect((await events2(switched.json.gameId, waiting)).json).toMatchObject({ v: "2.0", status: "active", timeControl: tc(7) });
+  });
+
+  it("lets a 2.1 phone switch through /v2/ to an older Ticket opened through /v3/", async () => {
+    const older = newToken();
+    await open3(older, 7);
+    const phone = newToken();
+    expect((await open2(phone, 3)).json.waitingTimeControls).toEqual([tc(7)]);
+    const switched = await call("POST", "/v2/match/switch", { ip: freshV6(), secret: phone, body: { v: "2.1", timeControl: tc(7) } });
+    expect(switched.status).toBe(200);
+    expect(Object.keys(switched.json)).toEqual(MATCHED_KEYS);
+    expect(switched.json).toMatchObject({ v: "2.0", timeControl: tc(7) });
+    expect((await read3(older)).json).toMatchObject({ status: "matched", gameId: switched.json.gameId, v: "2.0" });
+    expect((await events2(switched.json.gameId, phone)).json).toMatchObject({ v: "2.0", status: "active" });
+  });
+
+  it("pairs an older Ticket once when a /v3/ switch and a /v2/ open race for it", async () => {
+    for (let round = 0; round < 5; round++) {
+      await resetMatchmaker();
+      const older = newToken();
+      await open2(older, 7);
+      const switching = newToken();
+      await open3(switching, 3);
+      const opening = newToken();
+      const [switched, opened] = await Promise.all([switch3(switching, tc(7)), open2(opening, 7)]);
+      const game = (await read2(older)).json.gameId;
+      if (switched.status === 200) {
+        expect(switched.json.gameId).toBe(game);
+        expect(opened.json.status).toBe("waiting");
+      } else {
+        expect(switched.json.error.code).toBe("no_ticket_waiting");
+        expect(opened.json).toMatchObject({ status: "matched", gameId: game });
+        expect((await read3(switching)).json.status).toBe("waiting");
+      }
+    }
   });
 
   it("records that the Ticket was heard on major 3", async () => {

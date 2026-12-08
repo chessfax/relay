@@ -205,22 +205,25 @@ async function checks() {
     const listed = (opened.waitingTimeControls ?? []).some((t) => t.days === 3);
     check(listed, `the /v3/match waiting answer lists 3 days: ${JSON.stringify(opened.waitingTimeControls)}`);
     const switched = await api("POST", "/v3/match/switch", { secret: arriving, body: { v: "3.0", timeControl: days(3) } });
-    check(switched.status === 200 && switched.json.status === "matched" && switched.json.v === "2.0" && switched.json.timeControl?.days === 3, `POST /v3/match/switch pairs at 3 days: ${switched.status} ${switched.json?.status} v ${switched.json?.v}`);
+    const pin = health.majors.includes(2) ? "2.0" : "3.0";
+    check(switched.status === 200 && switched.json.status === "matched" && switched.json.v === pin && switched.json.timeControl?.days === 3, `POST /v3/match/switch pairs at 3 days on the default pin ${pin}: ${switched.status} ${switched.json?.status} v ${switched.json?.v}`);
     const theirs = must(await api("GET", "/v2/match", { secret: older }), 200, "v2 ticket read");
     check(theirs.status === "matched" && theirs.gameId === switched.json.gameId && theirs.timeControl?.days === 3, "the /v2/ Ticket reads the same Game at its own Time Control");
   } else {
     console.log("SKIP the switch: a Ticket left on staging paired first; run again");
-    for (const s of [older, arriving]) await api("POST", "/v3/match/cancel", { secret: s, body: { v: "3.0" } });
   }
+  for (const s of [older, arriving]) await api("POST", "/v3/match/cancel", { secret: s, body: { v: "3.0" } });
   const lone = token();
   const alone = must(await api("POST", "/v3/match", { body: { v: "3.0", timeControl: days(1), seatSecret: lone } }), 200, "v3 ticket alone");
-  if (alone.status === "waiting" && !(alone.waitingTimeControls ?? []).some((t) => t.days === 7)) {
+  if (alone.status !== "waiting") {
+    console.log("SKIP no_ticket_waiting: a 1-day Ticket left on staging paired with this one");
+  } else if ((alone.waitingTimeControls ?? []).some((t) => t.days === 7)) {
+    console.log("SKIP no_ticket_waiting: another Ticket waits at 7 days on staging");
+  } else {
     const refused = await api("POST", "/v3/match/switch", { secret: lone, body: { v: "3.0", timeControl: days(7) } });
     check(refused.status === 409 && refused.json?.error?.code === "no_ticket_waiting", `a switch with nothing older waiting is ${refused.status} ${refused.json?.error?.code}`);
     const still = must(await api("GET", "/v3/match", { secret: lone }), 200, "v3 ticket read");
     check(still.status === "waiting", "the refused Ticket keeps waiting");
-  } else {
-    console.log("SKIP no_ticket_waiting: another Ticket waits at 7 days on staging");
   }
   await api("POST", "/v3/match/cancel", { secret: lone, body: { v: "3.0" } });
 
