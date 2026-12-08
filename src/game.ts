@@ -11,7 +11,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { recordEvent, recordSeatMajor } from "./analytics";
-import { MAJOR_HEADER } from "./forward";
+import { MAJOR_HEADER, SEAT_HASH_HEADER } from "./forward";
 import { COMMONS, publicLogOf } from "./community";
 import { GAP_MS, type Grace } from "./heartbeat";
 import { dayNumbers, nextUtcMidnight, utcDay, type LogEntry } from "./log";
@@ -743,14 +743,29 @@ export class CorrespondenceGame extends DurableObject<Env> {
 
   // ---- Presence over WebSocket Hibernation (G3) --------------------------------------------
 
+  /** The checks of /live for a /v3/live/ticket, which the Seat [seatHash] asks for on major 3. */
+  async liveSeat(seatHash: string): Promise<Reply> {
+    const now = Date.now();
+    await this.settleTime(now);
+    const meta = this.live(now);
+    if (!meta) return fail("game_not_found", "No such Game");
+    if (!this.seatOf(meta, seatHash, 3)) return fail("bad_seat_secret", "This seat secret belongs to neither Seat of this Game");
+    if (meta.invite) return fail("game_not_started", "Nobody has redeemed the invite yet");
+    return ok({});
+  }
+
+  /**
+   * A live socket the Worker forwards. Under major 3 the Worker has opened a ticket and names the Seat by
+   * its hash; under 1 and 2 the bearer does. The Worker deletes both headers from what a client sends.
+   */
   async fetch(request: Request): Promise<Response> {
+    const major = Number(request.headers.get(MAJOR_HEADER));
     const secret = /^Bearer (\S+)$/.exec(request.headers.get("Authorization") ?? "")?.[1];
-    const secretHash = secret ? await sha256Hex(secret) : null;
+    const secretHash = major === 3 ? request.headers.get(SEAT_HASH_HEADER) : secret ? await sha256Hex(secret) : null;
     const now = Date.now();
     await this.settleTime(now);
     const meta = this.live(now);
     if (!meta) return respond(fail("game_not_found", "No such Game"));
-    const major = Number(request.headers.get(MAJOR_HEADER));
     const side = secretHash ? this.seatOf(meta, secretHash, major) : null;
     if (!side) return respond(fail("bad_seat_secret", "This seat secret belongs to neither Seat of this Game"));
     const mismatch = gatePin(major, meta.v);
@@ -768,7 +783,9 @@ export class CorrespondenceGame extends DurableObject<Env> {
     this.ctx.acceptWebSocket(server, [side]);
     server.serializeAttachment({ side, lastSeen: now } satisfies SocketAttachment);
     this.broadcastPresence();
-    return new Response(null, { status: 101, webSocket: client });
+    // A browser fails a socket whose server selects no subprotocol it offered ("The live socket (v3)").
+    const headers: HeadersInit = major === 3 ? { "Sec-WebSocket-Protocol": "chessfax.v3" } : {};
+    return new Response(null, { status: 101, webSocket: client, headers });
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
