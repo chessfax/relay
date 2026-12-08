@@ -5,11 +5,14 @@
 //     (run `npm ci` first);
 //   - the working tree has changes (a deploy is of a commit, not of files on one machine);
 //   - for production: HEAD is not on origin/main after a fetch;
-//   - for staging: HEAD is on no branch of origin after a fetch.
+//   - for staging: HEAD is on no branch of origin after a fetch;
+//   - for workers-builds (Workers Builds' deploy command, production): HEAD is not the commit
+//     WORKERS_CI_COMMIT_SHA names, or is not on origin/main.
 // It sets RELAY_COMMIT to HEAD, so /health names the commit that was deployed.
 //
 //   npm run deploy -- staging
 //   npm run deploy -- production
+//   npm run deploy:workers-builds                 only Workers Builds runs this
 //   npm run deploy -- production --dry-run      the checks, then wrangler deploy --dry-run
 //   node scripts/deploy.mjs --self-test           the toolchain comparison on made-up versions
 
@@ -19,7 +22,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { minimalEnv, toolchainOf } from "./bundle.mjs";
 
-const ENVS = { staging: "staging", production: "" };
+const ENVS = { staging: "staging", production: "", "workers-builds": "" };
 
 /** The versions package-lock.json pins for wrangler and for the esbuild wrangler resolves. */
 export function lockedToolchain(lock) {
@@ -65,7 +68,7 @@ function selfTest() {
 
 function main(argv) {
   if (argv.includes("--self-test")) return selfTest();
-  const target = argv.find((a) => a in ENVS);
+  const target = argv.find((a) => Object.hasOwn(ENVS, a));
   if (!target) refuse("say which: npm run deploy -- staging, or npm run deploy -- production");
   const dryRun = argv.includes("--dry-run");
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -83,9 +86,12 @@ function main(argv) {
   if (!status.ok) refuse(`git status failed: ${status.err}`);
   if (status.out) refuse(`the working tree has changes:\n${status.out}`);
   const head = git(root, ["rev-parse", "HEAD"]).out;
+  if (target === "workers-builds" && process.env.WORKERS_CI_COMMIT_SHA !== head) {
+    refuse(`WORKERS_CI_COMMIT_SHA is "${process.env.WORKERS_CI_COMMIT_SHA ?? ""}", the checkout is ${head}`);
+  }
   const fetch = git(root, ["fetch", "--quiet", "origin"]);
   if (!fetch.ok) refuse(`git fetch origin failed: ${fetch.err}`);
-  if (target === "production") {
+  if (target !== "staging") {
     if (!git(root, ["merge-base", "--is-ancestor", head, "origin/main"]).ok) refuse(`${head} is not on origin/main`);
   } else if (!git(root, ["branch", "-r", "--contains", head]).out) {
     refuse(`${head} is on no branch of origin: push it first`);

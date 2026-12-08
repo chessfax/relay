@@ -16,6 +16,7 @@ export const WIRE = {
   match_open: { 2: "POST /v2/match", 3: "POST /v3/match" },
   match_read: { 2: "GET /v2/match", 3: "GET /v3/match" },
   match_cancel: { 2: "DELETE /v2/match", 3: "POST /v3/match/cancel" },
+  match_switch: { 2: "POST /v2/match/switch" },
   contact_invite_open: { 2: "PUT /v2/contact-invites/:id", 3: "POST /v3/contact-invites/open" },
   contact_invite_read: { 2: "GET /v2/contact-invites/:id", 3: "POST /v3/contact-invites/read" },
   contact_invite_cancel: { 2: "DELETE /v2/contact-invites/:id", 3: "POST /v3/contact-invites/cancel" },
