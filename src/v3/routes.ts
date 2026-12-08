@@ -2,7 +2,7 @@
 // request calls. The ids keep the formats, and the errors, that v2 gave them in the path.
 
 import { openLiveTicket, sealLiveTicket } from "../address-key";
-import { community, matchmakerOf } from "../community";
+import { community, matchmakerOf, publicLogOf } from "../community";
 import { forwardLive } from "../forward";
 import { respond } from "../game";
 import { gameStub } from "../http";
@@ -13,6 +13,7 @@ import {
   ProtocolError,
   bad,
   fail,
+  ok,
   parseAppend,
   parseContactInvite,
   parseCreate,
@@ -22,6 +23,8 @@ import {
   type Reply,
 } from "../protocol";
 import { parseLiveProtocols } from "../live-ticket";
+import { cachedLogRead } from "../log-cache";
+import { parseFind } from "../log-keys";
 import { normalizeInviteCode, sha256Hex } from "../secrets";
 import type { NamesOf } from "../wire";
 import { v3Route, type V3Context, type V3Route } from "./pipeline";
@@ -45,7 +48,17 @@ function contactIdOf(o: Record<string, unknown>): string {
   return id as string;
 }
 
+/** A `day` or an `h` that can't name a sealed day's entry is the same 404 as one that names none. */
+function logField(o: Record<string, unknown>, field: "day" | "h", format: RegExp): string {
+  const value = present(o, field);
+  if (typeof value !== "string" || !format.test(value)) throw new ProtocolError(fail("not_found", `No sealed log ${field} ${String(value)}`));
+  return value;
+}
+const dayOf = (o: Record<string, unknown>) => logField(o, "day", /^\d{4}-\d{2}-\d{2}$/);
+const hOf = (o: Record<string, unknown>) => logField(o, "h", /^[0-9a-f]{64}$/);
+
 const contactStub = (env: Env, id: string) => env.GAME.getByName(`contact:${id}`);
+const publicLog = (c: V3Context) => publicLogOf(c.env, community(c.request.url));
 const matchmaker = (c: V3Context) => matchmakerOf(c.env, community(c.request.url));
 const answer = async (reply: Promise<Reply>) => respond(await reply);
 
@@ -145,6 +158,38 @@ export const V3: Record<NamesOf<3>, V3Route> = {
     body: true,
     parse: (o, d) => ({ id: contactIdOf(o), ...parseSeatRequest(o, d, false) }),
     run: async (c, { id, v, seatSecret }) => answer(contactStub(c.env, id).redeem(v, await sha256Hex(id), await sha256Hex(seatSecret))),
+  }),
+  log_index: v3Route({
+    body: false,
+    run: async (c) => respond(ok(await publicLog(c).index()), { "Cache-Control": "public, max-age=300" }),
+  }),
+  log_day: v3Route({
+    body: true,
+    parse: (o) => dayOf(o),
+    run: (c, day) =>
+      cachedLogRead(community(c.request.url), { kind: "day", day }, async () => {
+        const served = await publicLog(c).day(day);
+        return served ? ok(served) : fail("not_found", `No sealed log day ${day}`);
+      }),
+  }),
+  log_entry: v3Route({
+    limit: "log",
+    body: true,
+    parse: (o) => ({ day: dayOf(o), h: hOf(o) }),
+    run: (c, { day, h }) =>
+      cachedLogRead(community(c.request.url), { kind: "entry", day, h }, async () => {
+        const proved = await publicLog(c).entry(day, h);
+        return proved ? ok(proved) : fail("not_found", `No entry ${h} in a sealed log day ${day}`);
+      }),
+  }),
+  find: v3Route({
+    limit: "log",
+    body: true,
+    parse: (o) => parseFind(o),
+    run: (c, q) => {
+      const before = q.before ? `${q.before.day}:${q.before.h}` : undefined;
+      return cachedLogRead(community(c.request.url), { kind: "find", ...q.by, before }, async () => ok(await publicLog(c).find(q)));
+    },
   }),
   contact_invite_cancel: v3Route({
     body: true,

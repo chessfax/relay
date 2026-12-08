@@ -10,6 +10,8 @@ import { DAY_MS, type EndReason, type Result, type TimeControl } from "./protoco
 import { sha256Hex } from "./secrets";
 // The page, the Worker and the Node scripts share one copy of the Merkle algorithm (public/merkle.js).
 import { merkleLevels, pathPositions } from "../public/merkle.js";
+import { codeNumber } from "../public/logcode.js";
+import { FIND_PAGE, openOf, type FindQuery } from "./log-keys";
 
 export interface LogEntry {
   /** SHA-256 of the gameId string. */
@@ -79,6 +81,18 @@ export interface ServedDay extends SealedDay {
   entries: ServedEntry[];
 }
 
+/** A /v3/find answer (ADR 0007 section 3): the newest matching rows of sealed days, with their proofs. */
+export interface Found {
+  /** The latest sealed day searched. */
+  through: string | null;
+  /** Every match through that day, whatever page this is. */
+  count: number;
+  rows: { day: string; i: number; proof: string[]; entry: ServedEntry }[];
+  days: Record<string, Omit<DayRecord, "day">>;
+  /** The `before` of the next page, or null on the last. */
+  next: string | null;
+}
+
 /** One entry of a sealed day with its inclusion proof: [i] is its position in the day, from 0. */
 export interface ProvedEntry extends SealedDay {
   i: number;
@@ -105,6 +119,32 @@ export class PublicLog extends DurableObject<Env> {
     // Every level of each sealed day's tree (merkle.js merkleLevels), written once at sealing, so an
     // inclusion proof is about log2(count) reads instead of about 2 x count hashes per request.
     sql.exec("CREATE TABLE IF NOT EXISTS nodes (day TEXT NOT NULL, level INTEGER NOT NULL, i INTEGER NOT NULL, hash TEXT NOT NULL, PRIMARY KEY (day, level, i))");
+    this.addSearchKeys();
+  }
+
+  /**
+   * The search keys of ADR 0007 section 3, `code` and `open`, beside each entry (null once redacted).
+   * A log that had entries before the keys gets them here, in batches, once: the rows still without
+   * them are the progress marker, so a run cut short resumes on the next start.
+   */
+  private addSearchKeys(): void {
+    const sql = this.sql;
+    const columns = sql.exec<{ name: string }>("PRAGMA table_info(entries)").toArray().map((c) => c.name);
+    if (!columns.includes("code")) sql.exec("ALTER TABLE entries ADD COLUMN code INTEGER");
+    if (!columns.includes("open")) sql.exec("ALTER TABLE entries ADD COLUMN open TEXT");
+    sql.exec("CREATE INDEX IF NOT EXISTS entries_code ON entries (code, day, h)");
+    sql.exec("CREATE INDEX IF NOT EXISTS entries_open ON entries (open, day, h)");
+    if (sql.exec("SELECT 1 FROM log_meta WHERE key = 'keys'").toArray().length > 0) return;
+    for (;;) {
+      const batch = sql.exec<{ game: string; json: string }>("SELECT game, json FROM entries WHERE code IS NULL AND json IS NOT NULL LIMIT 1000").toArray();
+      if (batch.length === 0) break;
+      this.ctx.storage.transactionSync(() => {
+        for (const { game, json } of batch) {
+          sql.exec("UPDATE entries SET code = ?, open = ? WHERE game = ?", codeNumber(game), openOf((JSON.parse(json) as LogEntry).moves), game);
+        }
+      });
+    }
+    sql.exec("INSERT OR REPLACE INTO log_meta (key, value) VALUES ('keys', '1')");
   }
 
   private get sql(): SqlStorage {
@@ -145,7 +185,15 @@ export class PublicLog extends DurableObject<Env> {
     if (day < first) day = first;
     const closed = this.closedThrough();
     if (closed && day <= closed) day = nextDay(closed);
-    this.sql.exec("INSERT OR IGNORE INTO entries (game, day, h, json) VALUES (?, ?, ?, ?)", entry.game, day, h, json);
+    this.sql.exec(
+      "INSERT OR IGNORE INTO entries (game, day, h, json, code, open) VALUES (?, ?, ?, ?, ?, ?)",
+      entry.game,
+      day,
+      h,
+      json,
+      codeNumber(entry.game),
+      openOf(entry.moves),
+    );
     return true;
   }
 
@@ -227,12 +275,63 @@ export class PublicLog extends DurableObject<Env> {
     if (!record) return null;
     const found = this.sql.exec<{ json: string | null }>("SELECT json FROM entries WHERE day = ? AND h = ?", day, h).toArray()[0];
     if (!found) return null;
+    return { ...record, ...this.prove(record.count, day, h), entry: served(h, found.json) };
+  }
+
+  /** The position of [h] in sealed [day] of [count] entries, and its inclusion proof, read from the stored levels. */
+  private prove(count: number, day: string, h: string): { i: number; proof: string[] } {
     // Its position: the number of the day's Entry Hashes below it (entries_day indexes (day, h)).
     const i = this.sql.exec<{ n: number }>("SELECT count(*) AS n FROM entries WHERE day = ? AND h < ?", day, h).one().n;
-    const proof = pathPositions(record.count, i).map(
+    const proof = pathPositions(count, i).map(
       ([level, at]) => this.sql.exec<{ hash: string }>("SELECT hash FROM nodes WHERE day = ? AND level = ? AND i = ?", day, level, at).one().hash,
     );
-    return { ...record, i, proof, entry: served(h, found.json) };
+    return { i, proof };
+  }
+
+  /**
+   * The entries of sealed days whose key matches [q], newest first (by day, then Entry Hash), 50 a page,
+   * each with its proof and its day's record (ADR 0007 section 3).
+   */
+  find(q: FindQuery): Found {
+    const through = this.lastSealed()?.day ?? null;
+    if (through === null) return { through, count: 0, rows: [], days: {}, next: null };
+    let match: string;
+    let args: SqlStorageValue[];
+    if ("code" in q.by) {
+      match = "code >= ? AND code < ?";
+      args = [q.by.code.lo, q.by.code.hi];
+    } else {
+      // A prefix matches a whole opening or one that goes on past a ply boundary.
+      match = `(${q.by.open.map(() => "open = ? OR (open >= ? AND open < ?)").join(" OR ")})`;
+      args = q.by.open.flatMap((p) => [p, `${p} `, `${p}!`]);
+    }
+    const where = `day <= ? AND ${match}`;
+    const count = this.sql.exec<{ n: number }>(`SELECT count(*) AS n FROM entries WHERE ${where}`, through, ...args).one().n;
+    const page = q.before ? " AND (day < ? OR (day = ? AND h < ?))" : "";
+    const pageArgs = q.before ? [q.before.day, q.before.day, q.before.h] : [];
+    const found = this.sql
+      .exec<{ day: string; h: string; json: string | null }>(
+        `SELECT day, h, json FROM entries WHERE ${where}${page} ORDER BY day DESC, h DESC LIMIT ?`,
+        through,
+        ...args,
+        ...pageArgs,
+        FIND_PAGE + 1,
+      )
+      .toArray();
+    const rows = found.slice(0, FIND_PAGE);
+    const days: Found["days"] = {};
+    for (const { day } of rows) {
+      if (days[day]) continue;
+      const { prev, count: dayCount, root } = this.sealedDays(day)[0]!;
+      days[day] = { prev, count: dayCount, root };
+    }
+    return {
+      through,
+      count,
+      rows: rows.map(({ day, h, json }) => ({ day, ...this.prove(days[day]!.count, day, h), entry: served(h, json) })),
+      days,
+      next: found.length > FIND_PAGE ? `${rows.at(-1)!.day}:${rows.at(-1)!.h}` : null,
+    };
   }
 
   /**
@@ -240,6 +339,6 @@ export class PublicLog extends DurableObject<Env> {
    * Hash, so every Fingerprint still verifies. Returns whether an entry had that hash.
    */
   redact(h: string): boolean {
-    return this.sql.exec("UPDATE entries SET json = NULL WHERE h = ?", h).rowsWritten > 0;
+    return this.sql.exec("UPDATE entries SET json = NULL, code = NULL, open = NULL WHERE h = ?", h).rowsWritten > 0;
   }
 }

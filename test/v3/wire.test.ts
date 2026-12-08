@@ -8,11 +8,9 @@ const vectors = JSON.parse(vectorsText) as { requests: { name: string; method: s
 
 describe("the wire table", () => {
   it("names every v3 route as vectors/requests-v3.json does, with its method and path", () => {
-    const spec = new Map(vectors.requests.map((r) => [r.name, `${r.method} ${r.path}`]));
-    for (const [name, majors] of Object.entries(WIRE)) {
-      const v3 = (majors as Record<number, string>)[3];
-      if (v3) expect(v3, name).toBe(spec.get(name));
-    }
+    const spec = Object.fromEntries(vectors.requests.filter((r) => r.name !== "health").map((r) => [r.name, `${r.method} ${r.path}`]));
+    const ours = Object.fromEntries(Object.entries(WIRE).flatMap(([name, majors]) => ((majors as Record<number, string>)[3] ? [[name, (majors as Record<number, string>)[3]]] : [])));
+    expect(ours).toEqual(spec);
   });
 
   it("resolves a path, a wrong method and an unknown path", () => {

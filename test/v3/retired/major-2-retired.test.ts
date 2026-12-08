@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { nextUtcMidnight } from "../../../src/log";
 import { newToken, sha256Hex } from "../../../src/secrets";
 import { call, create, freshV6, redeem, stub } from "../../helpers";
-import { matchmaker, resetMatchmaker, tc } from "../../v2/helpers";
+import { matchmaker, publicLog, resetMatchmaker, tc, utc } from "../../v2/helpers";
 import { append3, create3, post3, read3, redeem3 } from "../helpers";
 
 describe("with major 2 retired", () => {
@@ -39,6 +39,17 @@ describe("with major 2 retired", () => {
     expect((await redeem(created.inviteCode!)).status).toBe(200);
     const alarm = await runInDurableObject(stub(created.gameId), (_i, state) => state.storage.getAlarm());
     expect(alarm).toBe(nextUtcMidnight(Date.now()));
+  });
+
+  it("still answers the two public log reads that name no Game, and not the entry read (v2_log_*_after_retirement)", async () => {
+    await publicLog().open(utc("2025-03-01T01:00:00Z"));
+    await publicLog().seal(utc("2025-03-02T00:05:00Z"));
+    const index = await call("GET", "/v2/log");
+    expect(index.status).toBe(200);
+    expect(index.json).toEqual((await call("GET", "/v3/log")).json);
+    expect((await call("GET", "/v2/log/2025-03-01")).status).toBe(200);
+    const entry = await call("GET", `/v2/log/2025-03-01/${"ab".repeat(32)}`);
+    expect(entry.json.error).toMatchObject({ code: "unsupported_version", majors: [1, 3] });
   });
 
   describe("Find an opponent", () => {
