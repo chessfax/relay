@@ -1,0 +1,129 @@
+// The v3 routes ("Request shapes (v3)"): each reads its ids from the body, then calls what its v2
+// request calls. The ids keep the formats, and the errors, that v2 gave them in the path.
+
+import { community, matchmakerOf } from "../community";
+import { respond } from "../game";
+import { gameStub } from "../http";
+import * as ops from "../ops";
+import {
+  CONTACT_INVITE_ID,
+  GAME_ID,
+  ProtocolError,
+  bad,
+  fail,
+  parseAppend,
+  parseContactInvite,
+  parseCreate,
+  parseMatch,
+  parseSeatRequest,
+  parseSync,
+  type Reply,
+} from "../protocol";
+import { normalizeInviteCode, sha256Hex } from "../secrets";
+import type { NamesOf } from "../wire";
+import { v3Route, type V3Context, type V3Route } from "./pipeline";
+
+const present = (o: Record<string, unknown>, field: string): unknown => o[field] ?? bad(`Send "${field}"`);
+
+function gameIdOf(o: Record<string, unknown>): string {
+  const id = present(o, "gameId");
+  if (typeof id !== "string" || !GAME_ID.test(id)) throw new ProtocolError(fail("game_not_found", "No such Game"));
+  return id;
+}
+
+function inviteCodeOf(o: Record<string, unknown>): string {
+  const raw = present(o, "inviteCode");
+  return (typeof raw === "string" && normalizeInviteCode(raw)) || bad("An Invite Code is 8 characters, such as ABCD-EFGH");
+}
+
+function contactIdOf(o: Record<string, unknown>): string {
+  const id = present(o, "contactInviteId");
+  if (typeof id !== "string" || !CONTACT_INVITE_ID.test(id)) bad("A Contact Invite id is 64 lowercase hex characters");
+  return id as string;
+}
+
+const contactStub = (env: Env, id: string) => env.GAME.getByName(`contact:${id}`);
+const matchmaker = (c: V3Context) => matchmakerOf(c.env, community(c.request.url));
+const answer = async (reply: Promise<Reply>) => respond(await reply);
+
+export const V3: Record<NamesOf<3>, V3Route> = {
+  games_create: v3Route({
+    limit: "create",
+    body: true,
+    parse: (o, d) => parseCreate(o, d),
+    run: (c, req) => ops.createGame(c.env, req, 3),
+  }),
+  invite_redeem: v3Route({
+    limit: "redeem",
+    body: true,
+    parse: (o, d) => ({ code: inviteCodeOf(o), ...parseSeatRequest(o, d, false) }),
+    run: async (c, { code, v, seatSecret }) =>
+      answer(c.env.GAME.getByName(`invite:${code}`).redeem(v, await sha256Hex(code), await sha256Hex(seatSecret))),
+  }),
+  game_join: v3Route({
+    body: true,
+    parse: (o, d) => ({ gameId: gameIdOf(o), ...parseSeatRequest(o, d, true) }),
+    run: async (c, { gameId, v, joinToken, seatSecret }) =>
+      answer(gameStub(c.env, gameId).redeem(v, await sha256Hex(joinToken!), await sha256Hex(seatSecret))),
+  }),
+  invite_cancel: v3Route({
+    body: true,
+    parse: (o) => gameIdOf(o),
+    bearer: "seat",
+    run: (c, gameId, seat) => answer(gameStub(c.env, gameId).cancel(seat!, 3)),
+  }),
+  sync: v3Route({
+    body: true,
+    parse: (o, d) => parseSync(o, d),
+    run: (c, items) => ops.sync(c.env, items, 3),
+  }),
+  events_append: v3Route({
+    body: true,
+    version: "pin",
+    parse: (o, d) => ({ gameId: gameIdOf(o), entry: parseAppend(o, d) }),
+    bearer: "seat",
+    run: (c, { gameId, entry }, seat) => answer(gameStub(c.env, gameId).append(seat!, entry, 3)),
+  }),
+  match_open: v3Route({
+    limit: "match",
+    body: true,
+    parse: (o, d) => parseMatch(o, d),
+    run: async (c, req) => {
+      const reply: Reply = await matchmaker(c).enter(req.v, await sha256Hex(req.seatSecret), req.timeControl, c.keys!.client);
+      return respond(reply, reply.status === 429 ? { "Retry-After": "60" } : {});
+    },
+  }),
+  match_read: v3Route({
+    body: false,
+    bearer: "ticket",
+    run: (c, _none, ticket) => answer(matchmaker(c).status(ticket!, 3)),
+  }),
+  match_cancel: v3Route({
+    body: true,
+    bearer: "ticket",
+    run: (c, _none, ticket) => answer(matchmaker(c).cancel(ticket!)),
+  }),
+  contact_invite_open: v3Route({
+    limit: "create",
+    body: true,
+    parse: (o, d) => ({ id: contactIdOf(o), req: parseContactInvite(o, d) }),
+    run: async (c, { id, req }) =>
+      answer(contactStub(c.env, id).createContact(req, await sha256Hex(req.seatSecret), await sha256Hex(id), 3)),
+  }),
+  contact_invite_read: v3Route({
+    body: true,
+    parse: (o) => contactIdOf(o),
+    run: async (c, id) => answer(contactStub(c.env, id).inviteInfo(await sha256Hex(id))),
+  }),
+  contact_invite_redeem: v3Route({
+    body: true,
+    parse: (o, d) => ({ id: contactIdOf(o), ...parseSeatRequest(o, d, false) }),
+    run: async (c, { id, v, seatSecret }) => answer(contactStub(c.env, id).redeem(v, await sha256Hex(id), await sha256Hex(seatSecret))),
+  }),
+  contact_invite_cancel: v3Route({
+    body: true,
+    parse: (o) => contactIdOf(o),
+    bearer: "seat",
+    run: (c, id, seat) => answer(contactStub(c.env, id).cancel(seat!, 3)),
+  }),
+};

@@ -131,9 +131,9 @@ describe("offer order (owner, 2026-12-08)", () => {
     expect(text).toMatch(/^\{"status":"waiting","ticketExpiresAt":\d+\}$/);
     const read = await SELF.fetch(`${ORIGIN}/v2/match`, { headers: { Authorization: `Bearer ${a}`, "CF-Connecting-IP": freshV6() } });
     expect(await read.text()).toBe(text);
-    // A matched answer keeps the 2.0 keys, in order.
+    // A matched answer keeps the 2.0 keys, in order, with the pin v3 adds ("Request shapes (v3)").
     const matched = await enter(newToken(), 3);
-    expect(Object.keys(matched.json)).toEqual(["status", "gameId", "side", "timeControl", "startedAt", "serverTime"]);
+    expect(Object.keys(matched.json)).toEqual(["status", "v", "gameId", "side", "timeControl", "startedAt", "serverTime"]);
   });
 });
 
@@ -149,13 +149,13 @@ describe("POST /v2/match/switch", () => {
 
     const switched = await switchTo(arriving, 7);
     expect(switched.status).toBe(200);
-    expect(Object.keys(switched.json)).toEqual(["status", "gameId", "side", "timeControl", "startedAt", "serverTime"]);
+    expect(Object.keys(switched.json)).toEqual(["status", "v", "gameId", "side", "timeControl", "startedAt", "serverTime"]);
     expect(switched.json).toMatchObject({ status: "matched", timeControl: tc(7) });
 
     const theirs = await status(waiting);
     expect(theirs.json).toMatchObject({ status: "matched", gameId: switched.json.gameId, timeControl: tc(7), startedAt: switched.json.startedAt });
     expect([theirs.json.side, switched.json.side].sort()).toEqual(["black", "white"]);
-    // The Game is pinned as pairing pins it: the older Ticket's v, its Time Control, started now.
+    // The Game is pinned as pairing pins it: the default pin, the older Ticket's Time Control, started now.
     const read = await events2(switched.json.gameId, waiting);
     expect(read.json).toMatchObject({ v: "2.0", status: "active", timeControl: tc(7), inviteExpiresAt: null });
     expect(read.json.deadline).toBe(read.json.startedAt + 7 * 86_400_000);
@@ -186,13 +186,14 @@ describe("POST /v2/match/switch", () => {
     expect((await status(newer)).json.status).toBe("waiting");
   });
 
-  it("pins the Game to the older Ticket's v", async () => {
+  it("gives the Game the default pin, whatever the older Ticket's v", async () => {
     const waiting = newToken();
     await enter(waiting, 7, "2.3");
     const arriving = newToken();
     await enter(arriving, 3);
     const switched = await switchTo(arriving, 7);
-    expect((await events2(switched.json.gameId, arriving)).json.v).toBe("2.3");
+    expect(switched.json.v).toBe("2.0");
+    expect((await events2(switched.json.gameId, arriving)).json.v).toBe("2.0");
   });
 
   it("refuses no_ticket_waiting when nobody waits there, and the Ticket keeps waiting unchanged", async () => {
@@ -306,6 +307,20 @@ const vectors = JSON.parse(vectorFile) as {
   races: { name: string; before: VTicket[]; requests: VRequest[]; winner: VResponse; loser: VResponse; loserAfter: VResponse }[];
 };
 
+/**
+ * [body] as a Relay that also serves v3 answers it ("Versions in v3"): a matched answer, and the one
+ * inside `ticket_matched`, says the pin in `v` after `status`, and `majors` lists 3.
+ */
+function asServedWithV3(body: unknown): unknown {
+  if (Array.isArray(body) || body === null || typeof body !== "object") return body;
+  const o = body as Record<string, unknown>;
+  if (o.error) return { error: asServedWithV3(o.error) };
+  if (Array.isArray(o.majors)) return { ...o, majors: [1, 2, 3] };
+  if (o.status !== "matched") return o;
+  const { status, ...rest } = o;
+  return { status, v: "2.0", ...rest };
+}
+
 /** The example's shape, with each anyValue key's value replaced by "any value of the same type". */
 function expected(body: unknown): unknown {
   if (Array.isArray(body)) return body.map(expected);
@@ -342,8 +357,9 @@ async function open(before: VTicket[], secret: (letter: string) => string): Prom
 
 function check(got: { status: number; json: any }, want: VResponse, games: Map<string, string>): void {
   expect(got.status).toBe(want.status);
-  expect(got.json).toEqual(expected(want.body));
-  expect(Object.keys(got.json)).toEqual(Object.keys(want.body as object));
+  const body = asServedWithV3(want.body);
+  expect(got.json).toEqual(expected(body));
+  expect(Object.keys(got.json)).toEqual(Object.keys(body as object));
   if (want.sameGame) {
     const seen = games.get(want.sameGame);
     if (seen) expect(got.json.gameId).toBe(seen);

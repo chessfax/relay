@@ -1,11 +1,11 @@
 // The wire protocol (protocol/protocol.md): constants, shapes, validation and errors. No chess here.
 // Major 1 is frozen for the phones that speak it; major 2 adds typed Time Controls, losing on time,
-// the Public Log, matchmaking and contacts.
+// the Public Log, matchmaking and contacts. Major 3 changes only how requests are shaped (src/majors.ts).
 
-/** The highest version the Relay speaks: 2.1 adds switching Time Control to Find an opponent (ADR 0008). */
-export const PROTOCOL = "2.1";
-/** Every major the Relay serves; /health lists them (E9). */
-export const MAJORS: readonly number[] = [1, 2];
+import { PINS, type Dialect } from "./majors";
+
+/** The highest version the Relay speaks. */
+export const PROTOCOL = "3.0";
 
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 86_400_000;
@@ -214,24 +214,30 @@ export class ProtocolError extends Error {
   }
 }
 
-const bad = (message: string): never => {
+export const bad = (message: string): never => {
   throw new ProtocolError(fail("bad_request", message));
 };
 
 export const majorOf = (v: string): number => Number(v.split(".")[0]);
 
-/** Checks `v` is major.minor, served, and (when given) the path's major. */
-export function checkVersion(v: unknown, pathMajor?: number): string {
+/**
+ * Checks `v` is major.minor and returns it. A request's `v` ([as] "request") names a served major, the
+ * request's own: under /v1/ and /v2/ any other is `unsupported_version`; under /v3/ a served major other
+ * than 3 is `bad_request`. An append's `v` under /v3/ ([as] "pin") names the Game's pin, any of PINS.
+ */
+export function checkVersion(v: unknown, d: Dialect, as: "request" | "pin" = "request"): string {
   if (typeof v !== "string" || !/^\d{1,4}\.\d{1,4}$/.test(v)) bad('"v" must be "major.minor", such as "1.0"');
   const version = v as string;
   const major = majorOf(version);
-  if (!MAJORS.includes(major) || (pathMajor !== undefined && major !== pathMajor)) {
+  const known = as === "pin" ? PINS.includes(major as 1) : d.served.has(major);
+  if (!known || (as === "request" && major !== d.major && d.major !== 3)) {
     throw new ProtocolError(
-      fail("unsupported_version", `This Relay serves majors ${MAJORS.join(", ")}; got ${version}`, {
-        majors: [...MAJORS],
+      fail("unsupported_version", `This Relay serves majors ${d.served.list.join(", ")}; got ${version}`, {
+        majors: [...d.served.list],
       }),
     );
   }
+  if (as === "request" && major !== d.major) bad(`A /v3/ request carries "v" of major 3, such as "3.0"; got ${version}`);
   return version;
 }
 
@@ -251,11 +257,19 @@ export const GAME_ID = /^[0-9a-f]{64}$/;
 
 const isCount = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x >= 0;
 
-export function parseCreate(body: unknown, pathMajor: number): CreateRequest {
+/**
+ * A create. Its `v` is the new Game's pin: the request's own under /v1/ and /v2/; under /v3/, `gameV`
+ * ("2.0" or "3.0") or else the default pin, read with v2's fields ("Versions in v3").
+ */
+export function parseCreate(body: unknown, d: Dialect): CreateRequest {
   const o = asObject(body);
-  const v = checkVersion(o.v, pathMajor);
+  let v = checkVersion(o.v, d);
+  if (d.major === 3) {
+    if (o.gameV !== undefined && o.gameV !== "2.0" && o.gameV !== "3.0") bad('"gameV" is "2.0" or "3.0", or absent for the default pin');
+    v = (o.gameV as string | undefined) ?? d.served.defaultPin;
+  }
   if (!SIDES.includes(o.side as Side)) bad('"side" must be "white" or "black"');
-  if (pathMajor >= 2) {
+  if (d.major >= 2) {
     const timeControl = parseTimeControl(o.timeControl);
     const invite = o.invite ?? "code";
     if (invite !== "code" && invite !== "token") bad('"invite" must be "code" or "token"');
@@ -285,12 +299,14 @@ export function parseTimeControl(x: unknown): TimeControl {
 /** The canonical JSON of a Time Control: `kind`, then its own fields. Matchmaking pairs on it. */
 export const timeControlKey = (tc: TimeControl): string => JSON.stringify({ kind: tc.kind, days: tc.days });
 
-export function parseAppend(body: unknown, pathMajor: number): Append {
+/** An append, read by the rules of its `v`: the path's major under /v1/ and /v2/, the Game's pin under /v3/. */
+export function parseAppend(body: unknown, d: Dialect): Append {
   const o = asObject(body);
-  const v = checkVersion(o.v, pathMajor);
+  const v = checkVersion(o.v, d, d.major === 3 ? "pin" : "request");
+  const rules = majorOf(v);
   if (!isCount(o.seq) || o.seq < 1) bad('"seq" must be an integer >= 1');
   if (!isCount(o.ply)) bad('"ply" must be an integer >= 0');
-  const kinds: readonly Kind[] = pathMajor >= 2 ? KINDS_V2 : KINDS;
+  const kinds: readonly Kind[] = rules >= 2 ? KINDS_V2 : KINDS;
   if (!kinds.includes(o.kind as Kind)) bad(`"kind" must be one of ${kinds.join(", ")}`);
   const kind = o.kind as Kind;
   if (typeof o.hash !== "string" || !HASH.test(o.hash)) bad('"hash" must be 64 lowercase hex characters');
@@ -315,7 +331,7 @@ export function parseAppend(body: unknown, pathMajor: number): Append {
   } else if (o.rematch !== undefined) {
     bad('Only a "rematchOffer" carries "rematch"');
   }
-  if (pathMajor >= 2) parseV2Fields(o, entry);
+  if (rules >= 2) parseV2Fields(o, entry);
   return entry;
 }
 
@@ -348,9 +364,9 @@ function parseV2Fields(o: Record<string, unknown>, entry: Append): void {
  * The body of a redeem (`{ v, seatSecret }`) or a join (`{ v, seatSecret, joinToken }`) (W9): the
  * phone chooses its own seat secret, so a retry after a lost response takes the same Seat again.
  */
-export function parseSeatRequest(body: unknown, pathMajor: number, withJoinToken: boolean): { v: string; seatSecret: string; joinToken?: string } {
+export function parseSeatRequest(body: unknown, d: Dialect, withJoinToken: boolean): { v: string; seatSecret: string; joinToken?: string } {
   const o = asObject(body);
-  const v = checkVersion(o.v, pathMajor);
+  const v = checkVersion(o.v, d);
   if (typeof o.seatSecret !== "string" || !TOKEN.test(o.seatSecret)) {
     bad('Send "seatSecret": 32 random bytes the phone chose, as 43 base64url characters');
   }
@@ -366,9 +382,9 @@ export interface SyncItem {
   since: number;
 }
 
-export function parseSync(body: unknown, pathMajor: number): SyncItem[] {
+export function parseSync(body: unknown, d: Dialect): SyncItem[] {
   const o = asObject(body);
-  checkVersion(o.v, pathMajor);
+  checkVersion(o.v, d);
   const games = o.games;
   if (!Array.isArray(games) || games.length < 1 || games.length > MAX_SYNC_GAMES) {
     bad(`"games" must list 1 to ${MAX_SYNC_GAMES} games`);
@@ -392,24 +408,28 @@ export function parseSince(raw: string | null): number {
 }
 
 /** `POST /v2/match`: Find an opponent. */
-export function parseMatch(body: unknown, pathMajor: number): { v: string; timeControl: TimeControl; seatSecret: string } {
+export function parseMatch(body: unknown, d: Dialect): { v: string; timeControl: TimeControl; seatSecret: string } {
   const o = asObject(body);
-  const v = checkVersion(o.v, pathMajor);
+  const v = checkVersion(o.v, d);
   const timeControl = parseTimeControl(o.timeControl);
   return { v, timeControl, seatSecret: parseSeatSecret(o.seatSecret) };
 }
 
 /** `POST /v2/match/switch` (2.1): the Time Control to switch a waiting Ticket to. */
-export function parseSwitch(body: unknown, pathMajor: number): TimeControl {
+export function parseSwitch(body: unknown, d: Dialect): TimeControl {
   const o = asObject(body);
-  checkVersion(o.v, pathMajor);
+  checkVersion(o.v, d);
   return parseTimeControl(o.timeControl);
 }
 
-/** `PUT /v2/contact-invites/{id}`: the creator chooses its own seat secret, so a retry is idempotent. */
-export function parseContactInvite(body: unknown, pathMajor: number): CreateRequest & { seatSecret: string } {
+/**
+ * `PUT /v2/contact-invites/{id}`: the creator chooses its own seat secret, so a retry is idempotent.
+ * Under /v3/ its Game gets the default pin.
+ */
+export function parseContactInvite(body: unknown, d: Dialect): CreateRequest & { seatSecret: string } {
   const o = asObject(body);
-  const v = checkVersion(o.v, pathMajor);
+  const requested = checkVersion(o.v, d);
+  const v = d.major === 3 ? d.served.defaultPin : requested;
   if (!SIDES.includes(o.side as Side)) bad('"side" must be "white" or "black"');
   const timeControl = parseTimeControl(o.timeControl);
   const seatSecret = parseSeatSecret(o.seatSecret);

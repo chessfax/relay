@@ -3,6 +3,7 @@
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { GAP_MS, GRACE_TAIL_MS, extensionOf } from "../../src/heartbeat";
+import { nextUtcMidnight } from "../../src/log";
 import { sha256Hex } from "../../src/secrets";
 import { call, stub } from "../helpers";
 import { DAY, HOUR, MINUTE, age, append2, events2, heartbeat, meta, play2, publicLog, publishNow, setBeats, start2, steadyBeats } from "./helpers";
@@ -218,9 +219,9 @@ describe("the alarm", () => {
   it("is set at the unextended Deadline once the Game starts, and after each Move", async () => {
     const game = await start2(3);
     const alarmOf = () => runInDurableObject(stub(game.gameId), (_i, state) => state.storage.getAlarm());
-    expect(await alarmOf()).toBe((await meta(game.gameId)).startedAt + 3 * DAY);
+    expect(await alarmOf()).toBe(Math.min((await meta(game.gameId)).startedAt + 3 * DAY, nextUtcMidnight(Date.now())));
     await play2(game, ["e2e4"]);
-    expect(await alarmOf()).toBe((await meta(game.gameId)).lastMoveAt + 3 * DAY);
+    expect(await alarmOf()).toBe(Math.min((await meta(game.gameId)).lastMoveAt + 3 * DAY, nextUtcMidnight(Date.now())));
   });
 
   it("closes an abandoned Game by time with no request, and the Game enters the Public Log 3 days later (PV37)", async () => {

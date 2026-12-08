@@ -3,32 +3,11 @@
 // A write that fails is dropped, never surfaced: counting must not cost a phone its request.
 
 import type { EndReason } from "./protocol";
+import type { RouteName } from "./wire";
 
-export type RequestMajor = "v1" | "v2" | "-";
+export type RequestMajor = "v1" | "v2" | "v3" | "-";
 
-export type RouteName =
-  | "health"
-  | "page"
-  | "games_create"
-  | "invite_redeem"
-  | "game_join"
-  | "invite_cancel"
-  | "events_read"
-  | "events_append"
-  | "sync"
-  | "live"
-  | "match_open"
-  | "match_read"
-  | "match_cancel"
-  | "match_switch"
-  | "contact_invite_open"
-  | "contact_invite_read"
-  | "contact_invite_redeem"
-  | "contact_invite_cancel"
-  | "log_index"
-  | "log_day"
-  | "log_entry"
-  | "unknown";
+export type { RouteName };
 
 export type AnalyticsEvent =
   | "game_created"
@@ -59,4 +38,9 @@ export function recordEvent(env: Env, event: AnalyticsEvent): void {
 /** The Matchmaker's day: Tickets opened, distinct sources, and the busiest source's share of the Tickets. */
 export function recordMatchmakerDay(env: Env, day: string, tickets: number, sources: number, topShare: number): void {
   write(env, { blobs: ["matchmaker_daily", day], doubles: [tickets, sources, topShare], indexes: ["matchmaker_daily"] });
+}
+
+/** One open Game's Seats by the request major each was last heard on: what retiring a major reads. */
+export function recordSeatMajor(env: Env, [s1, s2, s3]: [number, number, number]): void {
+  write(env, { blobs: ["seat_major"], doubles: [s1, s2, s3], indexes: ["seat_major"] });
 }

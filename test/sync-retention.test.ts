@@ -1,7 +1,9 @@
 // The batched sync (E7) and the 30-day deletion alarm (C6).
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { nextUtcMidnight } from "../src/log";
 import { append, call, create, events, patchMeta, play, start, stub, tableCount } from "./helpers";
+import { meta } from "./v2/helpers";
 
 const DAY = 86_400_000;
 const sync = (games: unknown[], v = "1.0") => call("POST", "/v1/sync", { body: { v, games } });
@@ -62,16 +64,17 @@ describe("retention alarm", () => {
   it("is set to the invite's expiry, then 30 days after the start, then 30 days after each entry", async () => {
     const before = Date.now();
     const created = await create();
-    expect(await alarmOf(created.gameId)).toBe(created.inviteExpiresAt);
+    expect(await alarmOf(created.gameId)).toBe(Math.min(created.inviteExpiresAt, nextUtcMidnight(Date.now())));
 
     const game = await start();
-    const afterStart = (await alarmOf(game.gameId))!;
-    expect(afterStart).toBeGreaterThanOrEqual(before + 30 * DAY);
-    expect(afterStart).toBeLessThanOrEqual(Date.now() + 30 * DAY);
+    const { deleteAt } = await meta(game.gameId);
+    expect(deleteAt).toBeGreaterThanOrEqual(before + 30 * DAY);
+    expect(deleteAt).toBeLessThanOrEqual(Date.now() + 30 * DAY);
+    expect(await alarmOf(game.gameId)).toBe(Math.min(deleteAt, nextUtcMidnight(Date.now())));
 
     await play(game, ["e2e4"]);
     const entryTime = (await events(game.gameId, game.white)).json.entries[0].serverTime;
-    expect(await alarmOf(game.gameId)).toBe(entryTime + 30 * DAY);
+    expect(await alarmOf(game.gameId)).toBe(Math.min(entryTime + 30 * DAY, nextUtcMidnight(Date.now())));
   });
 
   it("deletes a Game 30 days after its last entry", async () => {
