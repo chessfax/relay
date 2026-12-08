@@ -65,8 +65,10 @@ export async function checkDay(served, expectedPrev) {
   return problems;
 }
 
-async function getJson(url) {
-  const response = await fetch(url, { headers: { Accept: "application/json" } });
+async function getJson(url, body) {
+  const response = await fetch(url, body === undefined
+    ? { headers: { Accept: "application/json" } }
+    : { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
   return response.json();
 }
@@ -74,7 +76,7 @@ async function getJson(url) {
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 async function verify(base, witnessDir) {
-  const index = await getJson(`${base}/v2/log`);
+  const index = await getJson(`${base}/v3/log`);
   let failed = false;
   const fail = (day, problem) => {
     console.log(`FAIL ${day}: ${problem}`);
@@ -92,7 +94,7 @@ async function verify(base, witnessDir) {
       return false;
     }
     if (summary.day !== expectedDay) fail(summary.day, `expected the next sealed day to be ${expectedDay}`);
-    const served = await getJson(`${base}/v2/log/${summary.day}`);
+    const served = await getJson(`${base}/v3/log/day`, { v: "3.0", day: summary.day });
     let problems;
     try {
       problems = await checkDay(served, prev);
