@@ -5,7 +5,7 @@
 - This repository was split from yarosz/light-chess at f981530 (`relay/` with its history), with the
   scripts, workflows, ADRs, rulings and the service's privacy statement moved in. Production runs
   55cff23 from this repository, deployed by hand on 2026-12-06 (README.md "How deploys happen today").
-- `protocol/` is chessfax/protocol v2.0.0.
+- `protocol/` is chessfax/protocol v3.0.0 (since #22, 2026-12-08).
 - The Public Log's daily witness: the `log-witness` branch here carries the branch of the same name
   from light-chess (every day witnessed there, unchanged) and continues it.
 
@@ -52,19 +52,23 @@ self-test replays real answers, trimmed and with every id, name and address repl
 Not running yet: the owner creates the token and the environment's two secrets; until then each run
 records "not configured" and fails. Workers Builds: the owner's steps are in README.md; not connected.
 
-## Protocol v3, 2026-12-07 (not deployed)
+## Protocol v3, 2026-12-07 and 2026-12-08 (merged, not deployed to production)
 
-The stack (#13 to #16) has main merged in, with protocol 2.1. The fifth PR (`relay/v3-switch`) adds
-`POST /v3/match/switch` and pins `protocol/` to the protocol commit that carries the switch into v3.0
-(now `v3.0.0`, which adds "Rate limits are approximate": a rate-limit vector expects the `429` by
-request limit + 3, and this Relay's vector test still expects it on limit + 1 in workerd). A switch pairs with the default pin, like every pairing; a 2.1
+The stack (#13 to #16, then #21 with `POST /v3/match/switch`) is merged to main as 88c0f87, with
+protocol 2.1 carried into v3. `protocol/` is `v3.0.0` (#22), which adds "Rate limits are approximate":
+a rate-limit vector expects the `429` by request limit + 3, and this Relay's vector test still
+expects it on limit + 1 in workerd. A switch pairs with the default pin, like every pairing; a 2.1
 answer on `/v2/` gains only what v3.0 adds everywhere (`v` in a matched answer, majors `[1, 2, 3]`).
 The Relay serves request majors 1, 2 and 3
 (src/majors.ts), every route named once in src/wire.ts; the v3 routes run "Order of checks (v3)"
 (src/v3/). A second test project runs the same build with major 2 retired (`SERVED_MAJORS`, tests
 only). The page, its samples and `relay-smoke.mjs` read the log through v3; a search is `#q=`, and an
-old `?q=` or `?code=` link is moved into the fragment. Order of the migration: this is step 2
-(staging only).
+old `?q=` or `?code=` link is moved into the fragment. Migration steps 2 to 4 are done: main
+88c0f87 (with page/famous-follows) passed on staging on 2026-12-08 (relay-smoke, `relay-v3-check.mjs`,
+a curl of the bare `?`, and a replay of every rc.3 vector that a Relay serving majors 1 to 3 can
+take: 67 pass, and the two rate-limit cases that failed led to v3.0.0's approximate limits), and
+protocol v3.0.0 is tagged. Staging was restored to page/famous-follows (8d75c47). Step 5, the
+production deploy, waits on the owner, the WAF exception first.
 
 Open before production:
 
@@ -76,8 +80,8 @@ Open before production:
 - Ruled 2026-12-07: the `seat_major` point is written by each open Game's midnight alarm only, not
   at the end of a request, so `test/v2/analytics.test.ts` is unchanged; a `/v3/` path with no route
   counts as major `"-"`. Every open Game wakes once a UTC day while counting.
-- The live socket's `Sec-WebSocket-Protocol: chessfax.v3` answer is tested through `SELF.fetch`
-  only: check a real browser upgrade on staging.
+- The live socket's `Sec-WebSocket-Protocol: chessfax.v3` answer has been checked on staging with
+  Node's WebSocket (`relay-v3-check.mjs`), not yet with a real browser.
 - `scripts/verify-log.mjs` keeps reading `/v2/log` until step 5 (the production deploy).
 
 ## Rules conformance, 2026-12-06 and 2026-12-07
@@ -95,12 +99,8 @@ Game's page shows "Move N (uci) is not legal here".
 `scripts/rules-mutations.mjs` plants 22 single-line bugs in a copy of chess.js; the vectors catch all
 22. It takes about six minutes and is not in CI.
 
-`protocol/` is the tree of chessfax/protocol PR 3 on top of v2.1.0, which is not merged or tagged
-yet. `PROTOCOL_VERSION` names the proposed tag `v2.1.1` and that PR's head commit, so
-`scripts/protocol-check.sh` fails until the coordinator tags it.
-If PR 3 is the next merge on chessfax/protocol main, the tag holds these files byte for byte and only
-the commit in `PROTOCOL_VERSION` may change. If anything else lands there first (PR 5, v3.0.0-rc.2,
-or PR 1), `protocol/` is copied again from the tagged commit.
+The rules vectors came with chessfax/protocol PR 3 (tagged `v2.1.1`) and are in every tag since,
+`v3.0.0` included.
 
 ## Next
 
@@ -108,7 +108,6 @@ or PR 1), `protocol/` is copied again from the tagged commit.
 - The pull requests the release session carries over from light-chess (#81, the web client at /play;
   #74, protocol 2.1).
 - Deploys from this repository (Workers Builds) and a public daily check of what runs.
-- Protocol v3: ae2e431 passed on staging (2026-12-07): the smoke check, `relay-v3-check.mjs`, the
-  bare `?`. An alarm counts as a Durable Object request; an idle `live-ticket` instance forgets its
-  key after 10 s (results in #16). Next: the sample client's run of the vectors against staging
-  (migration-v3.md step 3), then the items above.
+- Protocol v3: the production deploy (migration-v3.md step 5), by the owner, after the WAF exception
+  and the other items under "Open before production". An alarm counts as a Durable Object request;
+  an idle `live-ticket` instance forgets its key after 10 s (results in #16).
