@@ -5,18 +5,25 @@
 //
 //   { "by": "python-chess 1.11.2", "seed": "42", "game": 7, "start": "<FEN, optional>",
 //     "moves": ["e2e4", ...],
-//     "plies": [{ "legal": "a2a3 a2a4 ...", "digest": "<hex>", "result": null, "onTime": { ... } }, ...] }
+//     "plies": [{ "legal": "a2a3 a2a4 ...", "digest": "<hex>", "halfmove": 0, "result": null,
+//                 "onTime": { ... }, "san": "e4" }, ...] }
 //
 // plies[i] is the Position after i Moves (plies[0] is the start): its legal Moves in UCI, sorted and
-// joined by spaces; its digest; its Result, or null; and, when the Result is null, the Result if the
-// side to move runs out of time. Prints the Games and Positions checked and how fast, or the first
-// disagreement with the seed and the shortest Game that shows it, and then exits 1.
+// joined by spaces; its digest; its halfmove clock; its Result, or null; when the Result is null, the
+// Result if the side to move runs out of time; and, but for the last ply, the SAN of moves[i]. Each
+// Game is also replayed whole through replay(), the strict reader the page uses, which must accept
+// every Move and end as the last ply does.
+//
+//   <generator> | node rules/check-games.mjs [--expect <games>]
+//
+// Prints the Games and Positions checked and how fast, or the first disagreement with the seed and
+// the shortest Game that shows it, and then exits 1. With --expect, any other number of Games fails.
 
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { endOf, legalMoves, playMove, positionKey, squareName, squareOf, startPosition, timeResult } from "./chess.js";
+import { endOf, legalMoves, playMove, positionKey, replay, squareName, squareOf, startPosition, timeResult } from "./chess.js";
 
 /** A FEN as chess.js's Position: { board, white, castling (in KQkq order), ep, halfmove }. */
 export function readFen(fen) {
@@ -65,7 +72,9 @@ export function wireTimeResult(pos) {
 
 export const uci = (m) => squareName(m.from) + squareName(m.to) + m.promo;
 const sha256 = (text) => createHash("sha256").update(text, "utf8").digest("hex");
-const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** [value] with its object keys sorted, so a generator's key order does not matter. */
+const sorted = (value) => (value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((k) => [k, sorted(value[k])])) : value ?? null);
+const same = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
 
 /** The first disagreement between chess.js and [game], or null. */
 export function disagreement(game) {
@@ -79,31 +88,48 @@ export function disagreement(game) {
     seen.set(key, (seen.get(key) ?? 0) + 1);
     const legal = legalMoves(pos);
     const result = wireResult(endOf(pos, seen.get(key) >= 3), pos);
-    const ours = { legal: legal.map(uci).sort().join(" "), digest: sha256(key), result };
+    const ours = { legal: legal.map(uci).sort().join(" "), digest: sha256(key), halfmove: pos.halfmove, result };
     if (result === null) ours.onTime = wireTimeResult(pos);
     const theirs = game.plies[ply];
-    for (const what of ["legal", "digest", "result", "onTime"]) {
+    for (const what of ["legal", "digest", "halfmove", "result", "onTime"]) {
       if (!same(theirs[what], ours[what])) return { ply, what, theirs: theirs[what] ?? null, ours: ours[what] ?? null };
     }
-    if (ply === game.moves.length) return null;
-    if (result !== null) return { ply, what: "a Move after the Result", theirs: game.moves[ply], ours: result };
+    if (ply === game.moves.length) {
+      const whole = replay(game.moves, game.start ? readFen(game.start) : startPosition());
+      if (whole.error) return { ply: whole.error.ply - 1, what: "replay() refuses a Move", theirs: whole.error.move, ours: null };
+      const end = wireResult(whole.end, whole.plies.at(-1).pos);
+      if (!same(end, result)) return { ply, what: "replay()'s end", theirs: result, ours: end };
+      for (let i = 0; i < game.moves.length; i++) {
+        const san = whole.plies[i + 1].san;
+        if (game.plies[i].san !== san) return { ply: i, what: `the SAN of ${game.moves[i]}`, theirs: game.plies[i].san ?? null, ours: san, move: game.moves[i] };
+      }
+      return null;
+    }
+    if (result !== null) return { ply, what: "a Move after the Result", theirs: game.moves[ply], ours: result, move: game.moves[ply] };
     const move = legal.find((m) => uci(m) === game.moves[ply]);
-    if (!move) return { ply, what: "a Move outside the legal Moves", theirs: game.moves[ply], ours: ours.legal };
+    if (!move) return { ply, what: "a Move outside the legal Moves", theirs: game.moves[ply], ours: ours.legal, move: game.moves[ply] };
     pos = playMove(pos, move).pos;
   }
   return null;
 }
 
 /** For each line of [lines], the Game it holds; stops at the first disagreement. */
-export async function check(lines, log = console.log) {
+export async function check(lines, expect, log = console.log) {
   const began = performance.now();
   let games = 0, positions = 0;
   for await (const line of lines) {
     if (!line.trim()) continue;
-    const game = JSON.parse(line);
-    const found = disagreement(game);
+    let game, found;
+    try {
+      game = JSON.parse(line);
+      found = disagreement(game);
+    } catch (e) {
+      log(`check-games: line ${games + 1} (game ${game?.game} of seed ${game?.seed}) threw: ${e.stack ?? e}`);
+      return false;
+    }
     if (found) {
       const shortest = { start: game.start, moves: game.moves.slice(0, found.ply) };
+      if (found.move) shortest.then = found.move;
       log(`check-games: chess.js disagrees with ${game.by} on game ${game.game} of seed ${game.seed}, ` +
         `after ${found.ply} Moves, on ${found.what}`);
       log(`  ${game.by}: ${JSON.stringify(found.theirs)}`);
@@ -117,9 +143,16 @@ export async function check(lines, log = console.log) {
   const seconds = (performance.now() - began) / 1000;
   log(`check-games: chess.js agrees on ${games} Games and ${positions} Positions ` +
     `(${seconds.toFixed(1)} s, ${Math.round(games / seconds)} Games/s)`);
+  if (expect !== undefined && games !== expect) {
+    log(`check-games: expected ${expect} Games, got ${games}: the generator stopped early`);
+    return false;
+  }
   return games > 0;
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exit((await check(createInterface({ input: process.stdin, crlfDelay: Infinity }))) ? 0 : 1);
+  const at = process.argv.indexOf("--expect");
+  const expect = at < 0 ? undefined : Number(process.argv[at + 1]);
+  if (expect !== undefined && !Number.isInteger(expect)) throw new Error("--expect takes a number of Games");
+  process.exit((await check(createInterface({ input: process.stdin, crlfDelay: Infinity }), expect)) ? 0 : 1);
 }

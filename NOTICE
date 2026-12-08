@@ -31,8 +31,9 @@ was checked against.
 
 protocol/ is a copy of https://github.com/chessfax/protocol, under the MIT licence (protocol/LICENSE,
 protocol/NOTICE). public/chess.js, the page's chess rules, is the same bytes as protocol/rules/chess.js
-and is under the MIT licence too: it began here under AGPL-3.0-or-later, and its author relicensed
-it under MIT in chessfax/protocol (decision log PV70).
+and is under the MIT licence too: it began in yarosz/light-chess (GPL-3.0-or-later), then lived
+here under AGPL-3.0-or-later, and its author relicensed it under MIT in chessfax/protocol (decision
+log PV70).
 
 Merkle trees: public/merkle.js implements RFC 6962 section 2.1 (Certificate Transparency) from its
 text; it includes no code from elsewhere.

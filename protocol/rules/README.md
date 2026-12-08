@@ -61,13 +61,17 @@ The generator writes one Game per line, as JSON:
 Moves. Each ply has these fields:
 
 - `legal` holds its legal Moves in UCI, sorted and joined by single spaces.
-- `digest` is its digest.
+- `digest` is its digest, and `halfmove` its halfmove clock.
 - `result` is its Result by the Result rules, or `null`. Repetition counts every Position since the start.
 - `onTime` is present only while `result` is `null`. It is the Result if the side to move runs out of
   time now.
+- `san` is the SAN of `moves[i]`, the Move played from it. The last ply has none.
 
 The Game stops at its Result or at the generator's limit of Moves. `check-games.mjs` compares every
-field of every ply in order. At the first disagreement it prints the seed, the Game's number, what
+field of every ply in order, then replays the whole Game through `replay()`, which must accept every
+Move and end as the last ply does. `--expect <games>` fails a run that holds another number of Games,
+so a generator that dies partway fails too. At the first disagreement it prints the seed, the Game's
+number, what
 differs and the shortest Game that shows it, then exits 1. With no disagreement it prints the Games and
 Positions checked and the Games per second. A run with no Games fails.
 
