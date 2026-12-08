@@ -170,7 +170,7 @@ describe("the Public Log after a close by time", () => {
   });
 
   it("with no timeResult, takes the projected Result 3 days after the close, not before", async () => {
-    const game = await blackRanOut(LONE_KING);
+    const game = await blackRanOut();
     const { endedAt } = await meta(game.gameId);
     const alarmOf = () => runInDurableObject(stub(game.gameId), (_i, state) => state.storage.getAlarm());
     expect(await alarmOf()).toBe(endedAt + 3 * DAY);
@@ -181,10 +181,25 @@ describe("the Public Log after a close by time", () => {
     expect((await meta(game.gameId)).published).toBe(false);
     await age(game.gameId, MINUTE);
     await publishNow(game.gameId);
-    expect(JSON.parse((await loggedJson(game.gameId))!)).toMatchObject({ moves: LONE_KING, endDay: 2, ending: "time", result: "1-0" });
-    const late = await append2(game.gameId, game.black, timeResult(LAST + 1, "1/2-1/2", LAST));
+    expect(JSON.parse((await loggedJson(game.gameId))!)).toMatchObject({ moves: ["e2e4"], endDay: 2, ending: "time", result: "1-0" });
+    const late = await append2(game.gameId, game.black, timeResult(2, "1-0"));
     expect(late.status).toBe(201);
     await runDurableObjectAlarm(stub(game.gameId));
+    expect(JSON.parse((await loggedJson(game.gameId))!).result).toBe("1-0");
+  });
+
+  it("projects the time rule's Result: a draw when the side that did not run out has only its king (PV68)", async () => {
+    const game = await blackRanOut(LONE_KING);
+    await age(game.gameId, 3 * DAY);
+    await publishNow(game.gameId);
+    expect(JSON.parse((await loggedJson(game.gameId))!)).toMatchObject({ moves: LONE_KING, ending: "time", result: "1/2-1/2" });
+  });
+
+  it("projects the side that did not run out the winner for a Game the referee does not judge", async () => {
+    const game = await blackRanOut(LONE_KING);
+    await runInDurableObject(stub(game.gameId), (_i, state) => state.storage.sql.exec("UPDATE rules SET state = NULL"));
+    await age(game.gameId, 3 * DAY);
+    await publishNow(game.gameId);
     expect(JSON.parse((await loggedJson(game.gameId))!).result).toBe("1-0");
   });
 });

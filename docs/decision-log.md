@@ -805,3 +805,11 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   Measured in workerd (`test/rules/cpu.test.ts`, 2,799 appends of games.json): judging one append
   takes p50 0.04 ms, p99 0.18 ms, max 0.72 ms of CPU; rebuilding 150 Moves takes about 7 ms, inside
   Workers Free's 10 ms per request, and runs once per Game at most.
+- PV68 RULING (coordinator, 2026-12-08; AMENDS PV8 and PV36 for the Public Log; protocol v3.1): when
+  a Game closed by time sends its Public Log entry with no `timeResult` stored, a Relay that judges
+  the Game (PV67: a rules state at its latest entry) takes the entry's `result` from the rules
+  module's time rule: the side that did not run out wins, or a draw if that side has only its king.
+  A Game it does not judge keeps the old projection, the side that did not run out wins.
+  Why: the old projection published `1-0` for a Game the rules call a draw (Black out of time
+  against a lone king), and a Public Log entry is permanent. Found while migrating the tests to the
+  referee (relay#31).

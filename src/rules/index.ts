@@ -24,6 +24,8 @@ export interface RulesModule {
   start(): string;
   /** [entry] judged against [state], the state after the Game's entries so far. Throws on a state it cannot read. */
   judge(state: string, entry: Judged): Verdict;
+  /** The Result if the side to move in [state] runs out of time (the time rule). Throws on a state it cannot read. */
+  timeResult(state: string): string;
 }
 
 export const RULES = { chess } as const satisfies Record<string, RulesModule>;
