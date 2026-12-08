@@ -36,6 +36,26 @@ describe("waitingTimeControls on /v3/match", () => {
   });
 });
 
+describe("a Ticket matched before the Relay served v3", () => {
+  it("answers its Game's pin, not the v it was opened with", async () => {
+    // An older build pinned a pairing to the older Ticket's v and left the newer Ticket's own v.
+    const [older, newer] = [newToken(), newToken()];
+    const now = Date.now();
+    const gameId = env.GAME.newUniqueId().toString();
+    await runInDurableObject(matchmaker(), async (_i, state) => {
+      for (const [secret, v, side, at] of [[older, "2.0", "white", now - 2_000], [newer, "2.1", "black", now - 1_000]] as const) {
+        state.storage.sql.exec(
+          "INSERT INTO tickets (seat_hash, v, tc, created_at, expires_at, game_id, side, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          await sha256Hex(secret), v, JSON.stringify(tc(3)), at, at + 7 * 86_400_000, gameId, side, now - 1_000,
+        );
+      }
+    });
+    expect((await read3(newer)).json).toMatchObject({ status: "matched", v: "2.0", gameId });
+    expect((await read2(older)).json).toMatchObject({ status: "matched", v: "2.0", gameId });
+    expect((await events2(gameId, newer)).json.v).toBe("2.0");
+  });
+});
+
 describe("POST /v3/match/switch", () => {
   it("pairs with a 0.7.x phone waiting through /v2/, which reads its own Time Control and the default pin", async () => {
     const waiting = newToken();
