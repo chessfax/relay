@@ -1,8 +1,9 @@
 // What a request does once it is parsed, shared by the legacy handlers and the v3 routes: they differ in
 // where the ids come from and in the order of checks, never in what follows.
 
+import { errorWord, recordRefusal, type ClientWord, type RequestMajor } from "./analytics";
 import { gameStub, withSecrets } from "./http";
-import { ProtocolError, type CreateRequest, type Reply, type SyncItem } from "./protocol";
+import { ProtocolError, type CreateRequest, type ErrorBody, type Reply, type SyncItem } from "./protocol";
 import { displayInviteCode, newInviteCode, newToken, sha256Hex } from "./secrets";
 
 /** How many fresh Invite Codes to try before giving up on a collision (40-bit codes: never in practice). */
@@ -27,8 +28,11 @@ export async function createGame(env: Env, req: CreateRequest, major: number): P
   throw new Error("no free Invite Code after several attempts");
 }
 
-/** Reads each Game of a sync batch as request major [major]; one Game's error is its own result. */
-export async function sync(env: Env, items: SyncItem[], major: number): Promise<Response> {
+/**
+ * Reads each Game of a sync batch as request major [major]; one Game's error is its own result, counted
+ * as a refusal by its code and [client] alone.
+ */
+export async function sync(env: Env, items: SyncItem[], major: number, client: ClientWord): Promise<Response> {
   const results = await Promise.all(
     items.map(async ({ gameId, seatSecret, since }) => {
       let reply: Reply;
@@ -38,7 +42,9 @@ export async function sync(env: Env, items: SyncItem[], major: number): Promise<
         if (!(e instanceof ProtocolError)) throw e;
         reply = e.reply;
       }
-      return reply.status === 200 ? { gameId, ok: true, game: reply.body } : { gameId, ok: false, ...(reply.body as object) };
+      if (reply.status === 200) return { gameId, ok: true, game: reply.body };
+      recordRefusal(env, `v${major}` as RequestMajor, "sync", "game", errorWord((reply.body as ErrorBody).error.code), client);
+      return { gameId, ok: false, ...(reply.body as object) };
     }),
   );
   return Response.json({ results });

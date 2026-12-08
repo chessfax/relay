@@ -14,7 +14,7 @@
 // needs (asking the Heartbeat) comes before an operation's own reads, which then start over.
 
 import { DurableObject } from "cloudflare:workers";
-import { recordEvent, recordSeatMajor } from "./analytics";
+import { clientWord, recordEvent, recordRefusal, recordSeatMajor, type ClientWord, type RequestMajor } from "./analytics";
 import { MAJOR_HEADER, SEAT_HASH_HEADER } from "./forward";
 import { COMMONS, publicLogOf } from "./community";
 import { GAP_MS, type Grace } from "./heartbeat";
@@ -135,6 +135,9 @@ interface SocketAttachment {
   side: Side;
   /** When the Relay last heard from this socket (open or ping). */
   lastSeen: number;
+  /** The request major and client word of the upgrade, for the refusals the socket counts. */
+  major: RequestMajor;
+  client: ClientWord;
 }
 
 /**
@@ -926,7 +929,8 @@ export class CorrespondenceGame extends DurableObject<Env> {
     }
     const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
     this.ctx.acceptWebSocket(server, [side]);
-    server.serializeAttachment({ side, lastSeen: now } satisfies SocketAttachment);
+    const attachment: SocketAttachment = { side, lastSeen: now, major: `v${major}` as RequestMajor, client: clientWord(request.headers.get("User-Agent")) };
+    server.serializeAttachment(attachment);
     this.broadcastPresence();
     // A browser fails a socket whose server selects no subprotocol it offered ("The live socket (v3)").
     const headers: HeadersInit = major === 3 ? { "Sec-WebSocket-Protocol": "chessfax.v3" } : {};
@@ -941,11 +945,12 @@ export class CorrespondenceGame extends DurableObject<Env> {
     } catch {
       type = undefined;
     }
+    const attachment = ws.deserializeAttachment() as SocketAttachment;
     if (type !== "ping") {
       ws.send(JSON.stringify({ type: "error", code: "bad_request" }));
+      recordRefusal(this.env, attachment.major, "live", "frame", "bad_request", attachment.client);
       return;
     }
-    const attachment = ws.deserializeAttachment() as SocketAttachment;
     attachment.lastSeen = Date.now();
     ws.serializeAttachment(attachment);
     ws.send(JSON.stringify(this.presenceFor(attachment.side)));

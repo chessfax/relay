@@ -246,7 +246,10 @@ describe("analytics", () => {
     const spy = vi.spyOn(env.ANALYTICS!, "writeDataPoint");
     await post3("/sync", { games: [{ gameId: ID, seatSecret: newToken() }] });
     await post3("/match/cancel", {}, { secret: newToken() });
-    const requests = spy.mock.calls.map(([p]) => p!).filter((p) => p.blobs!.length === 3).map((p) => p.blobs);
-    expect(requests).toEqual([["v3", "sync", "2xx"], ["v3", "match_cancel", "4xx"]]);
+    const requests = spy.mock.calls.map(([p]) => p!).filter((p) => p.blobs!.length === 5 && p.indexes![0] === p.blobs![1]).map((p) => p.blobs);
+    expect(requests).toEqual([
+      ["v3", "sync", "2xx", "-", "other"],
+      ["v3", "match_cancel", "4xx", "ticket_not_found", "other"],
+    ]);
   });
 });

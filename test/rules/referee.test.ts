@@ -119,7 +119,10 @@ describe("the referee and a refused entry", () => {
     const spy = vi.spyOn(env.ANALYTICS!, "writeDataPoint");
     const game = await startGame("3.0");
     await send(game, { side: "white", seq: 1, ply: 1, kind: "move", uci: "e2e5", hash: "0".repeat(64) });
-    expect(spy.mock.calls.map(([p]) => p!.blobs).filter((b) => b!.length === 1)).toContainEqual(["referee_refused:illegal_move"]);
+    const blobs = spy.mock.calls.map(([p]) => p!.blobs!);
+    expect(blobs.filter((b) => b.length === 1)).toContainEqual(["referee_refused:illegal_move"]);
+    expect(blobs.filter((b) => b.length === 5).map((b) => b.slice(2, 4)), "its request's error word (PV64)").toContainEqual(["4xx", "illegal_move"]);
+    expect(JSON.stringify(blobs)).not.toContain(game.gameId);
     spy.mockRestore();
   });
 });

@@ -166,7 +166,7 @@ describe("POST /v3/match/switch", () => {
     const points = spy.mock.calls.map(([p]) => p!);
     const events = points.filter((p) => p.blobs!.length === 1).map((p) => p.blobs![0]);
     expect(events).toEqual(expect.arrayContaining(["match_paired", "match_switched"]));
-    expect(points.filter((p) => p.blobs!.length === 3).map((p) => [p.blobs![0], p.blobs![1]])).toEqual([["v3", "match_switch"]]);
+    expect(points.filter((p) => p.blobs!.length === 5 && p.indexes![0] === p.blobs![1]).map((p) => [p.blobs![0], p.blobs![1]])).toEqual([["v3", "match_switch"]]);
     spy.mockRestore();
   });
 

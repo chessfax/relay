@@ -2,6 +2,7 @@
 // request calls. The ids keep the formats, and the errors, that v2 gave them in the path.
 
 import { openLiveTicket, sealLiveTicket } from "../address-key";
+import { clientWord } from "../analytics";
 import { community, matchmakerOf, publicLogOf } from "../community";
 import { forwardLive } from "../forward";
 import { respond } from "../game";
@@ -92,7 +93,7 @@ export const V3: Record<NamesOf<3>, V3Route> = {
   sync: v3Route({
     body: true,
     parse: (o, d) => parseSync(o, d),
-    run: (c, items) => ops.sync(c.env, items, 3),
+    run: (c, items) => ops.sync(c.env, items, 3, clientWord(c.request.headers.get("User-Agent"))),
   }),
   events_append: v3Route({
     body: true,

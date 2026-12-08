@@ -1,16 +1,26 @@
 // v2 section 7: Analytics Engine. One data point per request and per event, never an identifier,
-// the daily Matchmaker summary, and a failed write that costs no request.
-import { createScheduledController, env, runInDurableObject } from "cloudflare:test";
+// the daily Matchmaker summary, and a failed write that costs no request. Error words and client
+// words (PV64).
+import { SELF, createScheduledController, env, runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { clientWord, errorWord } from "../../src/analytics";
 import worker from "../../src/index";
 import { PublicLog, utcDay } from "../../src/log";
 import { Matchmaker } from "../../src/matchmaker";
 import { clientKey } from "../../src/limits";
 import { newToken, sha256Hex } from "../../src/secrets";
-import { call, freshIp } from "../helpers";
-import { DAY, append2, create2, events2, matchmaker, play2, redeem2, resetMatchmaker, tc, utc } from "./helpers";
+import { ORIGIN, call, freshIp } from "../helpers";
+import { post3 } from "../v3/helpers";
+import { DAY, append2, create2, events2, matchmaker, play2, redeem2, resetMatchmaker, start2, tc, utc } from "./helpers";
 
 const record = () => vi.spyOn(env.ANALYTICS!, "writeDataPoint");
+type Spy = ReturnType<typeof record>;
+const points = (spy: Spy) => spy.mock.calls.map(([p]) => p!);
+const index = (p: AnalyticsEngineDataPoint) => p.indexes![0] as string;
+/** A request point is indexed by its route (blob2); a refusal point by "refusal"; an event by itself. */
+const requestPoints = (spy: Spy) => points(spy).filter((p) => p.blobs!.length === 5 && index(p) === p.blobs![1]);
+const refusalPoints = (spy: Spy) => points(spy).filter((p) => index(p) === "refusal");
+const eventPoints = (spy: Spy) => points(spy).filter((p) => p.blobs!.length === 1 && index(p) === p.blobs![0] && index(p) !== "seat_major");
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -23,18 +33,15 @@ describe("request data points", () => {
     await call("GET", "/v2/log");
     await call("GET", "/v2/match", { secret: newToken() });
     await call("POST", "/v1/games", { ip: freshIp(), body: { v: "1.0", side: "white", daysPerMove: 3 } });
-    const requests = spy.mock.calls.map(([p]) => p!).filter((p) => p.blobs!.length === 3);
-    expect(requests).toEqual([
-      { blobs: ["-", "health", "2xx"], doubles: [1], indexes: ["health"] },
-      { blobs: ["v1", "unknown", "4xx"], doubles: [1], indexes: ["unknown"] },
-      { blobs: ["-", "unknown", "4xx"], doubles: [1], indexes: ["unknown"] },
-      { blobs: ["v2", "log_index", "2xx"], doubles: [1], indexes: ["log_index"] },
-      { blobs: ["v2", "match_read", "4xx"], doubles: [1], indexes: ["match_read"] },
-      { blobs: ["v1", "games_create", "2xx"], doubles: [1], indexes: ["games_create"] },
+    expect(requestPoints(spy)).toEqual([
+      { blobs: ["-", "health", "2xx", "-", "other"], doubles: [1], indexes: ["health"] },
+      { blobs: ["v1", "unknown", "4xx", "not_found", "other"], doubles: [1], indexes: ["unknown"] },
+      { blobs: ["-", "unknown", "4xx", "method_not_allowed", "other"], doubles: [1], indexes: ["unknown"] },
+      { blobs: ["v2", "log_index", "2xx", "-", "other"], doubles: [1], indexes: ["log_index"] },
+      { blobs: ["v2", "match_read", "4xx", "ticket_not_found", "other"], doubles: [1], indexes: ["match_read"] },
+      { blobs: ["v1", "games_create", "2xx", "-", "other"], doubles: [1], indexes: ["games_create"] },
     ]);
-    expect(spy.mock.calls.map(([p]) => p!).filter((p) => p.blobs!.length === 1)).toEqual([
-      { blobs: ["game_created"], doubles: [1], indexes: ["game_created"] },
-    ]);
+    expect(eventPoints(spy)).toEqual([{ blobs: ["game_created"], doubles: [1], indexes: ["game_created"] }]);
   });
 
   it("never carry an address, a Seat, a Game, an invite, a Ticket or a contact", async () => {
@@ -71,7 +78,7 @@ describe("request data points", () => {
     const written = spy.mock.calls.map(([p]) => JSON.stringify(p));
     expect(written.length).toBeGreaterThan(10);
     for (const point of written) for (const id of forbidden) expect(point).not.toContain(id);
-    const events = spy.mock.calls.map(([p]) => p!).filter((p) => p.blobs!.length === 1).map((p) => p.blobs![0]);
+    const events = eventPoints(spy).map((p) => p.blobs![0]);
     expect(events).toEqual(["game_created", "invite_redeemed", "game_ended:resignation", "match_waiting", "match_paired", "game_created", "game_created"]);
   });
 
@@ -82,6 +89,153 @@ describe("request data points", () => {
     await redeem2(created.inviteCode, secret);
     await play2({ gameId: created.gameId, white: created.seatSecret, black: secret }, ["f2f3", "e7e5", "g2g4", "d8h4"], { end: true, result: "0-1" });
     expect(spy.mock.calls.map(([p]) => p!.blobs![0])).toContain("game_ended:final-move");
+  });
+});
+
+describe("error words (PV64)", () => {
+  const fakeAssets = (response: () => Response) => ({ fetch: async () => response() }) as unknown as Fetcher;
+  const pageWords = async (response: () => Response) => {
+    const spy = record();
+    spy.mockClear();
+    await worker.fetch(new Request(`${ORIGIN}/page.js`), { ...env, ASSETS: fakeAssets(response) } as Env);
+    return requestPoints(spy).map((p) => p.blobs!.slice(2, 4));
+  };
+
+  it("are the code of a refused request, from the protocol's list, in v2 and v3", async () => {
+    const spy = record();
+    await call("POST", "/v2/games", { ip: freshIp(), body: { v: "2.0", side: "white", timeControl: { kind: "live" } } });
+    await call("GET", `/v2/games/${"0".repeat(64)}/events`, { secret: newToken() });
+    await post3("/live/ticket", { gameId: "ab".repeat(32) }, { secret: newToken() });
+    await post3("/match", { timeControl: { kind: "live" }, seatSecret: newToken() });
+    expect(requestPoints(spy).map((p) => p.blobs!.slice(0, 4))).toEqual([
+      ["v2", "games_create", "4xx", "unsupported_time_control"],
+      ["v2", "events_read", "4xx", "game_not_found"],
+      ["v3", "live_ticket", "4xx", "game_not_found"],
+      ["v3", "match_open", "4xx", "unsupported_time_control"],
+    ]);
+  });
+
+  it("are other for a code outside the list, a body that isn't JSON, or one that doesn't parse", async () => {
+    const json = (body: string) => () => new Response(body, { status: 400, headers: { "Content-Type": "application/json" } });
+    expect(await pageWords(json(JSON.stringify({ error: { code: "made_up", message: "x" } })))).toEqual([["4xx", "other"]]);
+    expect(await pageWords(json(JSON.stringify({ error: { code: "<script>" } })))).toEqual([["4xx", "other"]]);
+    expect(await pageWords(json("{"))).toEqual([["4xx", "other"]]);
+    expect(await pageWords(() => new Response("Forbidden", { status: 403, headers: { "Content-Type": "text/plain" } }))).toEqual([["4xx", "other"]]);
+  });
+
+  it("keep the referee's refusal codes and the Contacts codes, which arrived after them", () => {
+    for (const code of ["illegal_move", "wrong_result", "wrong_hash", "contact_already_offered"]) expect(errorWord(code)).toBe(code);
+  });
+
+  it("are - for a request that isn't refused", async () => {
+    expect(await pageWords(() => new Response("ok", { headers: { "Content-Type": "text/plain" } }))).toEqual([["2xx", "-"]]);
+  });
+
+  it("are other for a request that fails inside the Relay", async () => {
+    const spy = record();
+    vi.spyOn(env.PUBLIC_LOG, "getByName").mockImplementation(() => {
+      throw new Error("the Public Log is down");
+    });
+    await expect(worker.fetch(new Request(`${ORIGIN}/v2/log`), env)).rejects.toThrow();
+    expect(requestPoints(spy)).toEqual([{ blobs: ["v2", "log_index", "5xx", "other", "other"], doubles: [1], indexes: ["log_index"] }]);
+  });
+});
+
+describe("refusal points (PV64)", () => {
+  it("count each Game a v2 or v3 sync answers ok:false, by its code and client word only", async () => {
+    const game = await start2();
+    const missing = "0".repeat(64);
+    const stranger = newToken();
+    const spy = record();
+    for (const [path, v] of [["/v2/sync", "2.0"], ["/v3/sync", "3.0"]] as const) {
+      const res = await call("POST", path, {
+        headers: { "User-Agent": "Chess/0.7.5 okhttp/5.3.2" },
+        body: { v, games: [{ gameId: game.gameId, seatSecret: game.white, since: 0 }, { gameId: missing, seatSecret: stranger, since: 0 }] },
+      });
+      expect(res.status, JSON.stringify(res.json)).toBe(200);
+      expect(res.json.results.map((r: { ok: boolean }) => r.ok)).toEqual([true, false]);
+    }
+    expect(refusalPoints(spy)).toEqual([
+      { blobs: ["v2", "sync", "game", "game_not_found", "chess-0.7.5"], doubles: [1], indexes: ["refusal"] },
+      { blobs: ["v3", "sync", "game", "game_not_found", "chess-0.7.5"], doubles: [1], indexes: ["refusal"] },
+    ]);
+    expect(requestPoints(spy).map((p) => p.blobs)).toEqual([
+      ["v2", "sync", "2xx", "-", "chess-0.7.5"],
+      ["v3", "sync", "2xx", "-", "chess-0.7.5"],
+    ]);
+    for (const point of points(spy).map((p) => JSON.stringify(p))) {
+      for (const id of [game.gameId, missing, game.white, stranger]) expect(point).not.toContain(id);
+    }
+  });
+
+  const frameRefusal = async (res: Response, spy: Spy) => {
+    expect(res.status).toBe(101);
+    const ws = res.webSocket!;
+    const refused = new Promise<void>((done) =>
+      ws.addEventListener("message", (event) => {
+        if (JSON.parse(event.data as string).type === "error") done();
+      }),
+    );
+    ws.accept();
+    ws.send("hello");
+    await refused;
+    ws.close(1000, "done");
+    return refusalPoints(spy);
+  };
+
+  it("count a v2 live socket's error frame, with the upgrade's major and client word", async () => {
+    const game = await start2();
+    const spy = record();
+    const res = await SELF.fetch(`${ORIGIN}/v2/games/${game.gameId}/live`, {
+      headers: { Upgrade: "websocket", Authorization: `Bearer ${game.white}`, "User-Agent": "okhttp/5.3.2" },
+    });
+    expect(await frameRefusal(res, spy)).toEqual([{ blobs: ["v2", "live", "frame", "bad_request", "chess-unversioned"], doubles: [1], indexes: ["refusal"] }]);
+  });
+
+  it("count a v3 live socket's error frame", async () => {
+    const game = await start2();
+    const ticket = await post3("/live/ticket", { gameId: game.gameId }, { secret: game.white });
+    expect(ticket.status).toBe(200);
+    const spy = record();
+    const res = await SELF.fetch(`${ORIGIN}/v3/live`, {
+      headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": `chessfax.v3, ticket.${ticket.json.ticket}`, "User-Agent": "Chess/0.8.1" },
+    });
+    expect(await frameRefusal(res, spy)).toEqual([{ blobs: ["v3", "live", "frame", "bad_request", "chess-0.8.1"], doubles: [1], indexes: ["refusal"] }]);
+  });
+});
+
+describe("client words (PV64)", () => {
+  it.each([
+    ["Chess/0.7.5", "chess-0.7.5"],
+    ["Chess/0.7.5 okhttp/5.3.2", "chess-0.7.5"],
+    ["Chess/0.7.5 <script>alert(1)</script>", "chess-0.7.5"],
+    ["Chess/12.0.103", "chess-12.0.103"],
+    ["Chess/007.0.0", "chess-7.0.0"],
+    ["okhttp/5.3.2", "chess-unversioned"],
+    ["Chess/1.2.3.4", "other"],
+    ["Chess/9999.0.0", "other"],
+    ["Chess/0.7.5-evil", "other"],
+    ["Chess/0.7.5\nX-Injected: 1", "other"],
+    ["Chess/0.7.5\r\nX-Injected: 1", "other"],
+    ["chess/0.7.5", "other"],
+    ["Chess/0.7", "other"],
+    [" Chess/0.7.5", "other"],
+    ["Mozilla/5.0 (Chess/0.7.5)", "other"],
+    [`Chess/0.7.5 ${"x".repeat(300)}`, "other"],
+    ["x".repeat(300), "other"],
+    ["", "other"],
+    [null, "other"],
+  ])("%j is %s", (userAgent, word) => {
+    expect(clientWord(userAgent)).toBe(word);
+  });
+
+  it("are written with each request from its User-Agent", async () => {
+    const spy = record();
+    await call("GET", "/health", { headers: { "User-Agent": "Chess/0.8.0 okhttp/5.3.2" } });
+    await call("GET", "/health", { headers: { "User-Agent": "okhttp/5.3.2" } });
+    await call("GET", "/health", { headers: { "User-Agent": "Mozilla/5.0" } });
+    await call("GET", "/v3/log", { headers: { "User-Agent": "Chess/0.8.0" } });
+    expect(requestPoints(spy).map((p) => p.blobs![4])).toEqual(["chess-0.8.0", "chess-unversioned", "other", "chess-0.8.0"]);
   });
 });
 

@@ -860,3 +860,20 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   Why: the vectors cover only the Positions someone wrote down, and a bug anywhere else makes the
   referee refuse an honest Move; one MIT file lets any client writer run the same rules, and lets
   every rules book test itself against it on fresh Games.
+
+## Error words and client words in the counts (owner, 2026-12-08)
+- PV64 RULING (owner, 2026-12-08): a request point gains two blobs after its status class, never
+  before it, so the counts written since launch in the dataset `chessfax` keep their columns: blob4,
+  the error word (the `error.code` of a refused request's JSON body when the protocol lists that
+  code, `other` for any other code, a body that is not JSON or a failure inside the Relay, `-` below
+  400), and blob5, the client word (`chess-<x.y.z>` when `User-Agent` starts with `Chess/` and three
+  numbers of up to three digits each, followed by a space or nothing; `chess-unversioned` when it
+  starts with `okhttp/`, the Tool's own User-Agent until it names its version (0.7.6 and earlier); `other` for anything else, none, or more
+  than 256 characters). A refusal point (index `refusal`) counts what a request's status cannot
+  show, a sync answer's `ok:false` Game (`game`) and a live socket's error frame (`frame`), in the
+  same columns. Both words come from closed sets in src/analytics.ts: never an error message, a Game,
+  a Seat, an address or a client's own text. This keeps docs/privacy.md's "count totals" clause ("A
+  total never includes an IP address, a Game or a side") true unchanged, and C6, H8 and PV26 stand:
+  these are totals in Analytics Engine, not request logs, and Workers Logs and observability stay
+  off. Why: launch counts showed 4xx but could not tell one error from another, or an old Tool from
+  a new one.
