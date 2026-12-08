@@ -9,7 +9,7 @@
 // any failure, on a file manifest.json does not vouch for, or on skips other than those in SKIPS.
 //
 // chess.js keeps no fullmove number, so a canonical FEN is compared on its first five fields. The FEN
-// reader, the canonical FEN writer and the digest live here, not in chess.js.
+// reader lives here, not in chess.js.
 
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -18,7 +18,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const CHESS = resolve(process.argv[2] ?? join(ROOT, "public", "chess.js"));
-const { replay, legalMoves, playMove, kind, squareName, squareOf } = await import(pathToFileURL(CHESS).href);
+const { replay, legalMoves, playMove, positionKey, timeResult, squareName, squareOf } = await import(pathToFileURL(CHESS).href);
 const VECTORS = join(ROOT, "protocol", "vectors");
 
 const FORMAT = 2;
@@ -31,10 +31,9 @@ const REQUIRED = {
 };
 
 // What chess.js cannot compute, by file and reason, and how many vector values each covers. The page
-// replays Moves only: it has no time rule, no resignation or draw offer, and reads no FEN. Any other
+// replays Moves only: it has no resignation or draw offer, and reads no FEN. Any other
 // skip, or another count, fails the run.
 const SKIPS = {
-  "results.json": { "the time rule (sideToMoveRunsOut)": 13 },
   "games.json": { "a Result given by a Game Event other than a Move": 9 },
   "refusals.json": {
     "a refused Game Event other than a Move, or after one": 18,
@@ -111,25 +110,8 @@ function readFen(fen) {
   };
 }
 
-/** The canonical FEN's first five fields: en passant only when chess.js has a legal pawn capture onto it. */
-function canonicalFen(pos) {
-  const rows = [];
-  for (let rank = 7; rank >= 0; rank--) {
-    let row = "";
-    let empty = 0;
-    for (let file = 0; file < 8; file++) {
-      const piece = pos.board[rank * 8 + file];
-      if (!piece) empty++;
-      else {
-        row += (empty || "") + piece;
-        empty = 0;
-      }
-    }
-    rows.push(row + (empty || ""));
-  }
-  const ep = pos.ep >= 0 && legalMoves(pos).some((m) => m.to === pos.ep && kind(pos.board[m.from]) === "P") ? squareName(pos.ep) : "-";
-  return [rows.join("/"), pos.white ? "w" : "b", pos.castling || "-", ep, pos.halfmove].join(" ");
-}
+/** The canonical FEN's first five fields: chess.js keeps no fullmove number. */
+const canonicalFen = (pos) => `${positionKey(pos)} ${pos.halfmove}`;
 
 const firstFields = (fen, n) => fen.split(" ").slice(0, n).join(" ");
 const digest = (fen) => createHash("sha256").update(firstFields(fen, 4), "utf8").digest("hex");
@@ -179,7 +161,10 @@ for (const c of await vectors("moves.json")) {
 for (const c of await vectors("results.json")) {
   const pos = readFen(c.fen);
   check("results.json", c.name, `fen ${c.fen}`, "Result", c.result, result(replay([], pos).end, pos));
-  if ("sideToMoveRunsOut" in c) skip("results.json", "the time rule (sideToMoveRunsOut)");
+  if ("sideToMoveRunsOut" in c) {
+    const got = timeResult(pos);
+    check("results.json", c.name, `fen ${c.fen}`, "Result on time", c.sideToMoveRunsOut, { result: got, reason: got === "1/2-1/2" ? "insufficientMaterial" : "time" });
+  }
 }
 
 for (const c of await vectors("games.json")) {

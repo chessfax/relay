@@ -12,17 +12,30 @@ beforeEach(async () => {
   await publicLog().open(Date.now());
 });
 
-/** A 1-day Game where White played e2e4 and Black ran out of time; closed by a read. */
-async function blackRanOut(): Promise<Game2> {
+/** A Game in which Black takes every White piece but the king, then has to move. */
+const LONE_KING = [
+  "d2d4", "c7c5", "b2b4", "c5d4", "c2c3", "d4c3", "d1d7", "e8d7", "b1d2", "c3d2", "c1d2", "d7c7", "h2h3", "c8h3", "d2h6",
+  "h3g2", "a1d1", "d8d1", "e1d1", "g8h6", "e2e4", "g2h1", "g1f3", "h1f3", "f1e2", "f3e2", "d1e1", "f7f5", "f2f3", "e2f3",
+  "e4f5", "h6f5", "b4b5", "g7g5", "b5b6", "c7b6", "e1f1", "f5d6", "f1g1", "a7a6", "g1h2", "a6a5", "h2g3", "b6c6", "g3f2",
+  "d6f5", "a2a4", "c6d6", "f2g1", "g5g4", "g1f1", "b8c6", "f1e1", "c6b8", "e1d2", "d6c5", "d2d3", "f5d4", "d3e3", "f3d5",
+  "e3f2", "d5h1", "f2g1", "d4f3", "g1f1", "f3h4", "f1e2", "h4g6", "e2f2", "b8d7", "f2g1", "d7b6", "g1f2", "b6a4", "f2g3",
+];
+
+/**
+ * A 1-day Game where White played [moves] and Black ran out of time; closed by a read. After the
+ * default 1.e4 the Result is White's win; after LONE_KING, where White has only the king, a draw.
+ */
+async function blackRanOut(moves = ["e2e4"]): Promise<Game2> {
   const game = await start2(1);
-  await play2(game, ["e2e4"]);
+  await play2(game, moves);
   await age(game.gameId, DAY + MINUTE);
   const read = await events2(game.gameId, game.white);
   expect(read.json.ended).toEqual({ reason: "time", side: "black" });
   return game;
 }
 
-const timeResult = (seq: number, result: string) => ({ seq, ply: 1, kind: "timeResult", result });
+const timeResult = (seq: number, result: string, ply = 1) => ({ seq, ply, kind: "timeResult", result });
+const LAST = LONE_KING.length;
 
 const loggedJson = async (gameId: string): Promise<string | null> => {
   const game = await sha256Hex(gameId);
@@ -33,16 +46,17 @@ const loggedJson = async (gameId: string): Promise<string | null> => {
 
 describe("timeResult", () => {
   it("is accepted after a close by time from either Seat, and sets ended.result", async () => {
-    for (const [seat, result] of [["white", "1-0"], ["black", "1/2-1/2"]] as const) {
-      const game = await blackRanOut();
-      const res = await append2(game.gameId, game[seat], timeResult(2, result));
+    for (const [seat, result, moves] of [["white", "1-0", ["e2e4"]], ["black", "1/2-1/2", LONE_KING]] as const) {
+      const game = await blackRanOut([...moves]);
+      const [seq, ply] = [moves.length + 1, moves.length];
+      const res = await append2(game.gameId, game[seat], timeResult(seq, result, ply));
       expect(res.status, seat).toBe(201);
-      expect(res.json.entry).toMatchObject({ seq: 2, ply: 1, side: seat, kind: "timeResult", result });
+      expect(res.json.entry).toMatchObject({ seq, ply, side: seat, kind: "timeResult", result });
       for (const reader of [game.white, game.black]) {
         const read = await events2(game.gameId, reader);
-        expect(read.json).toMatchObject({ status: "closed", latestSeq: 2, latestPly: 1, deadline: null, ended: { reason: "time", side: "black", result } });
+        expect(read.json).toMatchObject({ status: "closed", latestSeq: seq, latestPly: ply, deadline: null, ended: { reason: "time", side: "black", result } });
         expect(Object.keys(read.json.ended)).toEqual(["reason", "side", "result"]);
-        expect(read.json.entries[1]).toMatchObject({ kind: "timeResult", result });
+        expect(read.json.entries[seq - 1]).toMatchObject({ kind: "timeResult", result });
       }
     }
   });
@@ -139,16 +153,16 @@ describe("timeResult", () => {
 
 describe("the Public Log after a close by time", () => {
   it("takes the entry as soon as a timeResult is stored, with the reported draw", async () => {
-    const game = await blackRanOut();
+    const game = await blackRanOut(LONE_KING);
     await runDurableObjectAlarm(stub(game.gameId));
     expect(await loggedJson(game.gameId)).toBeNull();
-    expect((await append2(game.gameId, game.black, timeResult(2, "1/2-1/2"))).status).toBe(201);
+    expect((await append2(game.gameId, game.black, timeResult(LAST + 1, "1/2-1/2", LAST))).status).toBe(201);
     await publishNow(game.gameId);
     expect(JSON.parse((await loggedJson(game.gameId))!)).toEqual({
       game: await sha256Hex(game.gameId),
       timeControl: { kind: "correspondence", days: 1 },
-      moves: ["e2e4"],
-      days: [1],
+      moves: LONE_KING,
+      days: LONE_KING.map(() => 1),
       endDay: 2,
       ending: "time",
       result: "1/2-1/2",
@@ -156,7 +170,7 @@ describe("the Public Log after a close by time", () => {
   });
 
   it("with no timeResult, takes the projected Result 3 days after the close, not before", async () => {
-    const game = await blackRanOut();
+    const game = await blackRanOut(LONE_KING);
     const { endedAt } = await meta(game.gameId);
     const alarmOf = () => runInDurableObject(stub(game.gameId), (_i, state) => state.storage.getAlarm());
     expect(await alarmOf()).toBe(endedAt + 3 * DAY);
@@ -167,8 +181,8 @@ describe("the Public Log after a close by time", () => {
     expect((await meta(game.gameId)).published).toBe(false);
     await age(game.gameId, MINUTE);
     await publishNow(game.gameId);
-    expect(JSON.parse((await loggedJson(game.gameId))!)).toMatchObject({ moves: ["e2e4"], endDay: 2, ending: "time", result: "1-0" });
-    const late = await append2(game.gameId, game.black, timeResult(2, "1/2-1/2"));
+    expect(JSON.parse((await loggedJson(game.gameId))!)).toMatchObject({ moves: LONE_KING, endDay: 2, ending: "time", result: "1-0" });
+    const late = await append2(game.gameId, game.black, timeResult(LAST + 1, "1/2-1/2", LAST));
     expect(late.status).toBe(201);
     await runDurableObjectAlarm(stub(game.gameId));
     expect(JSON.parse((await loggedJson(game.gameId))!).result).toBe("1-0");

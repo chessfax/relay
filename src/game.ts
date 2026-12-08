@@ -5,6 +5,10 @@
 // invite can't both win. Secrets arrive already hashed (the Worker hashes them), and live() is
 // synchronous, so no await splits a check from its write (a test in invite.test.ts holds this).
 //
+// Every append is judged by the rules module of the Game's kind (src/rules/, ADR 0002 as amended):
+// its state after the latest entry is stored in the `rules` table, in the same transaction as the
+// entry, so judging costs one entry, not a replay. The module and the hash are synchronous.
+//
 // A v2 Game (one with a timeControl) also decides time: once the side to move's Deadline has
 // passed, the next request or the alarm closes the log with `ended`. The one await that decision
 // needs (asking the Heartbeat) comes before an operation's own reads, which then start over.
@@ -43,6 +47,7 @@ import {
   type Side,
   type TimeControl,
 } from "./protocol";
+import { DEFAULT_KIND, RULES, isGameKind, type Judged } from "./rules";
 import { SeatLedger } from "./seat-ledger";
 import { sha256Hex } from "./secrets";
 
@@ -114,6 +119,22 @@ interface SocketAttachment {
   lastSeen: number;
 }
 
+/**
+ * The most Moves the referee replays in one append to build the state of a Game that has none (one
+ * created before the referee) or a stale one (left behind by a rollback to a Relay without it).
+ */
+const REBUILD_MAX_PLY = 150;
+/** The seq of a rules row the next append must rebuild (no entry has it). */
+const STALE_SEQ = -1;
+
+/** The `rules` row: the Game's kind, the seq its state follows, and the state; null when not judged. */
+interface RulesRow {
+  kind: string;
+  seq: number;
+  state: string | null;
+  [key: string]: SqlStorageValue;
+}
+
 /** Closes a socket because another socket of the same Seat replaced it. */
 const CLOSE_REPLACED = 4001;
 /** Closes a socket because its Game was deleted. */
@@ -164,6 +185,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
   private async wipe(): Promise<void> {
     this.ctx.storage.transactionSync(() => {
       this.sql.exec("DROP TABLE IF EXISTS entries");
+      this.sql.exec("DROP TABLE IF EXISTS rules");
       this.sql.exec("DROP TABLE IF EXISTS meta");
     });
     for (const ws of this.ctx.getWebSockets()) {
@@ -207,8 +229,67 @@ export class CorrespondenceGame extends DurableObject<Env> {
         contact TEXT,
         contact_forgotten INTEGER
       )`);
+      this.writeRules({ kind: DEFAULT_KIND, seq: 0, state: RULES[DEFAULT_KIND].start() });
       this.writeMeta(meta);
     });
+  }
+
+  private writeRules(row: RulesRow): void {
+    this.sql.exec("CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY CHECK (id = 1), kind TEXT NOT NULL, seq INTEGER NOT NULL, state TEXT)");
+    this.sql.exec("INSERT OR REPLACE INTO rules (id, kind, seq, state) VALUES (1, ?, ?, ?)", row.kind, row.seq, row.state);
+  }
+
+  private readRules(): RulesRow | null {
+    const table = this.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rules'").toArray().length > 0;
+    return table ? (this.sql.exec<RulesRow>("SELECT kind, seq, state FROM rules WHERE id = 1").toArray()[0] ?? null) : null;
+  }
+
+  /**
+   * The referee (protocol.md "v3.1"): [e] judged by the rules module of the Game's kind. A refusal, or
+   * the `rules` row to store with the entry. Only a row at the Game's latest seq is trusted: its state,
+   * or null for a Game marked not judged. Any other (no row: a Game from before the referee; a stale
+   * one: after a rollback, or after the module failed) is rebuilt from the stored entries when the Game
+   * has at most REBUILD_MAX_PLY Moves; otherwise, or when the stored entries themselves are refused,
+   * the Game is marked not judged and keeps 3.0's checks. A state rebuilt for an entry that is then
+   * refused is kept, so a retry does not replay the Game again. A module that throws is not allowed to
+   * refuse: the entry gets 3.0's checks, and the row is left stale so the next append rebuilds.
+   */
+  private judge(meta: Meta, side: Side, e: Append): { refused: Reply } | { row: RulesRow } {
+    const stored = this.readRules();
+    const kind = stored?.kind ?? DEFAULT_KIND;
+    try {
+      if (!isGameKind(kind)) throw new Error(`no rules module for ${kind}`);
+      const module = RULES[kind];
+      const current = stored !== null && stored.seq === meta.latestSeq;
+      let state = current ? stored.state : this.rebuild(meta, module);
+      if (state === null) {
+        if (!current) recordEvent(this.env, "referee_unjudged");
+        return { row: { kind, seq: e.seq, state: null } };
+      }
+      const verdict = module.judge(state, judgedOf(e, side));
+      if (!verdict.ok) {
+        if (!current) this.writeRules({ kind, seq: meta.latestSeq, state });
+        recordEvent(this.env, `referee_refused:${verdict.code}`);
+        return { refused: fail(verdict.code, REFUSALS[verdict.code], verdict.extra) };
+      }
+      state = verdict.state;
+      return { row: { kind, seq: e.seq, state } };
+    } catch {
+      recordEvent(this.env, "referee_failed");
+      return { row: { kind, seq: STALE_SEQ, state: null } };
+    }
+  }
+
+  /** The state after the Game's stored entries, or null when it has too many Moves or the rules refuse one. */
+  private rebuild(meta: Meta, module: (typeof RULES)[keyof typeof RULES]): string | null {
+    if (meta.latestPly > REBUILD_MAX_PLY) return null;
+    let state = module.start();
+    for (const row of this.sql.exec<EntryRow>("SELECT * FROM entries ORDER BY seq")) {
+      const verdict = module.judge(state, judgedOf(this.toEntry(meta, row), row.side));
+      if (!verdict.ok) return null;
+      state = verdict.state;
+    }
+    return state;
   }
 
   private newMeta(v: string, daysPerMove: number, timeControl: TimeControl | undefined, creatorSide: Side, now: number): Meta {
@@ -465,6 +546,8 @@ export class CorrespondenceGame extends DurableObject<Env> {
 
     const refusal = this.refusal(meta, side, e, now);
     if (refusal) return refusal;
+    const judged = this.judge(meta, side, e);
+    if ("refused" in judged) return judged.refused;
 
     const entry: Entry = { ...e, gameId: meta.gameId, side, serverTime: now };
     meta.latestSeq = e.seq;
@@ -523,6 +606,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
           entry.serverTime,
         );
       }
+      this.writeRules(judged.row);
       this.writeMeta(meta);
     });
     await this.arm(meta);
@@ -871,6 +955,21 @@ export function alarmAt(
   return at;
 }
 
+
+const REFUSALS = {
+  illegal_move: "This Move is not legal in the Game's Position",
+  wrong_result: "The Result this entry states is not the one the rules give",
+  wrong_hash: "This hash is not the digest of the Game's Position",
+} as const;
+
+/** What the rules module sees of an entry. */
+function judgedOf(e: Pick<Entry, "kind" | "uci" | "end" | "result" | "hash">, side: Side): Judged {
+  const judged: Judged = { kind: e.kind, side, hash: e.hash };
+  if (e.uci !== undefined) judged.uci = e.uci;
+  if (e.end !== undefined) judged.end = e.end;
+  if (e.result !== undefined) judged.result = e.result;
+  return judged;
+}
 
 function sameEvent(stored: Entry, e: Append, side: Side): boolean {
   return (

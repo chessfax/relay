@@ -6,7 +6,7 @@ import vectorsText from "../../protocol/vectors/requests-v3.json?raw";
 import logEntryText from "../../protocol/vectors/log-entry.json?raw";
 import type { LogEntry } from "../../src/log";
 import { newToken } from "../../src/secrets";
-import { ORIGIN, digest, freshIp, freshV6 } from "../helpers";
+import { ORIGIN, freshIp, freshV6, trueHash } from "../helpers";
 import { publicLog, resetLog, tc, utc } from "../v2/helpers";
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -237,7 +237,7 @@ export async function makeGame(
 
 /** Appends through the path of the Game's pin when it is served, else through /v3/events. */
 export async function appendTo(served: readonly number[], game: VGame, secret: string, e: JsonObject): Promise<void> {
-  const entry = { v: game.pin, hash: digest(e.seq as number), ...e };
+  const entry = { v: game.pin, hash: await trueHash(game.gameId, e as { seq: number; kind: string; uci?: string }), ...e };
   const major = majorOf(game.pin);
   const res =
     major < 3 && served.includes(major)
@@ -246,7 +246,8 @@ export async function appendTo(served: readonly number[], game: VGame, secret: s
   await expectOk(res, 201, `append ${JSON.stringify(e)}`);
 }
 
-const UCIS = ["e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "g8f6", "b1c3", "f8c5", "d2d3", "d7d6"];
+/** Black mates at ply 8, the Position of the rematchOffer example's hash; the Move examples follow f2f3. */
+const UCIS = ["f2f3", "e7e5", "a2a3", "b8c6", "a3a4", "c6b4", "g2g4", "d8h4"];
 
 /**
  * Brings a started Game to the state [append] needs. A Move with seq s and ply p needs latestSeq s-1

@@ -1,11 +1,12 @@
-// The wire protocol (protocol/protocol.md): constants, shapes, validation and errors. No chess here.
+// The wire protocol (protocol/protocol.md): constants, shapes, validation and errors. No chess here:
+// the referee's rules are in src/rules/.
 // Major 1 is frozen for the phones that speak it; major 2 adds typed Time Controls, losing on time,
 // the Public Log, matchmaking and contacts. Major 3 changes only how requests are shaped (src/majors.ts).
 
 import { PINS, type Dialect } from "./majors";
 
 /** The highest version the Relay speaks. */
-export const PROTOCOL = "3.0";
+export const PROTOCOL = "3.1";
 
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 86_400_000;
@@ -154,7 +155,10 @@ export type ErrorCode =
   | "ticket_matched"
   | "no_ticket_waiting"
   | "matchmaker_full"
-  | "bad_live_ticket";
+  | "bad_live_ticket"
+  | "illegal_move"
+  | "wrong_result"
+  | "wrong_hash";
 
 const STATUS: Record<ErrorCode, number> = {
   bad_request: 400,
@@ -190,6 +194,9 @@ const STATUS: Record<ErrorCode, number> = {
   no_ticket_waiting: 409,
   matchmaker_full: 429,
   bad_live_ticket: 401,
+  illegal_move: 422,
+  wrong_result: 422,
+  wrong_hash: 422,
 };
 
 /** An HTTP status and a JSON body: what every Relay operation returns, over RPC or HTTP. */

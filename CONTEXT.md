@@ -73,9 +73,18 @@ _Avoid_: friend request, challenge
 
 **Relay**:
 The server that keeps each Correspondence Game's Game Events in order and passes them between the
-two phones. It knows nothing about chess: each phone checks every Game Event itself. It decides when
-a Deadline has passed, never a Result (ADR 0006).
+two phones. It holds no chess of its own: each phone checks every Game Event itself, and since
+protocol 3.1 its Referee checks them too. It decides when a Deadline has passed, never a Result (ADR
+0006).
 _Avoid_: server (alone), backend, lobby
+
+**Referee**:
+The Relay's check of every entry appended to a Game, before it stores it (protocol 3.1, PV67): it
+calls the rules module of the Game's kind (`src/rules/`; for chess, the page's `public/chess.js`) and
+refuses an illegal Move, a Result the rules don't give or a wrong digest with a 422. A refused entry
+is not stored and the Game goes on. A Game it cannot judge (too long to rebuild, or a module that
+fails) keeps 3.0's checks.
+_Avoid_: validator, judge, arbiter
 
 **ChessFax**:
 The service's name: the Relay as people see it, at https://chessfax.com, with the Public Log on its

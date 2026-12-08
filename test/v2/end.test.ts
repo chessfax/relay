@@ -4,6 +4,10 @@ import { append2, events2, play2, start2 } from "./helpers";
 
 // Fool's mate: Black mates on ply 4.
 const FOOLS_MATE = ["f2f3", "e7e5", "g2g4", "d8h4"];
+// Scholar's mate: White mates on ply 7.
+const SCHOLARS_MATE = ["e2e4", "e7e5", "f1c4", "b8c6", "d1h5", "g8f6", "h5f7"];
+// The Position after 1.e4 occurs a third time on ply 9, White's: a draw by repetition.
+const REPETITION = ["e2e4", "g8f6", "g1f3", "f6g8", "f3g1", "g8f6", "g1f3", "f6g8", "f3g1"];
 
 describe("a Move with end", () => {
   it("must carry the mover's win or a draw", async () => {
@@ -25,11 +29,13 @@ describe("a Move with end", () => {
 
   it("may be a draw from either side, and White's win from White", async () => {
     const draw = await start2();
-    expect((await append2(draw.gameId, draw.white, { seq: 1, ply: 1, kind: "move", uci: "e2e4", end: true, result: "1/2-1/2" })).status).toBe(201);
+    await play2(draw, REPETITION.slice(0, 8));
+    expect((await append2(draw.gameId, draw.white, { seq: 9, ply: 9, kind: "move", uci: "f3g1", end: true, result: "1/2-1/2" })).status).toBe(201);
     expect((await events2(draw.gameId, draw.black)).json.ended).toEqual({ reason: "final-move", result: "1/2-1/2" });
     const win = await start2();
-    expect((await append2(win.gameId, win.white, { seq: 1, ply: 1, kind: "move", uci: "e2e4", end: true, result: "0-1" })).status).toBe(400);
-    expect((await append2(win.gameId, win.white, { seq: 1, ply: 1, kind: "move", uci: "e2e4", end: true, result: "1-0" })).status).toBe(201);
+    await play2(win, SCHOLARS_MATE.slice(0, 6));
+    expect((await append2(win.gameId, win.white, { seq: 7, ply: 7, kind: "move", uci: "h5f7", end: true, result: "0-1" })).status).toBe(400);
+    expect((await append2(win.gameId, win.white, { seq: 7, ply: 7, kind: "move", uci: "h5f7", end: true, result: "1-0" })).status).toBe(201);
   });
 
   it("is the only entry with result", async () => {
