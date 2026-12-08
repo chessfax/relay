@@ -194,20 +194,30 @@ function insufficient(board) {
   return false;
 }
 
+/** How [pos] stands after a Move: "checkmate", "stalemate", "insufficient", "repetition", "fifty-move" or null. */
+function endOf(pos, repeated) {
+  if (!legalMoves(pos).length) return inCheck(pos) ? "checkmate" : "stalemate";
+  if (insufficient(pos.board)) return "insufficient";
+  if (repeated) return "repetition";
+  if (pos.halfmove >= 100) return "fifty-move";
+  return null;
+}
+
 /**
- * Replays [uci] Moves from the start Position. Each ply carries its Position after the Move, the Move's
- * squares, its SAN and the piece it captured. The replay stops at the first Move that is not legal.
- * `end` says how the last Position stands: "checkmate", "stalemate", "repetition", "fifty-move",
- * "insufficient" or null.
+ * Replays [uci] Moves from [start], the start Position unless given. Each ply carries its Position
+ * after the Move, the Move's squares, its SAN, the piece it captured and `end`, how the Game stands
+ * after it (see endOf). A Game is over once `end` is set: the replay stops at the first Move that is
+ * not legal or that comes after the end, and reports it in `error`. `end` is the last ply's, or null
+ * when there is an error.
  */
-export function replay(uci) {
-  let pos = startPosition();
-  const plies = [{ pos, from: -1, to: -1, san: "", captured: "" }];
+export function replay(uci, start = startPosition()) {
+  let pos = start;
   const seen = new Map([[repetitionKey(pos), 1]]);
+  let end = endOf(pos, false);
+  const plies = [{ pos, from: -1, to: -1, san: "", captured: "", end }];
   let error = null;
-  let repeated = false;
   for (const [i, text] of uci.entries()) {
-    const legal = legalMoves(pos);
+    const legal = end ? [] : legalMoves(pos);
     const move = /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(text)
       ? legal.find((m) => squareName(m.from) === text.slice(0, 2) && squareName(m.to) === text.slice(2, 4) && m.promo === (text[4] ?? ""))
       : undefined;
@@ -216,18 +226,11 @@ export function replay(uci) {
       break;
     }
     const next = playMove(pos, move);
-    plies.push({ pos: next.pos, from: move.from, to: move.to, san: san(pos, move, legal, next.pos), captured: next.captured });
     pos = next.pos;
     const key = repetitionKey(pos);
     seen.set(key, (seen.get(key) ?? 0) + 1);
-    repeated = seen.get(key) >= 3;
+    end = endOf(pos, seen.get(key) >= 3);
+    plies.push({ pos, from: move.from, to: move.to, san: san(plies.at(-1).pos, move, legal, pos), captured: next.captured, end });
   }
-  let end = null;
-  if (!error) {
-    if (!legalMoves(pos).length) end = inCheck(pos) ? "checkmate" : "stalemate";
-    else if (insufficient(pos.board)) end = "insufficient";
-    else if (repeated) end = "repetition";
-    else if (pos.halfmove >= 100) end = "fifty-move";
-  }
-  return { plies, error, end };
+  return { plies, error, end: error ? null : end };
 }

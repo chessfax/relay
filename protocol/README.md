@@ -15,6 +15,8 @@ rest are in [yarosz/light-chess](https://github.com/yarosz/light-chess)'s
 | `migration-v3.md` | What the Relay and each client change to move to v3.0, and in what order. |
 | `eff_short_wordlist_1.txt` | The EFF short word list 1 (CC BY 4.0, NOTICE), unchanged: the source of the Log code's words. A client that shows Log codes ships these bytes. |
 | `vectors/digest.json` | FENs, their canonical FEN and the digest two clients compare. |
+| `vectors/perft.json`, `moves.json`, `results.json`, `games.json`, `refusals.json` | The rules conformance suite: perft counts, legal Moves with their SAN, Results and the draw rules, whole Games, and what the rules refuse. Generated from the reference rules core; the format and the rules are in [`vectors/README.md`](vectors/README.md). |
+| `vectors/manifest.json` | The rules files' format number, case counts and SHA-256, which every runner checks. |
 | `vectors/log-entry.json` | The Public Log's test vector: a Log Entry, its canonical JSON and Entry Hash, two Log Days with their counts, Merkle roots and Fingerprints. |
 | `vectors/requests-v3.json` | Every v3.0 request: method, fixed path, authentication, an example and its answer; cases of behaviour and errors; `/v3/sync`'s per-Game errors; the live socket's `Sec-WebSocket-Protocol` lists, valid, invalid and refused; the page's own URLs. A client's tests check each request it sends against it. |
 | `vectors/match-v2.1.json` | v2.1's Switching Time Control in Find an opponent: `waitingTimeControls` on a waiting answer and its offer order (a 59- and a 61-minute pair), `POST /v2/match/switch`'s answers, its refusal `no_ticket_waiting`, and two switches racing for one Ticket, as cases to replay from an empty Matchmaker. |
@@ -30,7 +32,8 @@ A client keeps a copy of these files at a tag (`v2.0.0` is protocol v2.0 as Ches
 the tag. Its tests read the vectors from that copy. Change a vector here first, tag it, then move
 each client to the new tag.
 
-`node scripts/check.mjs` checks that every JSON file parses and that the word list is unchanged. For
+`node scripts/check.mjs` checks that every JSON file parses, that case names in each vector file are
+unique, that the rules files match `vectors/manifest.json`, and that the word list is unchanged. For
 `vectors/requests-v3.json` it checks:
 
 - that no request path holds an id or could hold a Log code, and that the requests are the ones in
@@ -57,6 +60,9 @@ refused switch leaves the Ticket waiting), that each error
 agrees with the Errors table, and that the Endpoints table lists `POST /v2/match/switch`.
 
 It then breaks the vectors and the prose on purpose and fails if any break goes unnoticed.
+
+`scripts/cross-check.py` checks the rules vectors against python-chess and the published perft counts
+(`vectors/README.md`).
 
 ## History
 
