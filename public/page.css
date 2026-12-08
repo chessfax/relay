@@ -114,7 +114,8 @@ body.sample .about { top: 34px; }
 .games button:disabled { cursor: default; border-style: dashed; }
 .games button[aria-pressed="true"] { border-color: var(--ink); background: var(--panel2); }
 .games .res { font: 600 15px var(--mono); width: 3.2em; grid-row: span 2; }
-.games .op { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Opening names and famous labels run long ("Sicilian Defense: Najdorf Variation"): two lines, then an ellipsis. */
+.games .op { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .games small { color: var(--soft); font-size: 12.5px; white-space: nowrap; }
 .games .wide { grid-column: 2 / -1; white-space: normal; }
 .games .bad-c { color: var(--bad); }

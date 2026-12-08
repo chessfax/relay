@@ -707,3 +707,30 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   sync, the 30-day storage history, and a GDPR Article 13 section with privacy@chessfax.com as the
   private contact. Wording approved by the judge session; the owner sets the approval date. Open
   with the owner: a promise not to look up addresses in Cloudflare's record.
+
+## Opening names by Position, and famous Games (owner, 2026-12-08)
+- PV61 RULING (owner, 2026-12-08): the page's hand-written table of 35 opening names, matched on the
+  first Moves in SAN, named a Game by its Move order: Byrne–Fischer 1956 (1. Nf3 Nf6 2. c4 g6 3. Nc3
+  Bg7 4. d4) read "Réti Opening" and Fischer–Spassky 1972 game 6 (1. c4 e6 2. Nf3 d5 3. d4) "English
+  Opening", though both reach well-known Positions of other openings. Now:
+  - Names come from Lichess's chess-openings list (github.com/lichess-org/chess-openings, CC0-1.0),
+    pinned to one commit and kept with its own spelling and names ("Sicilian Defense: Najdorf
+    Variation"). `scripts/openings.mjs` builds `public/openings.json` from it, and `--check` holds
+    the committed file to the pinned commit.
+  - A Game's opening is the name of the last Position of the Game that the list names, by Position
+    (placement, side to move, castling, a playable en passant), not by Move order. A Position a
+    line of the list only passes through takes the name of the last named Position before it on
+    that line. A Game that reaches none reads "Other first moves" (only a Game with no Move, since
+    the list names every first Move); while the list cannot be read, "Opening not named".
+  - The page reads `openings.json` and `famous.json` with the first Log Day it shows, never before.
+  - A famous Game's label is shown when a Log Entry's Moves are its whole score, Move for Move, and
+    the entry ended the same way: by checkmate for a score that ends in mate, by the same side's
+    resignation otherwise, with the same Result. One ply more or less, or another ending, gives no
+    label. The label is the Game's name, if it has one, then its players, place and year ("The
+    Immortal Game: Anderssen–Kieseritzky, London 1851"; "Lasker–Bauer, Amsterdam 1889"). It
+    replaces the opening name in the list of Games and heads the replay's first and last captions.
+  - Famous Games are added to `public/famous.json` only by pull request, each score agreeing Move
+    for Move with at least two published sources cited in the entry. Labels name only the
+    historical players, never the Log's: a Log Entry still carries no name (ADR 0002, ADR 0005).
+  - Not yet: a label for a Game that follows a famous score for some Moves and then leaves it. To be
+    designed; `famousOf` finds a score by its Moves so that reading can be added.
