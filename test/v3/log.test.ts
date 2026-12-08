@@ -172,6 +172,6 @@ describe("analytics", () => {
   it("names the search find", async () => {
     const spy = vi.spyOn(env.ANALYTICS!, "writeDataPoint");
     await post3("/find", { open: ["e2e4"] }, anyIp());
-    expect(spy.mock.calls.map(([p]) => p!.blobs)).toContainEqual(["v3", "find", "2xx"]);
+    expect(spy.mock.calls.map(([p]) => p!.blobs)).toContainEqual(["v3", "find", "2xx", "-", "other"]);
   });
 });

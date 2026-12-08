@@ -7,7 +7,7 @@
 // join, so a retry is idempotent (W9).
 
 import { AddressKey, clientKeys } from "./address-key";
-import { recordEvent, recordRequest, type RequestMajor } from "./analytics";
+import { clientWord, errorWord, recordEvent, recordRequest, type ErrorWord, type RequestMajor } from "./analytics";
 import { COMMUNITIES, community, matchmakerOf, publicLogOf } from "./community";
 import { MAJOR_HEADER, scrubInternal } from "./forward";
 import { CorrespondenceGame, respond } from "./game";
@@ -59,17 +59,18 @@ interface Counted {
 export default {
   async fetch(request, env): Promise<Response> {
     const counted: Counted = { major: "-", route: "unknown" };
+    const client = clientWord(request.headers.get("User-Agent"));
     let response: Response;
     try {
       response = await route(scrubInternal(request), env, counted);
     } catch (e) {
       if (!(e instanceof ProtocolError)) {
-        recordRequest(env, counted.major, counted.route, 500);
+        recordRequest(env, counted.major, counted.route, 500, "other", client);
         throw e;
       }
       response = respond(e.reply);
     }
-    recordRequest(env, counted.major, counted.route, response.status);
+    recordRequest(env, counted.major, counted.route, response.status, await errorWordOf(response), client);
     return response;
   },
 
@@ -80,6 +81,17 @@ export default {
     else await heartbeat(env, Date.now());
   },
 } satisfies ExportedHandler<Env>;
+
+/** The error word of [response]: the code in a refusal's JSON body, read from a copy; "-" below 400. */
+async function errorWordOf(response: Response): Promise<ErrorWord> {
+  if (response.status < 400) return "-";
+  if (!response.headers.get("Content-Type")?.includes("application/json")) return "other";
+  try {
+    return errorWord(((await response.clone().json()) as { error?: { code?: unknown } }).error?.code);
+  } catch {
+    return "other";
+  }
+}
 
 /**
  * Every 5 minutes: a beat, and each community's Public Log's first day if it has none yet (PV31). The
@@ -225,7 +237,7 @@ async function live(request: Request, env: Env, d: Dialect, [gameId]: string[]):
 }
 
 async function sync(request: Request, env: Env, d: Dialect): Promise<Response> {
-  return ops.sync(env, parseSync(await body(request), d), d.major);
+  return ops.sync(env, parseSync(await body(request), d), d.major, clientWord(request.headers.get("User-Agent")));
 }
 
 // ---- v2: Find an opponent -------------------------------------------------------------------

@@ -192,6 +192,9 @@ const STATUS: Record<ErrorCode, number> = {
   bad_live_ticket: 401,
 };
 
+/** Every error code the protocol names: the closed list an error word is drawn from (src/analytics.ts). */
+export const ERROR_CODES = Object.keys(STATUS) as readonly ErrorCode[];
+
 /** An HTTP status and a JSON body: what every Relay operation returns, over RPC or HTTP. */
 export interface Reply {
   status: number;

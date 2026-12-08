@@ -9,6 +9,16 @@
 - The Public Log's daily witness: the `log-witness` branch here carries the branch of the same name
   from light-chess (every day witnessed there, unchanged) and continues it.
 
+## Error words and client words in the counts, 2026-12-08 (decision log PV65)
+
+Each request point gains blob4, the error word (the protocol's error code, `other` or `-`), and blob5,
+the client word (`chess-<x.y.z>`, `chess-pre-0.7.5` or `other`); refusal points (index `refusal`)
+count a sync answer's `ok:false` Games and live error frames in the same columns. README.md
+"Analytics Engine" has the columns and the query for errors by code by version. docs/privacy.md is
+unchanged. Not deployed; the staging check (a counted error code and a client word in
+`chessfax_staging`) waits on the owner. The Tool sends `Chess/<version>` from its next release
+(yarosz/light-chess, a separate pull request).
+
 ## Opening names and famous Games, 2026-12-08 (decision log PV61)
 
 The page names openings from Lichess's chess-openings list (CC0, pinned; `scripts/openings.mjs`),

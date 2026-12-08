@@ -231,6 +231,33 @@ Each dataset is created by its first write. A request's status class is
 `${Math.floor(status / 100)}xx`, so a `/live` upgrade (101) is counted as `1xx`; the other routes
 give `2xx` to `5xx`.
 
+Since PV65 a request point and a refusal point carry the same five blobs, so one query counts both
+(the full table is at the top of `src/analytics.ts`):
+
+| Column | Request point | Refusal point |
+| --- | --- | --- |
+| `index1` | the route | `refusal` |
+| `blob1` | the major (`v1` to `v3`, or `-`) | the major |
+| `blob2` | the route | `sync` or `live` |
+| `blob3` | the status class | `game` (a sync answer's `ok:false` Game) or `frame` (a live error frame) |
+| `blob4` | the error word: an error code from the protocol's list, `other`, or `-` for no error | the error word |
+| `blob5` | the client word: `chess-<x.y.z>` from `User-Agent: Chess/<x.y.z>`, `chess-pre-0.7.5` for `okhttp/…` alone (the Tool up to 0.7.4), or `other` | the client word |
+| `double1` | 1 | 1 |
+
+Points written before PV65 have `blob4` and `blob5` empty. Errors by code by version, over the last
+week:
+
+```sql
+SELECT blob4 AS error, blob5 AS client, SUM(_sample_interval * double1) AS count
+FROM chessfax
+WHERE timestamp > NOW() - INTERVAL '7' DAY AND blob4 NOT IN ('', '-')
+GROUP BY error, client
+ORDER BY count DESC
+```
+
+`index1 = 'refusal'` keeps only the refusals inside a sync answer or a live socket; `index1 !=
+'refusal'` keeps only refused requests.
+
 ## Staging
 
 `wrangler deploy --env staging` deploys a second Worker, `chessfax-staging`, with its own Durable
