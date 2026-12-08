@@ -10,7 +10,7 @@
 // plays a v1 Game between two Seats: redeem, two Moves, an early claim refused, resign.
 
 import { randomBytes } from "node:crypto";
-import { stagingFetch } from "./staging-access.mjs";
+import { STAGING_HOST, stagingFetch } from "./staging-access.mjs";
 
 const STAGING = "https://staging.chessfax.com";
 const args = process.argv.slice(2);
@@ -60,11 +60,18 @@ if (expectedCommit) {
 }
 
 // Plain HTTP is refused on every path that runs the Worker. The page's files are served by the
-// assets without the Worker (wrangler.jsonc run_worker_first), so they are not checked here.
+// assets without the Worker (wrangler.jsonc run_worker_first), so they are not checked here. On
+// staging, Cloudflare Access answers plain HTTP first, with a 301 to the same path over HTTPS, so the
+// Worker never sees it (README.md "Staging").
 if (base.startsWith("https:")) {
   for (const path of ["/health", "/v2/log"]) {
     const plain = await stagingFetch(`${base.replace(/^https:/, "http:")}${path}`, { redirect: "manual" }).catch(() => null);
-    check(plain?.status === 426, `plain HTTP to ${path} is refused with 426 (got ${plain?.status})`);
+    if (host === STAGING_HOST) {
+      const location = plain?.headers.get("location");
+      check(plain?.status === 301 && location === `${base}${path}`, `plain HTTP to ${path} is sent to HTTPS by Access (got ${plain?.status} ${location})`);
+    } else {
+      check(plain?.status === 426, `plain HTTP to ${path} is refused with 426 (got ${plain?.status})`);
+    }
   }
 }
 
