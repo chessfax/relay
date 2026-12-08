@@ -997,7 +997,8 @@ async function test() {
   await check("(browser) a famous Game shows its label in the list and its opening in the replay", async () => {
     const html = await page("famous", "#2026-12-06");
     assert.match(html, /<span class="op">The Immortal Game: Anderssen–Kieseritzky, London 1851<\/span>/, "the row names the famous Game");
-    assert.match(html, /<span><b>1-0<\/b><\/span><span>The Immortal Game: Anderssen–Kieseritzky, London 1851<\/span><span>Checkmate, by bishop on e7<\/span>/, "the replay's last caption names it");
+    assert.match(html, /class="famous"><span class="res">[^<]*<\/span><span class="op">The Immortal Game/, "a whole replay's row is shaded as one");
+    assert.match(html, /<span><b>1-0<\/b><\/span><span><span class="famous-c">The Immortal Game: Anderssen–Kieseritzky, London 1851<\/span><\/span><span>Checkmate, by bishop on e7<\/span>/, "the replay's last caption names it");
     assert.ok(seen.includes("/openings.json") && seen.includes("/famous.json"), "the names were read");
     const quiet = await page("empty");
     assert.ok(!seen.includes("/openings.json"), "a log with no day to show never reads the names");
@@ -1009,6 +1010,8 @@ async function test() {
     const html = await page("follows", `#2026-12-06/${opera.h.slice(0, 12)}`);
     assert.match(html, /<span class="op">Follows the Opera Game to 12…Rd8<\/span>/, "the row says what it follows");
     assert.match(html, /<span class="op">Follows Lasker–Bauer to its last Move<\/span>/);
+    assert.match(html, /<button type="button" data-i="\d+" aria-pressed="(true|false)" class="follows"><span class="res">[^<]*<\/span><span class="op">Follows the Opera Game/, "a follow's row is shaded as one");
+    assert.doesNotMatch(html, /class="follows"><span class="res">[^<]*<\/span><span class="op">Philidor/, "theory alone is not shaded");
     assert.match(html, /<span class="op">Philidor Defense[^<]*<\/span>/, "theory alone keeps its opening name");
     assert.match(html, /<button type="button" data-k="\d+" class="leaves" title="Leaves [^"]+ here"/, "the replay marks the Move that leaves it");
   });

@@ -232,7 +232,7 @@ export function gameList(el, items, onPick, { showDay = false, empty = "No Games
     const when = showDay ? dayLabel(day, { short: true }) : e.kind === "correspondence" ? plural(e.endDay, "day") : "";
     const right = [plural(e.moves.length, "Move"), when].filter(Boolean).join(" \u00b7 ");
     return (
-      `<button type="button" data-i="${i}" aria-pressed="false">` +
+      `<button type="button" data-i="${i}" aria-pressed="false"${e.famous ? ' class="famous"' : e.follows ? ' class="follows"' : ""}>` +
       `<span class="res">${esc(e.result)}</span><span class="op">${esc(e.famous ?? e.follows?.label ?? e.opening)}</span><small>${esc(right)}</small>` +
       `<span></span><small class="wide">${esc(e.endingText)}</small>${bad(status)}</button>`
     );
@@ -284,9 +284,9 @@ export function viewer({ board, slider, prev, next, status, moves }) {
     const stop = cur.game.error ? span(`The replay stops at Move ${cur.game.error.ply}: ${esc(cur.game.error.move)} is not legal here`) : "";
     status.innerHTML =
       ply === n
-        ? span(`<b>${esc(cur.result)}</b>`) + (cur.famous ? span(esc(cur.famous)) : cur.follows ? span(esc(cur.follows.label)) : "") + (cur.follows?.at + 1 === ply ? span(`<span class="leaves-c">${esc(cur.follows.leaves)}</span>`) : "") + span(esc(cur.endingText) + (cur.mated ? ` on ${cur.mated}` : "")) + (days() ? span(`ended on day ${cur.endDay}`) : "") + span(esc(cur.timeControl)) + code + stop
+        ? span(`<b>${esc(cur.result)}</b>`) + (cur.famous ? span(`<span class="famous-c">${esc(cur.famous)}</span>`) : cur.follows ? span(`<span class="follows-c">${esc(cur.follows.label)}</span>`) : "") + (cur.follows?.at + 1 === ply ? span(`<span class="leaves-c">${esc(cur.follows.leaves)}</span>`) : "") + span(esc(cur.endingText) + (cur.mated ? ` on ${cur.mated}` : "")) + (days() ? span(`ended on day ${cur.endDay}`) : "") + span(esc(cur.timeControl)) + code + stop
         : ply === 0
-          ? (cur.famous ? span(`<b>${esc(cur.famous)}</b>`) : cur.follows ? span(`<b>${esc(cur.follows.label)}</b>`) : "") + span(esc(cur.opening)) + span(plural(n, "Move")) + span(esc(cur.timeControl)) + code + stop
+          ? (cur.famous ? span(`<b class="famous-c">${esc(cur.famous)}</b>`) : cur.follows ? span(`<b class="follows-c">${esc(cur.follows.label)}</b>`) : "") + span(esc(cur.opening)) + span(plural(n, "Move")) + span(esc(cur.timeControl)) + code + stop
           : span(`Move ${Math.ceil(ply / 2)}, ${ply % 2 ? "White" : "Black"}: <b>${esc(p.san)}</b>`) + (days() ? span(`day ${cur.days[ply - 1]}`) : "") + (cur.follows?.at + 1 === ply ? span(`<span class="leaves-c">${esc(cur.follows.leaves)}</span>`) : "");
     let on = null;
     for (const b of moves.querySelectorAll("button")) {
