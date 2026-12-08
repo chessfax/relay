@@ -447,17 +447,29 @@ The steps:
 11. No live tail session is open (`GET .../workers/scripts/chessfax/tails`).
 12. Every deployment since the previous record that verified a version was of a verified version, at
     100 percent. A version counts as verified when it is the version that record verified, the
-    version this run verifies, or another version whose modules and `_headers` have the same SHA-256
-    as either (read with `GET .../workers/workers/chessfax/versions/{id}?include=modules`). Only the
-    code is compared for such a version, not its bindings or settings. A deploy of other code and a
-    revert between two runs fails the next run. If Cloudflare's list of deployments starts after the
-    previous record, it may have been cut short, and the result is "could not check".
+    version this run verifies, another version whose modules and `_headers` have the same SHA-256
+    as either, or a version whose modules and `_headers` have the same SHA-256 as a clean build of
+    the commit its `RELAY_COMMIT` names, when that commit is on `main` (code read with
+    `GET .../workers/workers/chessfax/versions/{id}?include=modules`). Only the code is compared for
+    such a version, not its bindings or settings. A version whose code is none of these fails: one
+    that names no commit, one whose commit is not on `main`, and one whose code differs from its
+    commit's build. If Cloudflare's list of deployments starts after the previous record, it may
+    have been cut short, and the result is "could not check".
 
-    A day with two production deploys: a redeploy of the same code (a new version of the same
-    bundle, such as a deploy of a commit that changed only documents) passes. Two deploys of
-    different code between two runs fail the next run, because the code of the first is never
-    compared with a build of its commit. To avoid that, run the workflow by hand after each deploy:
-    its record makes that version the verified one.
+    The builds of past commits: the `history` job, with the read-only token, lists the commits that
+    the versions deployed since the previous record name (leaving out the current version and the
+    one that record verified), and the `build` job builds each one that is on `main` the way step 3
+    builds the current one, at most 6 per run. A version whose commit was not built (over the cap,
+    the build failed, or it was deployed after the `history` job listed the commits) gives "could
+    not check", and so does a version whose code could not be read. If the `history` job could not
+    list the commits, step 12 is "could not check" with its cause, and the other steps are still
+    judged. So several deploys of different commits between two runs pass.
+
+    A record carries a verified version only when step 12 passed or was not checked. After a run
+    whose step 12 failed or could not check, the next run compares against the same earlier record
+    again, so an unchecked deployment is never skipped. A "could not check" clears once the missing
+    build or answer is there. A fail stays on every run: nothing in the workflow clears it, and what
+    to do about it is the owner's call after looking at the deployment.
 13. The `build` job passes the commit to the `judge` job as an argument. The judge reads `/health`
     again before the API reads and after the download. If either read, or the deployment, differs,
     it reads everything once more; if they still differ, the result is "could not check". (In
@@ -479,10 +491,12 @@ available on all plans. So a zone's plan does not show whether a Logpush job exi
 does not read plans.
 
 `node scripts/running-check.mjs --self-test` checks the judging, including each field missing from
-an answer. In the workflow (`.github/workflows/running-check.yml`) the steps run in three jobs:
-`build` (steps 1 and 3; no secrets, no permissions), `judge` (the rest; the read-only token, and only
-the checker of the workflow's own commit, never the deployed commit's code) and `record` (writes the
-record; `contents: write` only, and only for a run of `main`). To see the check fail, run the
+an answer. In the workflow (`.github/workflows/running-check.yml`) the steps run in four jobs:
+`history` (the read-only token: the previous record that verified a version, and the commits the
+versions deployed since it name; only the checker of the workflow's own commit), `build` (steps 1 and
+3, and the builds of past commits in step 12; no secrets, no permissions), `judge` (the rest; the
+read-only token, and only the checker of the workflow's own commit, never the deployed commit's code)
+and `record` (writes the record; `contents: write` only, and only for a run of `main`). To see the check fail, run the
 workflow by hand with "Change the build's index.js"; that result is not recorded.
 
 #### Who can repeat what
@@ -527,7 +541,9 @@ token: outside readers see their records, not the answers behind them.
 - Response headers added beyond those `_headers` sets. The check compares the headers `_headers`
   names, not the whole response.
 - The build hand-over. The `build` job runs the deployed commit's own wrangler, so its result is as
-  trustworthy as that commit's toolchain, which step 2 requires to be on `main`.
+  trustworthy as that commit's toolchain, which step 2 requires to be on `main`. The builds of past
+  commits (step 12) run one after another in the same job, so each is as trustworthy as every commit
+  built before it in that run; all of them are on `main`.
 - What the owner does with the record branch (it is writable by the owner).
 - The bindings and settings of a version that was deployed and replaced between two runs. Step 12
   compares only its code.
