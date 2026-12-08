@@ -33,13 +33,24 @@ const PROTOCOL = join(dirname(fileURLToPath(import.meta.url)), "..", "protocol")
 const entryVector = JSON.parse(await readFile(join(PROTOCOL, "vectors", "log-entry.json"), "utf8"));
 const codeVectors = JSON.parse(await readFile(join(PROTOCOL, "vectors", "log-code.json"), "utf8"));
 const { replay, startPosition, legalMoves, playMove, moveOfSan, squareName } = await import(join(PUBLIC, "chess.js"));
-const { verifyDay, expectedDay, readEntry, dayFigures, ZERO, openingOf, setNames, famousOf, famousLabel, NO_OPENING, OPENING_UNREAD } = await import(join(PUBLIC, "log.js"));
+const { verifyDay, expectedDay, readEntry, dayFigures, ZERO, openingOf, setNames, famousOf, famousLabel, NO_OPENING, OPENING_UNREAD, FOLLOW_PAST, famousLeaves, followsOf, famousNamed } = await import(join(PUBLIC, "log.js"));
 const OPENINGS = JSON.parse(await readFile(join(PUBLIC, "openings.json"), "utf8"));
 const FAMOUS = JSON.parse(await readFile(join(PUBLIC, "famous.json"), "utf8"));
 setNames({ openings: OPENINGS, famous: FAMOUS });
+// The follows sample's Games (PV63): each built from a famous score, then other legal Moves.
+const FOLLOWS = [
+  // The Opera Game to 12...Rd8, then 13.a3 (not 13.Rxd7): follows it, leaving after a Black Move.
+  { id: "opera", moves: ["e2e4","e7e5","g1f3","d7d6","d2d4","c8g4","d4e5","g4f3","d1f3","d6e5","f1c4","g8f6","f3b3","d8e7","b1c3","c7c6","c1g5","b7b5","c3b5","c6b5","c4b5","b8d7","e1c1","a8d8","a2a3","a7a5","a3a4","d8a8","b3a2","a8a6"], ending: "resignation", result: "0-1" },
+  // The Immortal Game to 8.Nh4, then 8...a5 (not 8...Qg5): follows it, leaving after a White Move.
+  { id: "immortal", moves: ["e2e4","e7e5","f2f4","e5f4","f1c4","d8h4","e1f1","b7b5","c4b5","g8f6","g1f3","h4h6","d2d3","f6h5","f3h4","a7a5","a2a3","a5a4","a1a2","a8a5","a2a1"], ending: "agreement", result: "1/2-1/2" },
+  // Lasker–Bauer whole, then two more Moves before Black resigns: follows it to its last Move.
+  { id: "lasker-bauer", moves: [...FAMOUS.find((f) => f.id === "lasker-bauer").moves, "b6b5", "a2a3"], ending: "resignation", result: "1-0" },
+  // The Opera Game's Philidor, left at 3...Nd7: opening theory only, so it follows nothing.
+  { id: "theory", moves: ["e2e4","e7e5","g1f3","d7d6","d2d4","b8d7","f1c4","c7c6","e1g1","g8f6"], ending: "resignation", result: "1-0" },
+];
 const { boardSvg } = await import(join(PUBLIC, "board.js"));
 const { num } = await import(join(PUBLIC, "parts.js"));
-const { latestHeading, figureList, searchKind, readHash, logFailure, dayFailure, parseSan, findByMoves, findByCodeStart, moveStart, findByMoveStart, SAMPLES, FILE_SAMPLES, showsSampleSwitch, sampleHref, sampleOf } = await import(join(PUBLIC, "page.js"));
+const { latestHeading, figureList, searchKind, readHash, logFailure, dayFailure, parseSan, findByMoves, findByFamous, findByCodeStart, moveStart, findByMoveStart, SAMPLES, FILE_SAMPLES, showsSampleSwitch, sampleHref, sampleOf } = await import(join(PUBLIC, "page.js"));
 const { hugeSample } = await import(join(PUBLIC, "sample.js"));
 const { WORDLIST_FILE, WORDLIST_SHA256, parseWordList, logCode, codeNumber, digits, readCode, readCodeStart, suggest, SPACE } = await import(join(PUBLIC, "logcode.js"));
 
@@ -143,6 +154,9 @@ const FIXTURES = {
       day: `2026-12-${String(6 + i).padStart(2, "0")}`,
       entries: [entry({ id: `famous ${f.id}`, moves: f.moves, dayOf: f.moves.map(() => 1), endDay: 1, ending: f.end === "checkmate" ? "final-move" : f.end, result: f.result })],
     }))),
+  // Games that follow a famous Game and leave it, and one that plays only theory: the "follows" sample (PV63).
+  follows: () =>
+    seal("2026-12-06", [{ day: "2026-12-06", entries: FOLLOWS.map(({ id, moves, ending, result }) => entry({ id: `follows ${id}`, moves, dayOf: moves.map(() => 1), endDay: 1, ending, result })) }]),
   mixed: () =>
     seal("2026-12-02", [
       { day: "2026-12-02", entries: [castles] },
@@ -173,7 +187,7 @@ const FIXTURES = {
 
 /** The page's sample files (?sample=<name>): each fixture's log and day records, as served. */
 const SAMPLE_DIR = join(PUBLIC, "sample");
-const SAMPLE_FIXTURES = { full: "busy", short: "three-days", empty: "empty", "lone-king": "loneKing", famous: "famous-all" };
+const SAMPLE_FIXTURES = { full: "busy", short: "three-days", empty: "empty", "lone-king": "loneKing", famous: "famous-all", follows: "follows" };
 const sampleJson = (name) => JSON.stringify(FIXTURES[SAMPLE_FIXTURES[name]]()) + "\n";
 
 /** Writes the sample files, or with [check] lists those that differ from the fixtures. */
@@ -230,7 +244,7 @@ async function test() {
   });
 
   await check("the page's sample files match the fixtures, and the switch shows on staging only", async () => {
-    assert.deepEqual(SAMPLES, ["full", "short", "empty", "lone-king", "famous", "huge"]);
+    assert.deepEqual(SAMPLES, ["full", "short", "empty", "lone-king", "famous", "follows", "huge"]);
     assert.deepEqual(FILE_SAMPLES, Object.keys(SAMPLE_FIXTURES));
     assert.equal(sampleOf("?sample"), "full");
     assert.equal(sampleOf("?sample="), "full");
@@ -354,6 +368,63 @@ async function test() {
     assert.equal(readEntry(famousEntry(by["lasker-bauer"], { moves: [...by["lasker-bauer"].moves, "d6d3"] })).famous, null);
     assert.equal(readEntry(fools).famous, null);
     assert.equal(famousOf(famousEntry(by.opera)), by.opera);
+  });
+
+  // Follows (PV63, a trial): past the famous Game's own exit from the opening list by FOLLOW_PAST plies.
+  await check("follows: each famous Game cut FOLLOW_PAST plies past its exit from the list follows it, one fewer does not", () => {
+    for (const f of FAMOUS) {
+      const leaves = famousLeaves(f.id);
+      assert.ok(leaves > 0 && leaves + FOLLOW_PAST <= f.moves.length, `${f.id} leaves the list at ply ${leaves}, early enough to be followed`);
+      const at = famousEntry(f, { moves: f.moves.slice(0, leaves + FOLLOW_PAST), ending: "agreement", result: "1/2-1/2" });
+      assert.equal(readEntry(at).follows?.id, f.id, `${f.id} cut at ${leaves + FOLLOW_PAST}`);
+      assert.equal(readEntry(at).follows.at, leaves + FOLLOW_PAST);
+      const short = famousEntry(f, { moves: f.moves.slice(0, leaves + FOLLOW_PAST - 1), ending: "agreement", result: "1/2-1/2" });
+      assert.equal(readEntry(short).follows, null, `${f.id} cut at ${leaves + FOLLOW_PAST - 1}`);
+      assert.equal(readEntry(famousEntry(f)).follows, null, `${f.id} replayed whole is famous, not a follow`);
+    }
+  });
+
+  await check("follows: wording, the leaving mark, theory alone, and the opening list missing", () => {
+    const read = (id) => readEntry(entry({ id: `t ${id}`, ...FOLLOWS.find((x) => x.id === id), dayOf: [1], endDay: 1 }));
+    assert.deepEqual(read("opera").follows, { id: "opera", label: "Follows the Opera Game to 12…Rd8", leaves: "Leaves the Opera Game here", at: 24 });
+    assert.equal(read("immortal").follows.label, "Follows the Immortal Game to 8.Nh4");
+    assert.equal(read("lasker-bauer").follows.label, "Follows Lasker–Bauer to its last Move");
+    assert.equal(read("lasker-bauer").famous, null);
+    assert.equal(read("theory").follows, null, "theory only");
+    const fs6 = FAMOUS.find((f) => f.id === "fischer-spassky-6");
+    const cut = famousEntry(fs6, { moves: fs6.moves.slice(0, 39), ending: "agreement", result: "1/2-1/2" });
+    assert.match(readEntry(cut).follows.label, /^Follows Fischer–Spassky game 6 to 20\./);
+    assert.equal(readEntry(fools).follows, null);
+    setNames({ openings: null, famous: FAMOUS });
+    assert.equal(read("opera").follows, null, "without the opening list nothing follows");
+    setNames({ openings: OPENINGS, famous: FAMOUS });
+  });
+
+  await check("follows: the deepest match wins, then the older Game", () => {
+    const opera = FAMOUS.find((f) => f.id === "opera");
+    const plies = (moves) => replay(moves).plies;
+    const game = { moves: opera.moves.slice(0, 20), result: "1/2-1/2", ending: "agreement" };
+    // A made-up Game sharing the Opera Game's first plies, with another year.
+    const twin = (keep, year) => ({ ...opera, id: "twin", name: "The Twin Game", year, moves: [...opera.moves.slice(0, keep), "a2a3"] });
+    setNames({ openings: OPENINGS, famous: [opera, twin(16, 1700)] });
+    assert.equal(followsOf(game, plies(game.moves)).f.id, "opera", "deeper wins over older");
+    setNames({ openings: OPENINGS, famous: [opera, twin(20, 1700)] });
+    assert.equal(followsOf(game, plies(game.moves)).f.id, "twin", "a tie goes to the older Game");
+    setNames({ openings: OPENINGS, famous: [opera, twin(20, 1900)] });
+    assert.equal(followsOf(game, plies(game.moves)).f.id, "opera");
+    setNames({ openings: OPENINGS, famous: FAMOUS });
+  });
+
+  await check("search: a famous Game's name or players finds its replays and follows", () => {
+    assert.deepEqual([...famousNamed("Immortal")], ["immortal"]);
+    assert.deepEqual([...famousNamed("opera")], ["opera"]);
+    assert.deepEqual([...famousNamed("fischer")].sort(), ["byrne-fischer", "fischer-spassky-6"]);
+    assert.deepEqual([...famousNamed("reti")], ["reti-tartakower"], "read without accents");
+    assert.deepEqual([...famousNamed("Ka")], [], "three letters at least");
+    assert.deepEqual([...famousNamed("acid")], []);
+    const items = [...FOLLOWS.map(({ id, moves, ending, result }) => entry({ id: `s ${id}`, moves, dayOf: [1], endDay: 1, ending, result })), famousEntry(FAMOUS.find((f) => f.id === "opera"))].map((e) => ({ entry: readEntry(e) }));
+    assert.deepEqual(findByFamous(items, famousNamed("opera")).map((it) => it.entry.moves.length), [30, 33], "the follow and the whole replay");
+    assert.equal(findByFamous(items, famousNamed("Bauer")).length, 1);
   });
 
   await check("SAN disambiguation, en passant, promotion with check", () => {
@@ -809,7 +880,7 @@ async function test() {
 
   await check("(browser) the sample switch shows on staging and this machine, never on production", async () => {
     const local = await page("busy", "?sample=short");
-    assert.ok(local.includes('<p class="samples" id="samples">Sample: <a href="/">Off</a> / <a href="/?sample">Full</a> / <b aria-current="page">Short</b> / <a href="/?sample=empty">Empty</a> / <a href="/?sample=lone-king">Lone king</a> / <a href="/?sample=famous">Famous</a> / <a href="/?sample=huge">Huge</a></p>'), "the switch, in the owner's words");
+    assert.ok(local.includes('<p class="samples" id="samples">Sample: <a href="/">Off</a> / <a href="/?sample">Full</a> / <b aria-current="page">Short</b> / <a href="/?sample=empty">Empty</a> / <a href="/?sample=lone-king">Lone king</a> / <a href="/?sample=famous">Famous</a> / <a href="/?sample=follows">Follows</a> / <a href="/?sample=huge">Huge</a></p>'), "the switch, in the owner's words");
     const staging = await page("busy", "", { host: "staging.chessfax.com" });
     assert.match(staging, /id="samples"/, "on a staging host");
     assert.match(staging, /<footer class="pagefoot"><p class="samples"/, "the footer shows, holding the switch");
@@ -926,6 +997,14 @@ async function test() {
     assert.ok(seen.includes("/openings.json") && seen.includes("/famous.json"), "the names were read");
     const quiet = await page("empty");
     assert.ok(!seen.includes("/openings.json"), "a log with no day to show never reads the names");
+  });
+
+  await check("(browser) a Game that follows a famous Game says so in the list and marks where it leaves", async () => {
+    const html = await page("follows", "#2026-12-06");
+    assert.match(html, /<span class="op">Follows the Opera Game to 12…Rd8<\/span>/, "the row says what it follows");
+    assert.match(html, /<span class="op">Follows Lasker–Bauer to its last Move<\/span>/);
+    assert.match(html, /<span class="op">Philidor Defense[^<]*<\/span>/, "theory alone keeps its opening name");
+    assert.match(html, /<button type="button" data-k="\d+" class="leaves" title="Leaves [^"]+ here"/, "the replay marks the Move that leaves it");
   });
 
   await check("(browser) a live Game replays without day labels", async () => {

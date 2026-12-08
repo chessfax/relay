@@ -164,6 +164,74 @@ export function famousOf(e) {
   return ended ? f : null;
 }
 
+/* ---------- Follows: a Game that leaves a famous score after its theory (decision log PV63, a trial). ---------- */
+
+/** How many plies past the famous Game's own exit from the opening list a Game must still match it. */
+export const FOLLOW_PAST = 4;
+
+/** Each famous Game's Position keys, ply by ply (the start first), and the first ply the list does not name. */
+let scoresRead = null;
+function famousScores() {
+  if (scoresRead?.names === names) return scoresRead.list;
+  const list = [];
+  for (const f of names?.scores.values() ?? []) {
+    const plies = replay(f.moves).plies;
+    const keys = plies.map((p) => positionKey(p.pos));
+    let leaves = keys.findIndex((k, i) => i > 0 && !names.byKey.has(k));
+    if (leaves < 0) leaves = keys.length;
+    list.push({ f, keys, leaves });
+  }
+  scoresRead = { names, list };
+  return list;
+}
+
+/** The ply a famous Game leaves the opening list at, by its id (for tests and the ruling's figures). */
+export const famousLeaves = (id) => famousScores().find((s) => s.f.id === id)?.leaves ?? null;
+
+/**
+ * The famous Game a Game follows, or null: {f, at}, [at] the deepest ply up to which every Position
+ * is the famous score's Position at the same ply (a transposition inside that stretch counts), when
+ * [at] is at least FOLLOW_PAST plies past the ply where the famous Game itself leaves the opening
+ * list. Played opening theory alone never follows anything. The deepest match wins, then the older
+ * Game. Needs the opening list: without it nothing follows. A whole replay (famousOf) is not a follow.
+ */
+export function followsOf(e, plies) {
+  if (!names?.read || famousOf(e)) return null;
+  let best = null, keys = null;
+  for (const s of famousScores()) {
+    keys ??= plies.map((p) => positionKey(p.pos));
+    let at = 0;
+    while (at + 1 < keys.length && at + 1 < s.keys.length && keys[at + 1] === s.keys[at + 1]) at++;
+    if (at < s.leaves + FOLLOW_PAST) continue;
+    if (!best || at > best.at || (at === best.at && s.f.year < best.f.year)) best = { f: s.f, at, whole: at === s.keys.length - 1 };
+  }
+  return best;
+}
+
+/** "the Opera Game", "Lasker–Bauer" or "Fischer–Spassky game 6": a famous Game named inside a sentence. */
+export const famousName = (f) => (f.name ? f.name.replace(/^The /, "the ") : `${f.players}${f.game ? ` ${f.game}` : ""}`);
+
+/** A Move by its ply and SAN: "12.Qb3" for White, "12…Bd7" for Black. */
+export const numberedSan = (ply, san) => `${Math.ceil(ply / 2)}${ply % 2 ? "." : "\u2026"}${san}`;
+
+/** "Follows the Opera Game to 12…Bd7"; "… to its last Move" when the whole score was played. */
+export const followsLabel = ({ f, at, whole }, plies) =>
+  `Follows ${famousName(f)} to ${whole ? "its last Move" : numberedSan(at, plies[at].san)}`;
+
+/** "Leaves the Opera Game here": the caption on the first ply that is not the famous score's. */
+export const leavesLabel = ({ f }) => `Leaves ${famousName(f)} here`;
+
+/**
+ * The famous Games a search names ("Immortal", "opera", "Fischer"): those whose name or players
+ * contain [text], read without case or accents, for three letters or more. An empty Set otherwise.
+ */
+export function famousNamed(text) {
+  const fold = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const q = fold(text.trim());
+  if (q.replace(/[^a-z]/g, "").length < 3) return new Set();
+  return new Set([...(names?.scores.values() ?? [])].filter((f) => [f.name ?? "", f.players, f.white, f.black].some((t) => fold(t).includes(q))).map((f) => f.id));
+}
+
 /** "The Immortal Game: Anderssen–Kieseritzky, London 1851"; "Lasker–Bauer, Amsterdam 1889" for a Game with no name. */
 export const famousLabel = (f) => `${f.name ? `${f.name}: ` : ""}${f.players}, ${f.place} ${f.year}${f.game ? `, ${f.game}` : ""}`;
 
@@ -206,7 +274,7 @@ export function timeControlText(tc) {
 export function readEntry(e) {
   if (e.redacted) return { h: e.h, redacted: true };
   const tc = e.timeControl;
-  let game = null, opening = null, famous;
+  let game = null, opening = null, famous, famousId = null, follows;
   const played = () => (game ??= replay(e.moves));
   return {
     h: e.h,
@@ -234,8 +302,23 @@ export function readEntry(e) {
       if (famous === undefined) {
         const f = famousOf(e);
         famous = f ? famousLabel(f) : null;
+        famousId = f?.id ?? null;
       }
       return famous;
+    },
+    /** The famous Game this entry replays whole, by id, else null. */
+    get famousId() {
+      if (famous === undefined) void this.famous;
+      return famousId;
+    },
+    /** The famous Game this entry follows (PV63): {id, label, leaves, at}, else null. */
+    get follows() {
+      if (follows === undefined) {
+        const g = played();
+        const hit = g.error ? null : followsOf(e, g.plies);
+        follows = hit && { id: hit.f.id, label: followsLabel(hit, g.plies), leaves: leavesLabel(hit), at: hit.at };
+      }
+      return follows;
     },
     get mated() {
       const g = played();

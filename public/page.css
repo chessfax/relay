@@ -152,6 +152,8 @@ input[type="range"]:disabled { opacity: 0.3; }
 /* Inside the cell, so the list's own scroll edge never clips it. */
 .moves button:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 .moves button small { display: block; font-size: 10.5px; color: var(--faint); }
+.moves button.leaves { box-shadow: inset 3px 0 0 var(--faint); }
+.leaves-c { font-style: italic; }
 .moves button[aria-current="true"] { background: var(--ink); color: #000; }
 .moves button[aria-current="true"] small { color: #444; }
 
