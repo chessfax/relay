@@ -72,8 +72,7 @@ production deploy, waits on the owner, the WAF exception first.
 
 Open before production:
 
-- The WAF rules of both zones need the `/v3/log*` exception next to `/v2/log*` (README.md
-  "Deploying"), or the page's Check is blocked on a log of more than 60 days.
+- Done 2026-12-08: both zones' WAF rate-limiting rules exclude `/v3/log*` next to `/v2/log*`.
 - docs/privacy.md carries migration-v3.md's text about Cloudflare's record; the maintainer approves
   it and its "Last revised" line. The EU section still says "31 days" where the new text says "at
   least 31 days".
@@ -82,7 +81,7 @@ Open before production:
   counts as major `"-"`. Every open Game wakes once a UTC day while counting.
 - The live socket's `Sec-WebSocket-Protocol: chessfax.v3` answer has been checked on staging with
   Node's WebSocket (`relay-v3-check.mjs`), not yet with a real browser.
-- `scripts/verify-log.mjs` keeps reading `/v2/log` until step 5 (the production deploy).
+- Done 2026-12-08: production serves v3 (9a60b5b, `/health` protocol 3.0, majors [1, 2, 3]; the Public Log byte-identical before and after); `scripts/verify-log.mjs`, and so the log-witness workflow, reads `GET /v3/log` and `POST /v3/log/day`.
 
 ## Rules conformance, 2026-12-06 and 2026-12-07
 
