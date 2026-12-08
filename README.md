@@ -144,6 +144,17 @@ Because a file never reaches the Worker:
   To a path with no file it is still the Worker's `not_found`.
 - The browser's `/favicon.ico` has no file, so it still runs the Worker (`404 not_found`).
 
+## Opening names and famous Games
+
+The page names each Game's opening from Lichess's chess-openings list (CC0), by the last Position of
+the Game the list names, whatever the Move order (decision log PV61). `public/openings.json` holds the
+list's Positions and names, built by `node scripts/openings.mjs` from the commit pinned in that script;
+`--check` (run by the `relay` workflow) rebuilds it and compares. To take a newer list, change the
+commit, rebuild and review the changed names. `public/famous.json` holds the famous Games: a Game whose
+Moves are one of them whole, ended the same way, is labelled with it. Add one only with at least two
+published sources that agree with its score Move for Move. Both files are read with the first Log Day
+the page shows (about 95 KB compressed for the list).
+
 ## Sample data on the page
 
 `?sample` shows the page over sample data instead of the Relay's log: `?sample` alone is the full

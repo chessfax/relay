@@ -22,6 +22,13 @@ Foundation, under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/,
 https://www.eff.org/copyright). It is served unchanged as public/eff_short_wordlist_1.txt, and
 protocol/eff_short_wordlist_1.txt is the same bytes.
 
+Opening names: public/openings.json is built by scripts/openings.mjs from the chess-openings list
+by Lichess (https://github.com/lichess-org/chess-openings, at the commit in the script), released
+under CC0 1.0 (no rights reserved). The names are the list's, unchanged.
+
+Famous Games: public/famous.json holds historical Game scores, each with the published sources it
+was checked against.
+
 protocol/ is a copy of https://github.com/chessfax/protocol, under the MIT licence (protocol/LICENSE,
 protocol/NOTICE).
 

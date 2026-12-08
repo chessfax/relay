@@ -220,3 +220,16 @@ _Avoid_: key, password, passphrase, secret, game code (an Invite Code is the cod
 The operator's removal of a Log Entry's Moves, keeping its Entry Hash so the chain still verifies,
 for a Game published by mistake or under a legal order. Players have no removal.
 _Avoid_: deletion, takedown, unpublish
+
+**Opening name**:
+The name the page gives a Log Entry's opening: Lichess's chess-openings list's name for the last
+Position of the Game that the list names, whatever the Move order that reached it (decision log
+PV61). Worked out by the page; the Relay sends none.
+_Avoid_: ECO (the list's codes, not shown), variation, line
+
+**Famous Game**:
+A historical Game in `public/famous.json`, each score cited from at least two published sources. A
+Log Entry whose Moves are a famous Game's whole score, ended the same way, is labelled with it
+("The Immortal Game: Anderssen–Kieseritzky, London 1851"). The label names the historical players,
+never the Log's (PV61).
+_Avoid_: classic game, replay, reenactment

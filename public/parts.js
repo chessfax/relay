@@ -233,7 +233,7 @@ export function gameList(el, items, onPick, { showDay = false, empty = "No Games
     const right = [plural(e.moves.length, "Move"), when].filter(Boolean).join(" \u00b7 ");
     return (
       `<button type="button" data-i="${i}" aria-pressed="false">` +
-      `<span class="res">${esc(e.result)}</span><span class="op">${esc(e.opening)}</span><small>${esc(right)}</small>` +
+      `<span class="res">${esc(e.result)}</span><span class="op">${esc(e.famous ?? e.opening)}</span><small>${esc(right)}</small>` +
       `<span></span><small class="wide">${esc(e.endingText)}</small>${bad(status)}</button>`
     );
   }
@@ -284,9 +284,9 @@ export function viewer({ board, slider, prev, next, status, moves }) {
     const stop = cur.game.error ? span(`The replay stops at Move ${cur.game.error.ply}: ${esc(cur.game.error.move)} is not legal here`) : "";
     status.innerHTML =
       ply === n
-        ? span(`<b>${esc(cur.result)}</b>`) + span(esc(cur.endingText) + (cur.mated ? ` on ${cur.mated}` : "")) + (days() ? span(`ended on day ${cur.endDay}`) : "") + span(esc(cur.timeControl)) + code + stop
+        ? span(`<b>${esc(cur.result)}</b>`) + (cur.famous ? span(esc(cur.famous)) : "") + span(esc(cur.endingText) + (cur.mated ? ` on ${cur.mated}` : "")) + (days() ? span(`ended on day ${cur.endDay}`) : "") + span(esc(cur.timeControl)) + code + stop
         : ply === 0
-          ? span(esc(cur.opening)) + span(plural(n, "Move")) + span(esc(cur.timeControl)) + code + stop
+          ? (cur.famous ? span(`<b>${esc(cur.famous)}</b>`) : "") + span(esc(cur.opening)) + span(plural(n, "Move")) + span(esc(cur.timeControl)) + code + stop
           : span(`Move ${Math.ceil(ply / 2)}, ${ply % 2 ? "White" : "Black"}: <b>${esc(p.san)}</b>`) + (days() ? span(`day ${cur.days[ply - 1]}`) : "");
     let on = null;
     for (const b of moves.querySelectorAll("button")) {
