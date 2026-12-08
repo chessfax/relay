@@ -2,8 +2,8 @@
 // Major 1 is frozen for the phones that speak it; major 2 adds typed Time Controls, losing on time,
 // the Public Log, matchmaking and contacts.
 
-/** The highest version the Relay speaks. */
-export const PROTOCOL = "2.0";
+/** The highest version the Relay speaks: 2.1 adds switching Time Control to Find an opponent (ADR 0008). */
+export const PROTOCOL = "2.1";
 /** Every major the Relay serves; /health lists them (E9). */
 export const MAJORS: readonly number[] = [1, 2];
 
@@ -152,6 +152,7 @@ export type ErrorCode =
   | "contact_already_offered"
   | "ticket_not_found"
   | "ticket_matched"
+  | "no_ticket_waiting"
   | "matchmaker_full";
 
 const STATUS: Record<ErrorCode, number> = {
@@ -185,6 +186,7 @@ const STATUS: Record<ErrorCode, number> = {
   contact_already_offered: 409,
   ticket_not_found: 404,
   ticket_matched: 409,
+  no_ticket_waiting: 409,
   matchmaker_full: 429,
 };
 
@@ -395,6 +397,13 @@ export function parseMatch(body: unknown, pathMajor: number): { v: string; timeC
   const v = checkVersion(o.v, pathMajor);
   const timeControl = parseTimeControl(o.timeControl);
   return { v, timeControl, seatSecret: parseSeatSecret(o.seatSecret) };
+}
+
+/** `POST /v2/match/switch` (2.1): the Time Control to switch a waiting Ticket to. */
+export function parseSwitch(body: unknown, pathMajor: number): TimeControl {
+  const o = asObject(body);
+  checkVersion(o.v, pathMajor);
+  return parseTimeControl(o.timeControl);
 }
 
 /** `PUT /v2/contact-invites/{id}`: the creator chooses its own seat secret, so a retry is idempotent. */

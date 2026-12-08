@@ -2,6 +2,13 @@
 // Tickets with the same Time Control. Two paired Tickets' seat-secret hashes become the two Seats
 // of a new Game, so neither phone needs anything more than the secret it chose.
 //
+// From protocol 2.1 (ADR 0008) a waiting answer lists the other Time Controls at which a Ticket
+// opened before the caller's waits, and a Ticket may switch to one of them: it joins the oldest
+// Ticket there, which keeps the Time Control it asked for. Only Tickets opened earlier are listed or
+// joined, so only the arriving player is offered a switch. The list is in offer order (owner,
+// 2026-12-08; offerOrder below): the longest wait first, then the nearest days when two have waited
+// a similar time.
+//
 // It also counts Tickets per source for the daily summary. A source is the client key from
 // src/address-key.ts, an HMAC of the client's grouped address under a key that is never stored, so
 // these counts hold no address. The day's counts are deleted once its summary is written.
@@ -30,6 +37,27 @@ export interface MatchmakerDay {
   tickets: number;
   sources: number;
   topShare: number;
+}
+
+/** Two Time Controls whose oldest Tickets were opened this close count as a similar wait (2.1). */
+export const SIMILAR_WAIT_MS = 3_600_000;
+
+/**
+ * [waiting] in offer order for a caller at [own] days (protocol.md "Offer order"): sorted by when
+ * each Time Control's oldest Ticket was [opened], oldest first; cut into groups, each starting at
+ * the first Time Control not yet grouped and taking every following one opened at most
+ * SIMILAR_WAIT_MS after that first, so the hour never chains; inside a group, nearest [own] first,
+ * then the shorter days.
+ */
+export function offerOrder<T extends { tc: TimeControl; opened: number }>(waiting: T[], own: number): T[] {
+  const near = (a: T, b: T) => Math.abs(a.tc.days - own) - Math.abs(b.tc.days - own) || a.tc.days - b.tc.days;
+  const groups: T[][] = [];
+  for (const w of [...waiting].sort((a, b) => a.opened - b.opened || near(a, b))) {
+    const group = groups.at(-1);
+    if (group && w.opened - group[0]!.opened <= SIMILAR_WAIT_MS) group.push(w);
+    else groups.push([w]);
+  }
+  return groups.flatMap((g) => g.sort(near));
 }
 
 export class Matchmaker extends DurableObject<Env> {
@@ -69,6 +97,29 @@ export class Matchmaker extends DurableObject<Env> {
     return this.sql.exec<TicketRow>("SELECT * FROM tickets WHERE seat_hash = ?", seatHash).toArray()[0] ?? null;
   }
 
+  /** Tickets opened before [ticket]: first in, first out, as pairing orders them. */
+  private static readonly OLDER = "(created_at < ? OR (created_at = ? AND rowid < ?))";
+
+  private rowid(seatHash: string): number {
+    return this.sql.exec<{ id: number }>("SELECT rowid AS id FROM tickets WHERE seat_hash = ?", seatHash).one().id;
+  }
+
+  /** The canonical Time Controls at which a Ticket opened before [ticket] waits, in offer order (2.1). */
+  private waitingTimeControls(ticket: TicketRow): TimeControl[] {
+    const rowid = this.rowid(ticket.seat_hash);
+    const waiting = this.sql
+      .exec<{ tc: string; opened: number }>(
+        `SELECT tc, MIN(created_at) AS opened FROM tickets WHERE game_id IS NULL AND tc != ? AND ${Matchmaker.OLDER} GROUP BY tc`,
+        ticket.tc,
+        ticket.created_at,
+        ticket.created_at,
+        rowid,
+      )
+      .toArray()
+      .map((r) => ({ tc: JSON.parse(r.tc) as TimeControl, opened: r.opened }));
+    return offerOrder(waiting, (JSON.parse(ticket.tc) as TimeControl).days).map((w) => w.tc);
+  }
+
   private purge(now: number): void {
     this.sql.exec("DELETE FROM tickets WHERE expires_at <= ?", now);
   }
@@ -88,45 +139,23 @@ export class Matchmaker extends DurableObject<Env> {
       source,
     );
     const tc = timeControlKey(timeControl);
-    const partner = this.sql
-      .exec<TicketRow>("SELECT * FROM tickets WHERE game_id IS NULL AND tc = ? ORDER BY created_at, rowid LIMIT 1", tc)
-      .toArray()[0];
-    if (!partner) {
-      this.sql.exec(
-        "INSERT INTO tickets (seat_hash, v, tc, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
-        seatHash,
-        v,
-        tc,
-        now,
-        now + TICKET_TTL_MS,
-      );
-      recordEvent(this.env, "match_waiting");
-      return this.answer(this.ticket(seatHash)!, now);
-    }
-
-    // Both Tickets become matched before the first await, so no other request can take the partner.
-    const gameId = this.env.GAME.newUniqueId().toString();
-    const partnerSide = SIDES[crypto.getRandomValues(new Uint8Array(1))[0]! & 1]!;
     this.sql.exec(
-      "UPDATE tickets SET game_id = ?, side = ?, started_at = ?, expires_at = ? WHERE seat_hash = ?",
-      gameId,
-      partnerSide,
-      now,
-      now + TICKET_TTL_MS,
-      partner.seat_hash,
-    );
-    this.sql.exec(
-      "INSERT INTO tickets (seat_hash, v, tc, created_at, expires_at, game_id, side, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO tickets (seat_hash, v, tc, created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
       seatHash,
       v,
       tc,
       now,
       now + TICKET_TTL_MS,
-      gameId,
-      opponentOf(partnerSide),
-      now,
     );
-    recordEvent(this.env, "match_paired");
+    const partner = this.sql
+      .exec<TicketRow>("SELECT * FROM tickets WHERE game_id IS NULL AND tc = ? AND seat_hash != ? ORDER BY created_at, rowid LIMIT 1", tc, seatHash)
+      .toArray()[0];
+    if (partner) {
+      this.pair(partner.seat_hash, seatHash, tc, now);
+      recordEvent(this.env, "match_paired");
+    } else {
+      recordEvent(this.env, "match_waiting");
+    }
     return this.answer(this.ticket(seatHash)!, now);
   }
 
@@ -137,6 +166,52 @@ export class Matchmaker extends DurableObject<Env> {
     const ticket = this.ticket(seatHash);
     if (!ticket) return fail("ticket_not_found", "No such Ticket, or it expired");
     return this.answer(ticket, now);
+  }
+
+  /**
+   * Switches [seatHash]'s waiting Ticket to [timeControl] (2.1): it pairs with the oldest Ticket
+   * opened before it that waits there, which keeps its own Time Control. `no_ticket_waiting` when
+   * there is none, and the Ticket keeps waiting unchanged; a matched Ticket answers `ticket_matched`
+   * with its Game, as a cancel does.
+   */
+  async switchTo(seatHash: string, timeControl: TimeControl): Promise<Reply> {
+    const now = Date.now();
+    this.purge(now);
+    const ticket = this.ticket(seatHash);
+    if (!ticket) return fail("ticket_not_found", "No such Ticket, or it expired");
+    if (ticket.game_id !== null) {
+      const matched = await this.answer(ticket, now);
+      return fail("ticket_matched", "The Ticket was already matched", matched.body as Record<string, unknown>);
+    }
+    const tc = timeControlKey(timeControl);
+    const partner = this.sql
+      .exec<TicketRow>(
+        `SELECT * FROM tickets WHERE game_id IS NULL AND tc = ? AND seat_hash != ? AND ${Matchmaker.OLDER} ORDER BY created_at, rowid LIMIT 1`,
+        tc,
+        seatHash,
+        ticket.created_at,
+        ticket.created_at,
+        this.rowid(seatHash),
+      )
+      .toArray()[0];
+    if (!partner) return fail("no_ticket_waiting", "No Ticket waits at that Time Control");
+
+    this.pair(partner.seat_hash, seatHash, tc, now);
+    recordEvent(this.env, "match_paired");
+    recordEvent(this.env, "match_switched");
+    return this.answer(this.ticket(seatHash)!, now);
+  }
+
+  /**
+   * Marks [older] and [newer] (both stored) matched into one new Game on [tc], with random sides.
+   * Callers pair before their first await, so no other request can take either Ticket.
+   */
+  private pair(older: string, newer: string, tc: string, now: number): void {
+    const gameId = this.env.GAME.newUniqueId().toString();
+    const olderSide = SIDES[crypto.getRandomValues(new Uint8Array(1))[0]! & 1]!;
+    const update = "UPDATE tickets SET tc = ?, game_id = ?, side = ?, started_at = ?, expires_at = ? WHERE seat_hash = ?";
+    this.sql.exec(update, tc, gameId, olderSide, now, now + TICKET_TTL_MS, older);
+    this.sql.exec(update, tc, gameId, opponentOf(olderSide), now, now + TICKET_TTL_MS, newer);
   }
 
   /** Withdraws a waiting Ticket. A matched one stays, and the answer carries its Game. */
@@ -154,7 +229,11 @@ export class Matchmaker extends DurableObject<Env> {
   }
 
   private async answer(ticket: TicketRow, now: number): Promise<Reply> {
-    if (ticket.game_id === null) return ok({ status: "waiting", ticketExpiresAt: ticket.expires_at });
+    if (ticket.game_id === null) {
+      const waitingTimeControls = this.waitingTimeControls(ticket);
+      // Absent rather than empty, so a 2.0 phone's answer is unchanged when there is nothing to list.
+      return ok({ status: "waiting", ticketExpiresAt: ticket.expires_at, ...(waitingTimeControls.length ? { waitingTimeControls } : {}) });
+    }
     if (!ticket.game_ready) await this.createGame(ticket.game_id);
     return ok({
       status: "matched",

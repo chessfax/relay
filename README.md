@@ -302,7 +302,7 @@ node scripts/relay-smoke.mjs https://staging.chessfax.com --commit $(git rev-par
 npm run deploy -- production        # applies pending migrations
 curl https://chessfax.com/health
 curl https://chess-relay.yarosz.com/health   # the same commit
-# expect: {"status":"ok","protocol":"2.0","majors":[1,2],"commit":"<the commit>"}
+# expect: {"status":"ok","protocol":"2.1","majors":[1,2],"commit":"<the commit>"}
 ```
 
 `npm run deploy` (scripts/deploy.mjs) refuses to deploy unless the installed wrangler, and the

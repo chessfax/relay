@@ -29,6 +29,7 @@ import {
   parseContactInvite,
   parseCreate,
   parseMatch,
+  parseSwitch,
   parseSeatRequest,
   parseSince,
   parseSync,
@@ -78,6 +79,7 @@ const ROUTES: Route[] = [
       DELETE: { name: "match_cancel", handler: cancelTicket },
     },
   },
+  { pattern: /^\/match\/switch$/, majors: V2, methods: { POST: { name: "match_switch", handler: switchTicket } } },
   {
     pattern: /^\/contact-invites\/([^/]+)$/,
     majors: V2,
@@ -402,6 +404,13 @@ async function readTicket(request: Request, env: Env): Promise<Response> {
 
 async function cancelTicket(request: Request, env: Env): Promise<Response> {
   return respond(await matchmaker(env, request).cancel(await ticketHash(request)));
+}
+
+/** 2.1: the bearer first, then the body, then the Matchmaker (protocol.md "Switching Time Control (v2.1)"). */
+async function switchTicket(request: Request, env: Env, major: number): Promise<Response> {
+  const seatHash = await ticketHash(request);
+  const timeControl = parseSwitch(await body(request), major);
+  return respond(await matchmaker(env, request).switchTo(seatHash, timeControl));
 }
 
 // ---- v2: Contact Invites ----------------------------------------------------------------------

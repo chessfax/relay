@@ -46,7 +46,10 @@ _Avoid_: request, queue entry, seek
 
 **Matchmaker**:
 The part of the Relay that holds the waiting Tickets and pairs a new Ticket with the oldest waiting
-one on the same Time Control.
+one on the same Time Control. From protocol 2.1 it also tells a waiting Ticket which other Time
+Controls have an older Ticket waiting (`waitingTimeControls`), and lets it switch to one of them
+(Switching Time Control, ADR 0008): it joins the oldest Ticket there, which keeps its own Time
+Control.
 _Avoid_: lobby, matcher, queue
 
 **Invite Code**:

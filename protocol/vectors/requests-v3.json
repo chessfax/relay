@@ -1,0 +1,2169 @@
+{
+  "about": "Protocol v3.0 (protocol.md \"v3.0\"): every request with its method, fixed path, authentication, the v2 request it replaces, an example and its answer; cases of behaviour and errors (each case names the request majors the Relay serves, the Game's pin where one exists, any earlier requests in before, and a repeat count for a rate limit); /v3/sync's per-Game errors; the live socket's subprotocol lists; and the page's own URLs. No path or query string carries an id. A client's tests record every request the client sends and check that its method and path are one of these pairs, with no query string. scripts/check.mjs checks this file against itself, against the Errors and Request shapes tables of protocol.md, and against vectors/log-code.json.",
+  "requests": [
+    {
+      "name": "health",
+      "method": "GET",
+      "path": "/health",
+      "auth": "none",
+      "replaces": "GET /health",
+      "example": {
+        "headers": {},
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "status": "ok",
+          "protocol": "3.0",
+          "majors": [
+            1,
+            2,
+            3
+          ],
+          "commit": "9f2c1e0"
+        }
+      }
+    },
+    {
+      "name": "games_create",
+      "method": "POST",
+      "path": "/v3/games",
+      "auth": "none",
+      "replaces": "POST /v2/games",
+      "example": {
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "side": "white",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 3
+          },
+          "invite": "code"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "v": "2.0",
+          "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+          "side": "white",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 3
+          },
+          "seatSecret": "qIuqkDpruVbdeM9aOAsNixoqjlsqQ1ahBfSkma7EOMg",
+          "inviteCode": "ABCD-EFGH",
+          "inviteExpiresAt": 1790172800000,
+          "serverTime": 1790000000000
+        }
+      }
+    },
+    {
+      "name": "invite_redeem",
+      "method": "POST",
+      "path": "/v3/invites/redeem",
+      "auth": "none",
+      "replaces": "POST /v2/invites/{code}/redeem",
+      "example": {
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "inviteCode": "ABCD-EFGH",
+          "seatSecret": "Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "v": "2.0",
+          "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+          "side": "black",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 3
+          },
+          "startedAt": 1790000500000,
+          "serverTime": 1790000500000
+        }
+      }
+    },
+    {
+      "name": "game_join",
+      "method": "POST",
+      "path": "/v3/games/join",
+      "auth": "none",
+      "replaces": "POST /v2/games/{gameId}/join",
+      "example": {
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "gameId": "ad882fa6affb547f9d81dc41f75384fa62be9f3ec476bcd1c9125b8c69b41cc3",
+          "joinToken": "pm4g3yrWpB3CrLtk1Q2tq7QWTVOQmh-CGNOmBX3Htaw",
+          "seatSecret": "Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "v": "2.0",
+          "gameId": "ad882fa6affb547f9d81dc41f75384fa62be9f3ec476bcd1c9125b8c69b41cc3",
+          "side": "white",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 3
+          },
+          "startedAt": 1790100000000,
+          "serverTime": 1790100000000
+        }
+      }
+    },
+    {
+      "name": "invite_cancel",
+      "method": "POST",
+      "path": "/v3/invites/cancel",
+      "auth": "bearer",
+      "replaces": "DELETE /v2/games/{gameId}/invite",
+      "example": {
+        "headers": {
+          "Authorization": "Bearer qIuqkDpruVbdeM9aOAsNixoqjlsqQ1ahBfSkma7EOMg"
+        },
+        "body": {
+          "v": "3.0",
+          "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "cancelled": true,
+          "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e"
+        }
+      }
+    },
+    {
+      "name": "sync",
+      "method": "POST",
+      "path": "/v3/sync",
+      "auth": "body",
+      "replaces": "POST /v2/sync and GET /v2/games/{gameId}/events",
+      "example": {
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "games": [
+            {
+              "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+              "seatSecret": "Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU",
+              "since": 3
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "results": [
+            {
+              "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+              "ok": true,
+              "game": {
+                "v": "2.0",
+                "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+                "status": "active",
+                "side": "black",
+                "timeControl": {
+                  "kind": "correspondence",
+                  "days": 3
+                },
+                "createdAt": 1790000000000,
+                "startedAt": 1790000500000,
+                "inviteExpiresAt": null,
+                "latestSeq": 3,
+                "latestPly": 2,
+                "openDrawBy": null,
+                "deadline": 1790259700000,
+                "ended": null,
+                "rematch": null,
+                "serverTime": 1790001000000,
+                "entries": []
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "events_append",
+      "method": "POST",
+      "path": "/v3/events",
+      "auth": "bearer",
+      "replaces": "POST /v2/games/{gameId}/events",
+      "example": {
+        "headers": {
+          "Authorization": "Bearer Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        },
+        "body": {
+          "v": "2.0",
+          "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+          "seq": 3,
+          "ply": 2,
+          "kind": "move",
+          "uci": "e7e5",
+          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "entry": {
+            "v": "2.0",
+            "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+            "seq": 3,
+            "ply": 2,
+            "side": "black",
+            "kind": "move",
+            "uci": "e7e5",
+            "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+            "serverTime": 1790001000000
+          }
+        }
+      }
+    },
+    {
+      "name": "live_ticket",
+      "method": "POST",
+      "path": "/v3/live/ticket",
+      "auth": "bearer",
+      "replaces": "none (new)",
+      "example": {
+        "headers": {
+          "Authorization": "Bearer Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        },
+        "body": {
+          "v": "3.0",
+          "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "ticket": "x-q5SdM8Zl7UlWDszUwfW_-zky6mRL0RgG4DzAdIdv5L_v6ldVwYZ4WffghVA7v_R5PM8R7Z4OSjKWW-hEkXP14jWzujCRdf1Ax_uk23upLtvtRL8l1iEhmgRKUdd5bh5rb1oQ",
+          "expiresAt": 1790001060000
+        }
+      }
+    },
+    {
+      "name": "live",
+      "method": "GET",
+      "path": "/v3/live",
+      "auth": "ticket",
+      "replaces": "GET /v2/games/{gameId}/live",
+      "example": {
+        "headers": {
+          "Upgrade": "websocket",
+          "Sec-WebSocket-Protocol": "chessfax.v3, ticket.x-q5SdM8Zl7UlWDszUwfW_-zky6mRL0RgG4DzAdIdv5L_v6ldVwYZ4WffghVA7v_R5PM8R7Z4OSjKWW-hEkXP14jWzujCRdf1Ax_uk23upLtvtRL8l1iEhmgRKUdd5bh5rb1oQ"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 101,
+        "body": null
+      }
+    },
+    {
+      "name": "match_open",
+      "method": "POST",
+      "path": "/v3/match",
+      "auth": "none",
+      "replaces": "POST /v2/match",
+      "example": {
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 3
+          },
+          "seatSecret": "EySCHMhIFaFWuKE4EImaExOzAU6bHY5Sf9V08sTMIP0"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "status": "waiting",
+          "ticketExpiresAt": 1790604800000
+        }
+      }
+    },
+    {
+      "name": "match_read",
+      "method": "GET",
+      "path": "/v3/match",
+      "auth": "bearer",
+      "replaces": "GET /v2/match",
+      "example": {
+        "headers": {
+          "Authorization": "Bearer EySCHMhIFaFWuKE4EImaExOzAU6bHY5Sf9V08sTMIP0"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "status": "matched",
+          "v": "2.0",
+          "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+          "side": "black",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 3
+          },
+          "startedAt": 1790000500000,
+          "serverTime": 1790000600000
+        }
+      }
+    },
+    {
+      "name": "match_cancel",
+      "method": "POST",
+      "path": "/v3/match/cancel",
+      "auth": "bearer",
+      "replaces": "DELETE /v2/match",
+      "example": {
+        "headers": {
+          "Authorization": "Bearer EySCHMhIFaFWuKE4EImaExOzAU6bHY5Sf9V08sTMIP0"
+        },
+        "body": {
+          "v": "3.0"
+        }
+      },
+      "response": {
+        "status": 409,
+        "body": {
+          "error": {
+            "code": "ticket_matched",
+            "message": "…",
+            "status": "matched",
+            "v": "2.0",
+            "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+            "side": "black",
+            "timeControl": {
+              "kind": "correspondence",
+              "days": 3
+            },
+            "startedAt": 1790000500000,
+            "serverTime": 1790000600000
+          }
+        }
+      }
+    },
+    {
+      "name": "contact_invite_open",
+      "method": "POST",
+      "path": "/v3/contact-invites/open",
+      "auth": "none",
+      "replaces": "PUT /v2/contact-invites/{id}",
+      "example": {
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "contactInviteId": "7a1d9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c",
+          "side": "white",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 3
+          },
+          "seatSecret": "qIuqkDpruVbdeM9aOAsNixoqjlsqQ1ahBfSkma7EOMg"
+        }
+      },
+      "response": {
+        "status": 201,
+        "body": {
+          "v": "2.0",
+          "gameId": "ad882fa6affb547f9d81dc41f75384fa62be9f3ec476bcd1c9125b8c69b41cc3",
+          "side": "white",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 3
+          },
+          "inviteExpiresAt": 1790172800000,
+          "serverTime": 1790000000000
+        }
+      }
+    },
+    {
+      "name": "contact_invite_read",
+      "method": "POST",
+      "path": "/v3/contact-invites/read",
+      "auth": "none",
+      "replaces": "GET /v2/contact-invites/{id}",
+      "example": {
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "contactInviteId": "7a1d9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 3
+          },
+          "side": "black",
+          "inviteExpiresAt": 1790172800000
+        }
+      }
+    },
+    {
+      "name": "contact_invite_redeem",
+      "method": "POST",
+      "path": "/v3/contact-invites/redeem",
+      "auth": "none",
+      "replaces": "POST /v2/contact-invites/{id}/redeem",
+      "example": {
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "contactInviteId": "7a1d9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c",
+          "seatSecret": "Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "v": "2.0",
+          "gameId": "ad882fa6affb547f9d81dc41f75384fa62be9f3ec476bcd1c9125b8c69b41cc3",
+          "side": "black",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 3
+          },
+          "startedAt": 1790000500000,
+          "serverTime": 1790000500000
+        }
+      }
+    },
+    {
+      "name": "contact_invite_cancel",
+      "method": "POST",
+      "path": "/v3/contact-invites/cancel",
+      "auth": "bearer",
+      "replaces": "DELETE /v2/contact-invites/{id}",
+      "example": {
+        "headers": {
+          "Authorization": "Bearer qIuqkDpruVbdeM9aOAsNixoqjlsqQ1ahBfSkma7EOMg"
+        },
+        "body": {
+          "v": "3.0",
+          "contactInviteId": "7a1d9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "cancelled": true,
+          "gameId": "ad882fa6affb547f9d81dc41f75384fa62be9f3ec476bcd1c9125b8c69b41cc3"
+        }
+      }
+    },
+    {
+      "name": "log_index",
+      "method": "GET",
+      "path": "/v3/log",
+      "auth": "none",
+      "replaces": "GET /v2/log",
+      "example": {
+        "headers": {},
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "first": "2026-12-05",
+          "latest": "2026-12-05",
+          "days": [
+            {
+              "day": "2026-12-05",
+              "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+              "count": 1,
+              "root": "a7e264f802a5ce5a54ea880590e79c8e9ae76ef015b8fa8d0a84f4ac58216577",
+              "fingerprint": "b355e4796ad451b7ab4219202db9f033da6069ce4d2d3d2b6e8a7eff4a801307"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "log_day",
+      "method": "POST",
+      "path": "/v3/log/day",
+      "auth": "none",
+      "replaces": "GET /v2/log/{YYYY-MM-DD}",
+      "example": {
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "day": "2026-12-05"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "day": "2026-12-05",
+          "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+          "count": 1,
+          "root": "a7e264f802a5ce5a54ea880590e79c8e9ae76ef015b8fa8d0a84f4ac58216577",
+          "fingerprint": "b355e4796ad451b7ab4219202db9f033da6069ce4d2d3d2b6e8a7eff4a801307",
+          "entries": [
+            {
+              "h": "f7b3d7728729b22f8d8fa2ec956a5a47292e9bfd868a2c6dc449b8073841df14",
+              "game": "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb",
+              "timeControl": {
+                "kind": "correspondence",
+                "days": 3
+              },
+              "moves": [
+                "e2e4",
+                "e7e5",
+                "d1h5"
+              ],
+              "days": [
+                1,
+                1,
+                2
+              ],
+              "endDay": 3,
+              "ending": "resignation",
+              "result": "1-0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "log_entry",
+      "method": "POST",
+      "path": "/v3/log/entry",
+      "auth": "none",
+      "replaces": "GET /v2/log/{YYYY-MM-DD}/{h}",
+      "example": {
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "day": "2026-12-05",
+          "h": "f7b3d7728729b22f8d8fa2ec956a5a47292e9bfd868a2c6dc449b8073841df14"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "day": "2026-12-05",
+          "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+          "count": 1,
+          "root": "a7e264f802a5ce5a54ea880590e79c8e9ae76ef015b8fa8d0a84f4ac58216577",
+          "fingerprint": "b355e4796ad451b7ab4219202db9f033da6069ce4d2d3d2b6e8a7eff4a801307",
+          "i": 0,
+          "proof": [],
+          "entry": {
+            "h": "f7b3d7728729b22f8d8fa2ec956a5a47292e9bfd868a2c6dc449b8073841df14",
+            "game": "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb",
+            "timeControl": {
+              "kind": "correspondence",
+              "days": 3
+            },
+            "moves": [
+              "e2e4",
+              "e7e5",
+              "d1h5"
+            ],
+            "days": [
+              1,
+              1,
+              2
+            ],
+            "endDay": 3,
+            "ending": "resignation",
+            "result": "1-0"
+          }
+        }
+      }
+    },
+    {
+      "name": "find",
+      "method": "POST",
+      "path": "/v3/find",
+      "auth": "none",
+      "replaces": "none (ADR 0007 section 3)",
+      "example": {
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "code": {
+            "lo": 612000000,
+            "hi": 612400000
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "through": "2026-12-05",
+          "count": 0,
+          "rows": [],
+          "days": {},
+          "next": null
+        }
+      }
+    }
+  ],
+  "cases": [
+    {
+      "name": "malformed_game_id",
+      "why": "A gameId that isn't 64 lowercase hex characters gets the error v2 gave it in the path.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/events",
+        "query": null,
+        "headers": {
+          "Authorization": "Bearer Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        },
+        "body": {
+          "v": "2.0",
+          "gameId": "5F0C",
+          "seq": 3,
+          "ply": 2,
+          "kind": "move",
+          "uci": "e7e5",
+          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+        }
+      },
+      "status": 404,
+      "code": "game_not_found"
+    },
+    {
+      "name": "malformed_contact_invite_id",
+      "why": "As v2's path.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/contact-invites/read",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "contactInviteId": "7a1d"
+        }
+      },
+      "status": 400,
+      "code": "bad_request"
+    },
+    {
+      "name": "malformed_invite_code",
+      "why": "An inviteCode that can't be a code.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/invites/redeem",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "inviteCode": "ABC",
+          "seatSecret": "Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        }
+      },
+      "status": 400,
+      "code": "bad_request"
+    },
+    {
+      "name": "missing_id",
+      "why": "A missing id is bad_request, whatever v2 gave a malformed one.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/events",
+        "query": null,
+        "headers": {
+          "Authorization": "Bearer Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        },
+        "body": {
+          "v": "2.0",
+          "seq": 3,
+          "ply": 2,
+          "kind": "move",
+          "uci": "e7e5",
+          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+        }
+      },
+      "status": 400,
+      "code": "bad_request"
+    },
+    {
+      "name": "unsealed_day",
+      "why": "A day that isn't sealed, malformed or not.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/log/day",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "day": "2026-12-06"
+        }
+      },
+      "status": 404,
+      "code": "not_found"
+    },
+    {
+      "name": "malformed_day",
+      "why": "A malformed day, as an unsealed one.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/log/day",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "day": "2026-1-5"
+        }
+      },
+      "status": 404,
+      "code": "not_found"
+    },
+    {
+      "name": "malformed_h",
+      "why": "A malformed h, as one the day does not hold.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/log/entry",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "day": "2026-12-05",
+          "h": "F7B3"
+        }
+      },
+      "status": 404,
+      "code": "not_found"
+    },
+    {
+      "name": "entry_not_in_day",
+      "why": "An h the day does not hold.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/log/entry",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "day": "2026-12-05",
+          "h": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      },
+      "status": 404,
+      "code": "not_found"
+    },
+    {
+      "name": "append_v3_on_v2_game",
+      "why": "An append's v is the Game's pin; a served major that isn't the Game's is version_mismatch from the Game.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": {
+        "v": "2.0"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v3/events",
+        "query": null,
+        "headers": {
+          "Authorization": "Bearer Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        },
+        "body": {
+          "v": "3.0",
+          "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+          "seq": 3,
+          "ply": 2,
+          "kind": "move",
+          "uci": "e7e5",
+          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+        }
+      },
+      "status": 409,
+      "code": "version_mismatch",
+      "extra": {
+        "gameV": "2.0"
+      }
+    },
+    {
+      "name": "append_unserved_v",
+      "why": "An append's v of a major the Relay doesn't serve.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": {
+        "v": "2.0"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v3/events",
+        "query": null,
+        "headers": {
+          "Authorization": "Bearer Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        },
+        "body": {
+          "v": "9.0",
+          "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+          "seq": 3,
+          "ply": 2,
+          "kind": "move",
+          "uci": "e7e5",
+          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+        }
+      },
+      "status": 400,
+      "code": "unsupported_version",
+      "extra": {
+        "majors": [
+          1,
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "name": "body_v_of_another_major",
+      "why": "A v3 body other than an append with v of a served major other than 3: one error.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/games",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "2.0",
+          "side": "white",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 3
+          },
+          "invite": "code"
+        }
+      },
+      "status": 400,
+      "code": "bad_request"
+    },
+    {
+      "name": "body_v_unserved",
+      "why": "A v3 body with v of a major the Relay doesn't serve.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/games",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "9.0",
+          "side": "white",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 3
+          },
+          "invite": "code"
+        }
+      },
+      "status": 400,
+      "code": "unsupported_version",
+      "extra": {
+        "majors": [
+          1,
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "name": "v3_append_on_v1_game",
+      "why": "/v3/ serves a v1 Game: the Game's pin picks the parser.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": {
+        "v": "1.0"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v3/events",
+        "query": null,
+        "headers": {
+          "Authorization": "Bearer Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        },
+        "body": {
+          "v": "1.0",
+          "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+          "seq": 3,
+          "ply": 2,
+          "kind": "move",
+          "uci": "e7e5",
+          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+        }
+      },
+      "status": 201,
+      "code": null
+    },
+    {
+      "name": "v3_append_on_v2_game",
+      "why": "/v3/ serves a v2 Game.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": {
+        "v": "2.0"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v3/events",
+        "query": null,
+        "headers": {
+          "Authorization": "Bearer Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        },
+        "body": {
+          "v": "2.0",
+          "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+          "seq": 3,
+          "ply": 2,
+          "kind": "move",
+          "uci": "e7e5",
+          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+        }
+      },
+      "status": 201,
+      "code": null
+    },
+    {
+      "name": "v3_sync_on_v1_game",
+      "why": "A v1 Game read through /v3/sync is v1's object.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": {
+        "v": "1.0"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v3/sync",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "games": [
+            {
+              "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+              "seatSecret": "Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU",
+              "since": 0
+            }
+          ]
+        }
+      },
+      "status": 200,
+      "code": null,
+      "extra": {
+        "results[0].game.v": "1.0"
+      }
+    },
+    {
+      "name": "v3_create_gamev_1",
+      "why": "gameV 1.0 is refused: the Relay cannot tell a rematch from a plain create, and a v1 Game is never published and cannot be lost on time.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/games",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "gameV": "1.0",
+          "side": "black",
+          "daysPerMove": 3,
+          "invite": "token"
+        }
+      },
+      "status": 400,
+      "code": "bad_request"
+    },
+    {
+      "name": "v3_rematch_of_v1_game",
+      "why": "A v3 client rematching a v1 Game omits gameV, so the rematch gets the default pin 2.0; an Opponent on Chess 0.6.x then sees Update Chess.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/games",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "side": "black",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 3
+          },
+          "invite": "token"
+        }
+      },
+      "status": 201,
+      "code": null,
+      "extra": {
+        "v": "2.0"
+      }
+    },
+    {
+      "name": "v3_create_gamev_2",
+      "why": "A rematch of a 2.0 Game sends the old Game's pin.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/games",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "gameV": "2.0",
+          "side": "black",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 3
+          },
+          "invite": "token"
+        }
+      },
+      "status": 201,
+      "code": null,
+      "extra": {
+        "v": "2.0"
+      }
+    },
+    {
+      "name": "v3_create_gamev_3",
+      "why": "gameV 3.0 is allowed before the flip; a v2 client gets version_mismatch on that Game.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/games",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "gameV": "3.0",
+          "side": "black",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 3
+          },
+          "invite": "token"
+        }
+      },
+      "status": 201,
+      "code": null,
+      "extra": {
+        "v": "3.0"
+      }
+    },
+    {
+      "name": "v3_create_default_after_flip",
+      "why": "Once major 2 is retired the default pin is 3.0.",
+      "relayMajors": [
+        1,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/games",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "side": "black",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 3
+          },
+          "invite": "token"
+        }
+      },
+      "status": 201,
+      "code": null,
+      "extra": {
+        "v": "3.0"
+      }
+    },
+    {
+      "name": "v3_rematch_of_v2_game_after_flip",
+      "why": "A rematch of a 2.0 Game stays 2.0 after the flip [PV32].",
+      "relayMajors": [
+        1,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/games",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "gameV": "2.0",
+          "side": "black",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 3
+          },
+          "invite": "token"
+        }
+      },
+      "status": 201,
+      "code": null,
+      "extra": {
+        "v": "2.0"
+      }
+    },
+    {
+      "name": "v3_create_bad_gamev",
+      "why": "Any gameV but 2.0 and 3.0.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/games",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "gameV": "9.0",
+          "side": "white",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 3
+          },
+          "invite": "code"
+        }
+      },
+      "status": 400,
+      "code": "bad_request"
+    },
+    {
+      "name": "v2_on_v2_game",
+      "why": "A /v2/ request on a v2 Game, while major 2 is served: v2 unchanged.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": {
+        "v": "2.0"
+      },
+      "request": {
+        "method": "GET",
+        "path": "/v2/games/{gameId}/events",
+        "query": "since=0",
+        "headers": {
+          "Authorization": "Bearer Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        },
+        "body": null
+      },
+      "status": 200,
+      "code": null
+    },
+    {
+      "name": "v2_on_v1_game",
+      "why": "A /v2/ request on a v1 Game.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": {
+        "v": "1.0"
+      },
+      "request": {
+        "method": "GET",
+        "path": "/v2/games/{gameId}/events",
+        "query": "since=0",
+        "headers": {
+          "Authorization": "Bearer Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        },
+        "body": null
+      },
+      "status": 409,
+      "code": "version_mismatch",
+      "extra": {
+        "gameV": "1.0"
+      }
+    },
+    {
+      "name": "v2_after_retirement",
+      "why": "A /v2/ request on any Game once major 2 is retired.",
+      "relayMajors": [
+        1,
+        3
+      ],
+      "game": {
+        "v": "2.0"
+      },
+      "request": {
+        "method": "GET",
+        "path": "/v2/games/{gameId}/events",
+        "query": "since=0",
+        "headers": {
+          "Authorization": "Bearer Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        },
+        "body": null
+      },
+      "status": 400,
+      "code": "unsupported_version",
+      "extra": {
+        "majors": [
+          1,
+          3
+        ]
+      }
+    },
+    {
+      "name": "query_string",
+      "why": "A /v3/ request with a query string.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/sync",
+        "query": "since=3",
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "games": [
+            {
+              "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+              "seatSecret": "Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU",
+              "since": 3
+            }
+          ]
+        }
+      },
+      "status": 400,
+      "code": "bad_request"
+    },
+    {
+      "name": "empty_query_string",
+      "why": "Even an empty one: a bare ? at the end of the raw request URL. The Relay tests request.url, since a parsed URL's search is empty for both /v3/log and /v3/log?. The staging check sends this request.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "GET",
+        "path": "/v3/log",
+        "query": "",
+        "headers": {},
+        "body": null
+      },
+      "status": 400,
+      "code": "bad_request",
+      "rawUrl": "https://staging.chessfax.com/v3/log?"
+    },
+    {
+      "name": "missing_body",
+      "why": "A POST with no body.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": {
+        "v": "2.0"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v3/events",
+        "query": null,
+        "headers": {
+          "Authorization": "Bearer Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        },
+        "body": null,
+        "rawBody": ""
+      },
+      "status": 400,
+      "code": "bad_request"
+    },
+    {
+      "name": "unknown_field_ignored",
+      "why": "The Relay ignores a body field it does not know.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/contact-invites/read",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.1",
+          "contactInviteId": "7a1d9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c",
+          "later": true
+        }
+      },
+      "status": 200,
+      "code": null
+    },
+    {
+      "name": "rematch_offer",
+      "why": "A rematchOffer carries two Game ids, both in the body.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": {
+        "v": "2.0"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v3/events",
+        "query": null,
+        "headers": {
+          "Authorization": "Bearer qIuqkDpruVbdeM9aOAsNixoqjlsqQ1ahBfSkma7EOMg"
+        },
+        "body": {
+          "v": "2.0",
+          "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+          "seq": 9,
+          "ply": 8,
+          "kind": "rematchOffer",
+          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+          "rematch": {
+            "gameId": "ad882fa6affb547f9d81dc41f75384fa62be9f3ec476bcd1c9125b8c69b41cc3",
+            "joinToken": "pm4g3yrWpB3CrLtk1Q2tq7QWTVOQmh-CGNOmBX3Htaw"
+          }
+        }
+      },
+      "status": 201,
+      "code": null
+    },
+    {
+      "name": "order_size_before_bearer",
+      "why": "Size is checked before the bearer (v2's append read the bearer first).",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": {
+        "v": "2.0"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v3/events",
+        "query": null,
+        "headers": {},
+        "body": null,
+        "rawBody": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "status": 413,
+      "code": "body_too_large"
+    },
+    {
+      "name": "order_v_before_id",
+      "why": "v is checked before the ids.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/events",
+        "query": null,
+        "headers": {
+          "Authorization": "Bearer Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        },
+        "body": {
+          "v": "9.0",
+          "gameId": "zz",
+          "seq": 3,
+          "ply": 2,
+          "kind": "move",
+          "uci": "e7e5",
+          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+        }
+      },
+      "status": 400,
+      "code": "unsupported_version",
+      "extra": {
+        "majors": [
+          1,
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "name": "order_id_before_bearer",
+      "why": "The ids are checked before the bearer.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/events",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "2.0",
+          "gameId": "zz",
+          "seq": 3,
+          "ply": 2,
+          "kind": "move",
+          "uci": "e7e5",
+          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+        }
+      },
+      "status": 404,
+      "code": "game_not_found"
+    },
+    {
+      "name": "bearer_missing",
+      "why": "No bearer on a well-formed append.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": {
+        "v": "2.0"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v3/events",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "2.0",
+          "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+          "seq": 3,
+          "ply": 2,
+          "kind": "move",
+          "uci": "e7e5",
+          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+        }
+      },
+      "status": 401,
+      "code": "bad_seat_secret"
+    },
+    {
+      "name": "live_ticket_not_started",
+      "why": "A ticket for a Game nobody has joined.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": {
+        "v": "2.0"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v3/live/ticket",
+        "query": null,
+        "headers": {
+          "Authorization": "Bearer qIuqkDpruVbdeM9aOAsNixoqjlsqQ1ahBfSkma7EOMg"
+        },
+        "body": {
+          "v": "3.0",
+          "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e"
+        }
+      },
+      "status": 409,
+      "code": "game_not_started"
+    },
+    {
+      "name": "find_both_keys",
+      "why": "code and open together.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/find",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "code": {
+            "lo": 0,
+            "hi": 1
+          },
+          "open": [
+            "e2e4"
+          ]
+        }
+      },
+      "status": 400,
+      "code": "bad_request"
+    },
+    {
+      "name": "v1_join_on_v2_game",
+      "why": "Chess 0.6.x joining a 2.0 rematch made by a v3 client: version_mismatch, so it shows Update Chess.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": {
+        "v": "2.0"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v1/games/{gameId}/join",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "1.0",
+          "joinToken": "pm4g3yrWpB3CrLtk1Q2tq7QWTVOQmh-CGNOmBX3Htaw",
+          "seatSecret": "Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        }
+      },
+      "status": 409,
+      "code": "version_mismatch",
+      "extra": {
+        "gameV": "2.0"
+      }
+    },
+    {
+      "name": "v3_append_on_v3_game",
+      "why": "A Game pinned 3.0 takes appends with v 3.0 and v2's kinds.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": {
+        "v": "3.0"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v3/events",
+        "query": null,
+        "headers": {
+          "Authorization": "Bearer Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        },
+        "body": {
+          "v": "3.0",
+          "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+          "seq": 3,
+          "ply": 2,
+          "kind": "move",
+          "uci": "e7e5",
+          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+        }
+      },
+      "status": 201,
+      "code": null
+    },
+    {
+      "name": "cross_major_pairing",
+      "why": "A Ticket opened through /v2/ and one through /v3/ on the same Time Control are paired; the Game gets the default pin, 2.0 while major 2 is served.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "before": [
+        {
+          "method": "POST",
+          "path": "/v2/match",
+          "body": {
+            "v": "2.0",
+            "timeControl": {
+              "kind": "correspondence",
+              "days": 3
+            },
+            "seatSecret": "EySCHMhIFaFWuKE4EImaExOzAU6bHY5Sf9V08sTMIP0"
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/v3/match",
+          "body": {
+            "v": "3.0",
+            "timeControl": {
+              "kind": "correspondence",
+              "days": 3
+            },
+            "seatSecret": "Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/v3/match",
+        "query": null,
+        "headers": {
+          "Authorization": "Bearer Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU"
+        },
+        "body": null
+      },
+      "status": 200,
+      "code": null,
+      "extra": {
+        "status": "matched",
+        "v": "2.0"
+      }
+    },
+    {
+      "name": "not_found",
+      "why": "A path that matches no v3 path.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "POST",
+        "path": "/v3/games/events",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0"
+        }
+      },
+      "status": 404,
+      "code": "not_found"
+    },
+    {
+      "name": "method_not_allowed",
+      "why": "A v3 path with a method it doesn't take.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "GET",
+        "path": "/v3/games",
+        "query": null,
+        "headers": {},
+        "body": null
+      },
+      "status": 405,
+      "code": "method_not_allowed"
+    },
+    {
+      "name": "rate_limited_find",
+      "why": "The 31st /v3/find or /v3/log/entry from one client address within 60 seconds; sends Retry-After: 60.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "repeat": 31,
+      "request": {
+        "method": "POST",
+        "path": "/v3/find",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "code": {
+            "lo": 612000000,
+            "hi": 612400000
+          }
+        }
+      },
+      "status": 429,
+      "code": "rate_limited"
+    },
+    {
+      "name": "rate_limited_create",
+      "why": "The 11th create from one client address within 60 seconds, as v2.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": null,
+      "repeat": 11,
+      "request": {
+        "method": "POST",
+        "path": "/v3/games",
+        "query": null,
+        "headers": {},
+        "body": {
+          "v": "3.0",
+          "side": "black",
+          "timeControl": {
+            "kind": "correspondence",
+            "days": 3
+          },
+          "invite": "token"
+        }
+      },
+      "status": 429,
+      "code": "rate_limited"
+    },
+    {
+      "name": "v2_log_index_after_retirement",
+      "why": "GET /v2/log carries no id and stays served after major 2 is retired.",
+      "relayMajors": [
+        1,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "GET",
+        "path": "/v2/log",
+        "query": null,
+        "headers": {},
+        "body": null
+      },
+      "status": 200,
+      "code": null
+    },
+    {
+      "name": "v2_log_day_after_retirement",
+      "why": "GET /v2/log/{YYYY-MM-DD} stays served after major 2 is retired.",
+      "relayMajors": [
+        1,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "GET",
+        "path": "/v2/log/2026-12-05",
+        "query": null,
+        "headers": {},
+        "body": null
+      },
+      "status": 200,
+      "code": null
+    },
+    {
+      "name": "v2_log_entry_after_retirement",
+      "why": "GET /v2/log/{YYYY-MM-DD}/{h} carries an Entry Hash and is retired with major 2.",
+      "relayMajors": [
+        1,
+        3
+      ],
+      "game": null,
+      "request": {
+        "method": "GET",
+        "path": "/v2/log/2026-12-05/{h}",
+        "query": null,
+        "headers": {},
+        "body": null
+      },
+      "status": 400,
+      "code": "unsupported_version",
+      "extra": {
+        "majors": [
+          1,
+          3
+        ]
+      }
+    },
+    {
+      "name": "seat_hash_header_ignored_v3",
+      "why": "The Worker deletes X-Relay-Major and X-Relay-Seat-Hash from every request; a client cannot name a Seat by its hash.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": {
+        "v": "2.0"
+      },
+      "request": {
+        "method": "POST",
+        "path": "/v3/events",
+        "query": null,
+        "headers": {
+          "X-Relay-Major": "3",
+          "X-Relay-Seat-Hash": "abababababababababababababababababababababababababababababababab"
+        },
+        "body": {
+          "v": "2.0",
+          "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+          "seq": 3,
+          "ply": 2,
+          "kind": "move",
+          "uci": "e7e5",
+          "hash": "9c1b0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"
+        }
+      },
+      "status": 401,
+      "code": "bad_seat_secret"
+    },
+    {
+      "name": "seat_hash_header_ignored_v2",
+      "why": "The same on a v2 path: the Durable Object reads X-Relay-Seat-Hash only when the Worker set X-Relay-Major 3 on a /v3/live upgrade.",
+      "relayMajors": [
+        1,
+        2,
+        3
+      ],
+      "game": {
+        "v": "2.0"
+      },
+      "request": {
+        "method": "GET",
+        "path": "/v2/games/{gameId}/events",
+        "query": "since=0",
+        "headers": {
+          "X-Relay-Major": "3",
+          "X-Relay-Seat-Hash": "abababababababababababababababababababababababababababababababab"
+        },
+        "body": null
+      },
+      "status": 401,
+      "code": "bad_seat_secret"
+    }
+  ],
+  "sync": {
+    "about": "POST /v3/sync reports one Game's error as a result with ok false inside a 200, in request order; it never fails the batch for one Game.",
+    "request": {
+      "v": "3.0",
+      "games": [
+        {
+          "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+          "seatSecret": "Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU",
+          "since": 3
+        },
+        {
+          "gameId": "5F0C",
+          "seatSecret": "Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU",
+          "since": 0
+        },
+        {
+          "gameId": "ad882fa6affb547f9d81dc41f75384fa62be9f3ec476bcd1c9125b8c69b41cc3",
+          "seatSecret": "EySCHMhIFaFWuKE4EImaExOzAU6bHY5Sf9V08sTMIP0",
+          "since": 0
+        }
+      ]
+    },
+    "response": {
+      "status": 200,
+      "body": {
+        "results": [
+          {
+            "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+            "ok": true,
+            "game": {
+              "v": "2.0",
+              "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e",
+              "status": "active",
+              "side": "black",
+              "timeControl": {
+                "kind": "correspondence",
+                "days": 3
+              },
+              "createdAt": 1790000000000,
+              "startedAt": 1790000500000,
+              "inviteExpiresAt": null,
+              "latestSeq": 3,
+              "latestPly": 2,
+              "openDrawBy": null,
+              "deadline": 1790259700000,
+              "ended": null,
+              "rematch": null,
+              "serverTime": 1790001000000,
+              "entries": []
+            }
+          },
+          {
+            "gameId": "5F0C",
+            "ok": false,
+            "error": {
+              "code": "game_not_found",
+              "message": "…"
+            }
+          },
+          {
+            "gameId": "ad882fa6affb547f9d81dc41f75384fa62be9f3ec476bcd1c9125b8c69b41cc3",
+            "ok": false,
+            "error": {
+              "code": "bad_seat_secret",
+              "message": "…"
+            }
+          }
+        ]
+      }
+    },
+    "wholeBatch": [
+      {
+        "why": "six Games",
+        "status": 400,
+        "code": "bad_request"
+      },
+      {
+        "why": "a seatSecret that isn't 43 base64url characters",
+        "status": 400,
+        "code": "bad_request"
+      }
+    ]
+  },
+  "live": {
+    "about": "Sec-WebSocket-Protocol on GET /v3/live: exactly two values, chessfax.v3 and ticket.<134 base64url characters, the last canonical (A, Q, g or w)>, in any order, separated by commas and optional spaces, compared as written. Every other list gets 400 bad_request before the upgrade. A ticket that parses but fails to open gets 401 bad_live_ticket. The Relay answers 101 with Sec-WebSocket-Protocol: chessfax.v3.",
+    "selected": "chessfax.v3",
+    "ticketLength": 134,
+    "valid": [
+      {
+        "header": "chessfax.v3, ticket.x-q5SdM8Zl7UlWDszUwfW_-zky6mRL0RgG4DzAdIdv5L_v6ldVwYZ4WffghVA7v_R5PM8R7Z4OSjKWW-hEkXP14jWzujCRdf1Ax_uk23upLtvtRL8l1iEhmgRKUdd5bh5rb1oQ",
+        "ticket": "x-q5SdM8Zl7UlWDszUwfW_-zky6mRL0RgG4DzAdIdv5L_v6ldVwYZ4WffghVA7v_R5PM8R7Z4OSjKWW-hEkXP14jWzujCRdf1Ax_uk23upLtvtRL8l1iEhmgRKUdd5bh5rb1oQ"
+      },
+      {
+        "header": "ticket.x-q5SdM8Zl7UlWDszUwfW_-zky6mRL0RgG4DzAdIdv5L_v6ldVwYZ4WffghVA7v_R5PM8R7Z4OSjKWW-hEkXP14jWzujCRdf1Ax_uk23upLtvtRL8l1iEhmgRKUdd5bh5rb1oQ,chessfax.v3",
+        "ticket": "x-q5SdM8Zl7UlWDszUwfW_-zky6mRL0RgG4DzAdIdv5L_v6ldVwYZ4WffghVA7v_R5PM8R7Z4OSjKWW-hEkXP14jWzujCRdf1Ax_uk23upLtvtRL8l1iEhmgRKUdd5bh5rb1oQ"
+      }
+    ],
+    "invalid": [
+      {
+        "header": "ticket.x-q5SdM8Zl7UlWDszUwfW_-zky6mRL0RgG4DzAdIdv5L_v6ldVwYZ4WffghVA7v_R5PM8R7Z4OSjKWW-hEkXP14jWzujCRdf1Ax_uk23upLtvtRL8l1iEhmgRKUdd5bh5rb1oQ",
+        "why": "no chessfax.v3"
+      },
+      {
+        "header": "chessfax.v3",
+        "why": "no ticket"
+      },
+      {
+        "header": "chessfax.v3, ticket.x-q5SdM8Zl7UlWDszUwfW_-zky6mRL0RgG4DzAdIdv5L_v6ldVwYZ4WffghVA7v_R5PM8R7Z4OSjKWW-hEkXP14jWzujCRdf1Ax_uk23upLtvtRL8l1iEhmgRKUdd5bh5rb1oQ, ticket.9LBJDRQn1eOFVCel8ziNAmz-hlhmyWWIty9YDm0OEs2YmY3rTaJqoL_8Pwh31Mea_ALeZJfNhXGmVypF3AQ9nL-WnsopWqLj-F32lH8CV7nRR4wzL5Y-O6yYsusE5GmCKPdD2Q",
+        "why": "three values: two tickets"
+      },
+      {
+        "header": "chessfax.v3, ticket.x-q5SdM8Zl7UlWDszUwfW_-zky6mRL0RgG4DzAdIdv5L_v6ldVwYZ4WffghVA7v_R5PM8R7Z4OSjKWW-hEkXP14jWzujCRdf1Ax_uk23upLtvtRL8l1iEhmgRKUdd5bh5rb1oQ, game.5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e, seat.Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpU",
+        "why": "four values (v3's first design)"
+      },
+      {
+        "header": "chessfax.v3, chessfax.v3, ticket.x-q5SdM8Zl7UlWDszUwfW_-zky6mRL0RgG4DzAdIdv5L_v6ldVwYZ4WffghVA7v_R5PM8R7Z4OSjKWW-hEkXP14jWzujCRdf1Ax_uk23upLtvtRL8l1iEhmgRKUdd5bh5rb1oQ",
+        "why": "a repeated value"
+      },
+      {
+        "header": "Chessfax.v3, ticket.x-q5SdM8Zl7UlWDszUwfW_-zky6mRL0RgG4DzAdIdv5L_v6ldVwYZ4WffghVA7v_R5PM8R7Z4OSjKWW-hEkXP14jWzujCRdf1Ax_uk23upLtvtRL8l1iEhmgRKUdd5bh5rb1oQ",
+        "why": "wrong case"
+      },
+      {
+        "header": "chessfax.v3, TICKET.x-q5SdM8Zl7UlWDszUwfW_-zky6mRL0RgG4DzAdIdv5L_v6ldVwYZ4WffghVA7v_R5PM8R7Z4OSjKWW-hEkXP14jWzujCRdf1Ax_uk23upLtvtRL8l1iEhmgRKUdd5bh5rb1oQ",
+        "why": "wrong case in the prefix"
+      },
+      {
+        "header": "chessfax.v3, , ticket.x-q5SdM8Zl7UlWDszUwfW_-zky6mRL0RgG4DzAdIdv5L_v6ldVwYZ4WffghVA7v_R5PM8R7Z4OSjKWW-hEkXP14jWzujCRdf1Ax_uk23upLtvtRL8l1iEhmgRKUdd5bh5rb1oQ",
+        "why": "an empty value"
+      },
+      {
+        "header": "chessfax.v3, ticket.",
+        "why": "an empty ticket"
+      },
+      {
+        "header": "chessfax.v3, ticket.Th8xXbK52XAFnm0gvORKvvE3IBmAdIKc-5ggh1XzdpUA",
+        "why": "a 44-character value"
+      },
+      {
+        "header": "chessfax.v3, ticket.x-q5SdM8Zl7UlWDszUwfW_-zky6mRL0RgG4DzAdIdv5L_v6ldVwYZ4WffghVA7v_R5PM8R7Z4OSjKWW-hEkXP14jWzujCRdf1Ax_uk23upLtvtRL8l1iEhmgRKUdd5bh5rb1o=",
+        "why": "a character outside base64url"
+      },
+      {
+        "header": "chessfax.v2, ticket.x-q5SdM8Zl7UlWDszUwfW_-zky6mRL0RgG4DzAdIdv5L_v6ldVwYZ4WffghVA7v_R5PM8R7Z4OSjKWW-hEkXP14jWzujCRdf1Ax_uk23upLtvtRL8l1iEhmgRKUdd5bh5rb1oQ",
+        "why": "chessfax.v2 is not a v3 value"
+      },
+      {
+        "why": "a ticket whose last character is not canonical (spare bits set)",
+        "header": "chessfax.v3, ticket.x-q5SdM8Zl7UlWDszUwfW_-zky6mRL0RgG4DzAdIdv5L_v6ldVwYZ4WffghVA7v_R5PM8R7Z4OSjKWW-hEkXP14jWzujCRdf1Ax_uk23upLtvtRL8l1iEhmgRKUdd5bh5rb1oR"
+      }
+    ],
+    "refused": [
+      {
+        "why": "a forged ticket: well formed, not made by the Relay",
+        "header": "chessfax.v3, ticket.9LBJDRQn1eOFVCel8ziNAmz-hlhmyWWIty9YDm0OEs2YmY3rTaJqoL_8Pwh31Mea_ALeZJfNhXGmVypF3AQ9nL-WnsopWqLj-F32lH8CV7nRR4wzL5Y-O6yYsusE5GmCKPdD2Q",
+        "status": 401,
+        "code": "bad_live_ticket"
+      },
+      {
+        "why": "a stale ticket: past its expiresAt (at most 60 seconds)",
+        "status": 401,
+        "code": "bad_live_ticket"
+      },
+      {
+        "why": "a ticket used once already",
+        "status": 401,
+        "code": "bad_live_ticket"
+      },
+      {
+        "why": "a ticket made under a key replaced since (the AddressKey object was evicted)",
+        "status": 401,
+        "code": "bad_live_ticket"
+      },
+      {
+        "why": "no Upgrade: websocket",
+        "status": 426,
+        "code": "upgrade_required"
+      }
+    ]
+  },
+  "page": {
+    "about": "The public page's and the web client's own URLs (protocol.md \"The page's own URLs\"): a Log code, Game id, Entry Hash, Invite Code, Contact Invite id or anything derived from one goes in the fragment, never in the path or the query string. scripts/check.mjs pins the allowed paths and query words (times from 1 to 40), checks that protocol.md and these fields state the same, and refuses a link with a run of 7 or more digits or 8 or more hex characters outside the fragment.",
+    "paths": [
+      "/",
+      "/play/"
+    ],
+    "query": {
+      "sample": [
+        "full",
+        "short",
+        "empty",
+        "lone-king",
+        "huge"
+      ],
+      "times": {
+        "min": 1,
+        "max": 40
+      },
+      "about": [
+        "1"
+      ],
+      "check": [
+        "1"
+      ]
+    },
+    "links": [
+      "/",
+      "/#2026-12-05/f7b3d7728729",
+      "/#q=ebay%20paper%20spout",
+      "/?sample=huge&times=4",
+      "/?about=1",
+      "/?check=1#2026-12-05/f7b3d7728729",
+      "/play/",
+      "/play/#invite=ABCD-EFGH"
+    ],
+    "old": [
+      {
+        "url": "/?q=ebay+paper+spout",
+        "why": "still read; the code is in the query string of the page's own request, so it is in the request record"
+      },
+      {
+        "url": "/?code=ebay-paper-spout",
+        "why": "still read, as ?q="
+      }
+    ]
+  }
+}

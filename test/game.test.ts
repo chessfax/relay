@@ -8,7 +8,7 @@ describe("health and versions", () => {
   it("lists the served majors", async () => {
     const res = await call("GET", "/health");
     expect(res.status).toBe(200);
-    expect(res.json).toEqual({ status: "ok", protocol: "2.0", majors: [1, 2], commit: "unknown" });
+    expect(res.json).toEqual({ status: "ok", protocol: "2.1", majors: [1, 2], commit: "unknown" });
   });
 
   it("refuses an unsupported major in the path", async () => {

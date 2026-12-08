@@ -1,8 +1,8 @@
 # ChessFax privacy
 
 What ChessFax, the relay at https://chessfax.com, does with what it receives. It covers every
-client. Approved by the maintainer. Last revised on 2026-12-07, to say that Cloudflare keeps its records for at least 31 days and
-that it passes the relay an approximate location.
+client. Approved by the maintainer. Last revised on 2026-12-08, to say what another player looking
+for an opponent can see of your wait.
 What Chess for the Light Phone III does on the phone (Puzzles, Games against the computer, what it
 stores) is in yarosz/light-chess `docs/privacy.md`.
 
@@ -41,6 +41,9 @@ Cloudflare (this repository). The service is called ChessFax, at https://chessfa
   48 hours after it was made. Deleting a Game doesn't take it out of the log.
 - While both phones have the same Game open, the relay tells each phone that the other has it open.
   It keeps no record of this.
+- While you look for an opponent, another player looking at a different speed can see that someone
+  has waited longer at yours. By checking again and again, they can tell roughly when your wait began
+  and when it ended. They never learn who you are or anything else about you.
 - The relay keeps no request logs. Cloudflare's logging for the relay (Workers Logs, Logpush and
   Tail) is turned off.
 - The relay may count totals about how it is used, such as how many Games finished each day, to check

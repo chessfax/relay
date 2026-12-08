@@ -1,4 +1,4 @@
-# Relay protocol, v1.0 and v2.0
+# Relay protocol, v1.0, v2.0, v2.1 and v3.0
 
 The contract between the Chess Tool and the Relay (ADR 0002). The Relay keeps each Correspondence
 Game's Game Events in order, stamps them with its own time, and passes them between the two Seats.
@@ -6,11 +6,17 @@ It has no chess logic: it never checks a Move, never reads a Position and never 
 Each phone checks every Game Event with its own rules core and derives the Result itself; in v2 the
 Relay keeps the Result a phone sends (on a final Move or a `timeResult`) without judging it.
 
-The Relay serves two majors. v1.0 is the protocol of Chess 0.6.x and earlier, and every Game created
-with it keeps speaking it. v2.0 is the protocol of new Games from the Play online release: a typed
-Time Control, losing on time without a claim (ADR 0006), Find an opponent, Contacts, and the Public
-Log (ADR 0005). The "Conventions", "Versions", "Errors" and "Endpoints" sections apply to both. The
-"v1.0" section is unchanged from the v1.0 spec. The "v2.0" section says what v2.0 changes and adds.
+The Relay serves three majors. v1.0 is the protocol of Chess 0.6.x and earlier, and every Game
+created with it keeps speaking it. v2.0 is the protocol of the Play online release (Chess 0.7.0): a
+typed Time Control, losing on time without a claim (ADR 0006), Find an opponent, Contacts, and the
+Public Log (ADR 0005). v2.1 adds one thing to Find an opponent: a waiting Ticket hears which other
+Time Controls have a Ticket waiting, and may switch to one of them (see "Switching Time Control
+(v2.1)"); nothing a 2.0 client sends or reads changes. v3.0 is v2.0 with no id in any request path
+or query string, so that no id a v3 client sends appears in Cloudflare's record of requests; "What
+the record still shows (v3)" lists what that record still holds. A Game keeps its pin whichever
+major a request is sent on. The "Conventions", "Versions", "Errors" and "Endpoints" sections apply
+to all three. The "v1.0" section is unchanged from the v1.0 spec. The "v2.0" section says what v2.0
+changes and adds, and the "v3.0" section what v3.0 changes.
 
 The implementation is `relay/` (a Cloudflare Worker with one SQLite-backed Durable Object per
 Game, and in v2.0 three singleton Durable Objects: `Heartbeat`, `Matchmaker` and `PublicLog`). The
@@ -56,19 +62,29 @@ same Relay [W11, PV40]. Every path below is relative to the base URL.
 - The path carries the major: every endpoint except `/health` lives under `/v<major>/`.
 - A Game is pinned to the `v` it was created with. Every append sends `v`, and its major must be the
   Game's major.
-- A request to a major the Relay doesn't serve, or whose body `v` disagrees with the path's major,
-  gets `400 unsupported_version`. A request whose major is served but isn't the Game's pinned major
-  gets `409 version_mismatch` with the Game's `v`. Either way the phone shows "Update Chess to
-  continue this game".
+- Under `/v1/` and `/v2/`: a request to a major the Relay doesn't serve, or whose body `v`
+  disagrees with the path's major, gets `400 unsupported_version`. A request whose major is served
+  but isn't the Game's pinned major gets `409 version_mismatch` with the Game's `v`. Either way the
+  phone shows "Update Chess to continue this game". `/v3/` has its own rules for `v`, and serves a
+  Game of every pin (see "Versions in v3").
 - The pin is stored with every Game now, and appends check it now. On `GET events`, `/sync`,
   `/join` and `/live` the `version_mismatch` check is enforced from the second major: while the
   Relay serves one major, a request to a served major can't disagree with a Game's pin [R6].
 - The phone handles `400 unsupported_version` and `409 version_mismatch` on every endpoint, not
   only on appends [R6].
-- The Relay keeps serving every major pinned by a live Game, and `/health` lists them.
-- The Relay serves majors 1 and 2. A v1 Game answers only under `/v1/` and a v2 Game only under
-  `/v2/`. Since there are now two majors, the `version_mismatch` check runs on `GET events`, `/sync`,
-  `/join` and `/live` too [R6]. A 0.6.x phone never holds a v2 Game, so it never sees one.
+- Before v3.0, the Relay kept serving every major pinned by a live Game, and `/health` listed them.
+  From v3.0 the Relay keeps serving every pin a live Game holds, through `/v3/`, and `/health` lists
+  the request majors it serves: a request major can be retired while Games of that pin live on
+  (see "Retiring a major").
+- From v2.0 the Relay serves majors 1 and 2. Under `/v1/` and `/v2/`, a v1 Game answers only under
+  `/v1/` and a v2 Game only under `/v2/`. Since there are two majors, the `version_mismatch` check runs on `GET events`, `/sync`,
+  `/join` and `/live` too [R6]. Before v3, a 0.6.x phone never met a v2 Game. From v3 it can be
+  offered one (a rematch or an Invite Code from a v3 client), and gets `409 version_mismatch` when
+  it redeems or joins it.
+- From v3.0 the Relay serves majors 1, 2 and 3. The path still carries the major, which is not an id.
+  A `/v3/` request can act on a Game of any pin, so a major can be retired without migrating a Game,
+  under the rule in "Retiring a major". A phone that has not updated by then sees "Update Chess", and
+  its Games' Deadlines keep running.
 
 ## Errors
 
@@ -83,10 +99,11 @@ Every error has one shape:
 
 | Status | `code` | Meaning |
 |---|---|---|
-| 400 | `bad_request` | The body, query or path is malformed. |
-| 400 | `unsupported_version` | The Relay doesn't serve this major, or `v` disagrees with the path. Adds `majors`. |
+| 400 | `bad_request` | The body, query or path is malformed. v3: any query string, and a body `v` of a served major other than 3, appends excepted (see "Versions in v3"). |
+| 400 | `unsupported_version` | The Relay doesn't serve this major. Under `/v1/` and `/v2/`, also a body `v` that disagrees with the path. Adds `majors`. |
 | 400 | `unsupported_time_control` | v2: a `timeControl` whose `kind` the Relay doesn't play (`live`, or any unknown kind). |
-| 401 | `bad_seat_secret` | No bearer seat secret, or it belongs to neither Seat of this Game. On `GET` and `DELETE /v2/match`, a missing or malformed bearer. |
+| 401 | `bad_seat_secret` | No bearer seat secret, or it belongs to neither Seat of this Game. On `GET` and `DELETE /v2/match` and (v2.1) `POST /v2/match/switch`, a missing or malformed bearer. |
+| 401 | `bad_live_ticket` | v3: a live ticket that is forged, expired, already used or made under a replaced key. |
 | 403 | `not_your_turn` | The ply parity says the other side moves (or claims, or offers a draw, or answers a rematch). |
 | 404 | `not_found` | No such endpoint, or (v2) no such sealed log day. |
 | 404 | `game_not_found` | No such Game: never created, cancelled, expired or deleted. |
@@ -108,11 +125,12 @@ Every error has one shape:
 | 409 | `game_not_over` | A `rematchOffer` on an open log, or (v2) a `timeResult` on a log open before its Deadline. |
 | 409 | `log_full` | The Game already holds 2,000 entries (only `move`, `drawOffer` and `drawDecline`). |
 | 409 | `time_up` | v2: the side to move's Deadline has passed, so the Game is lost on time. Adds `deadline` and `side` (the side that ran out). |
-| 409 | `ticket_matched` | v2: cancel came too late, the Ticket is already matched. Adds, inside `error`, the matched answer's `status`, `gameId`, `side`, `timeControl`, `startedAt` and `serverTime`. |
+| 409 | `ticket_matched` | v2: cancel (or, v2.1, a switch) came too late, the Ticket is already matched. Adds, inside `error`, the matched answer's `status`, `gameId`, `side`, `timeControl`, `startedAt` and `serverTime`, and from v3 its `v`. |
+| 409 | `no_ticket_waiting` | v2.1: a switch named a Time Control at which no Ticket opened before the caller's waits. The caller's Ticket keeps waiting at its own Time Control, unchanged. |
 | 409 | `contact_already_offered` | v2: this Seat has already sent its `contactOffer` in this Game. |
 | 413 | `body_too_large` | The request body is over 4,096 bytes. |
 | 426 | `upgrade_required` | The request came over plain HTTP (use HTTPS), or the live endpoint needs a WebSocket upgrade. Sends `Upgrade`. |
-| 429 | `rate_limited` | Too many invite redemptions, Games created or Tickets from this address. Sends `Retry-After`. |
+| 429 | `rate_limited` | Too many invite redemptions, Games created or Tickets from this address, or (v3) too many `/v3/find` and `/v3/log/entry` reads. Sends `Retry-After`. |
 | 429 | `matchmaker_full` | v2: the Matchmaker already holds 1,000 open Tickets. Sends `Retry-After: 60`. |
 
 A v2 request never gets `claim_too_early`: v2 has no `claim` kind.
@@ -141,23 +159,29 @@ A v2 request never gets `claim_too_early`: v2 has no `claim` kind.
 | `POST /v2/match` | none, rate-limited | Find an opponent: open a Ticket, or read it again. |
 | `GET /v2/match` | the Ticket's seat secret | The Ticket's state. |
 | `DELETE /v2/match` | the Ticket's seat secret | Cancel a waiting Ticket. |
+| `POST /v2/match/switch` | the Ticket's seat secret | v2.1: pair a waiting Ticket with an older Ticket waiting at another Time Control. |
 | `PUT /v2/contact-invites/{id}` | none, rate-limited | Open a Contact Invite at a derived id. |
 | `GET /v2/contact-invites/{id}` | none | Read an open Contact Invite. |
 | `POST /v2/contact-invites/{id}/redeem` | none | Take the other Seat of a Contact Invite. |
 | `DELETE /v2/contact-invites/{id}` | creator's seat | Cancel an unredeemed Contact Invite. |
 | `GET /v2/log` | none | The Public Log's sealed days. |
 | `GET /v2/log/{YYYY-MM-DD}` | none | One sealed day's record and entries. |
+| `GET /v2/log/{YYYY-MM-DD}/{h}` | none | One entry of a sealed day, with its inclusion proof. |
+| v3: see "Request shapes (v3)" | | Every v2 endpoint at a fixed path, with its ids in the body; a live ticket; the entry read and search of the Public Log. |
 | `GET /` | none | The public page (static assets). |
 
 ### `GET /health`
 
 ```json
-{ "status": "ok", "protocol": "2.0", "majors": [1, 2], "commit": "9f2c1e0…" }
+{ "status": "ok", "protocol": "3.0", "majors": [1, 2, 3], "commit": "9f2c1e0…" }
 ```
 
-`majors` lists every major the Relay serves [E9, C7]. `protocol` is the highest version it serves.
-`commit` is the deployed git commit, from the `RELAY_COMMIT` variable, or `"unknown"` when it is
-unset. A 0.6.x phone ignores the keys it doesn't know.
+`majors` lists every major the Relay serves [E9, C7]. Until the Relay that serves v3 is deployed, it
+answers `"majors": [1, 2]`, with `"protocol": "2.0"`, or `"2.1"` once it serves
+`POST /v2/match/switch`. `protocol` is the highest version it serves, and is never older than a
+route it serves: a Relay that serves a v3.1 route answers `"3.1"`. `commit` is the deployed git
+commit, from the `RELAY_COMMIT` variable, or `"unknown"` when it is unset. A 0.6.x phone ignores the
+keys it doesn't know.
 
 ### `GET /`: the public page
 
@@ -169,9 +193,10 @@ page's own requests to `/health` and `/v2/log` still need HTTPS. Every file has 
 (`relay/public/_headers`). `/health` and every `/v<n>/` path always run the Worker first, so no file
 can shadow the API. Because the files come first, a request with another method to a page file,
 such as a POST to `/` or `/page.js`, gets the platform's `405` with an empty body, not a JSON error.
-The page reads `/health` (for `commit`) and
-`/v2/log`. It loads nothing from any other host: no fonts, scripts or images from a third party, so
-a visitor's address reaches only the Relay [PV14].
+The page reads `/health` (for `commit`) and `/v2/log`; from v3, `/v3/log` and the v3 log reads,
+and its own URLs follow "The page's own URLs" in "The Public Log (v3)". It loads nothing from any
+other host: no fonts, scripts or images from a third party, so a visitor's address reaches only the
+Relay [PV14].
 
 ## v1.0
 
@@ -511,7 +536,8 @@ rules. The differences:
 - A `move` with `end: true` carries `result`, and a v2 read carries `ended` (see "The end of a
   Game").
 - A new kind, `contactOffer`, and Contact Invites (see "Contacts").
-- Find an opponent: `/v2/match` and the Matchmaker (see "Find an opponent").
+- Find an opponent: `/v2/match` and the Matchmaker (see "Find an opponent"). v2.1 adds
+  `waitingTimeControls` and `POST /v2/match/switch` (see "Switching Time Control (v2.1)").
 - Every v2 Game with at least one Move enters the Public Log when it ends (ADR 0005, see "The Public
   Log"). v1 Games never do [PV5].
 
@@ -808,6 +834,16 @@ Answers, both `200`:
 { "status": "waiting", "ticketExpiresAt": 1790604800000 }
 ```
 
+From v2.1 a waiting answer may also carry `waitingTimeControls` (see "Switching Time Control
+(v2.1)"):
+
+```json
+{
+  "status": "waiting", "ticketExpiresAt": 1790604800000,
+  "waitingTimeControls": [{ "kind": "correspondence", "days": 1 }, { "kind": "correspondence", "days": 7 }]
+}
+```
+
 ```json
 {
   "status": "matched", "gameId": "5f0c…", "side": "black",
@@ -841,13 +877,125 @@ Cancelling and pairing are serialised by the Matchmaker, so exactly one wins:
 - First in, first out among waiting Tickets whose `timeControl` is identical (the same canonical
   JSON) [PV11]. A new Ticket pairs with the oldest such Ticket.
 - The two secret hashes become the two Seats of a new Game Durable Object (`newUniqueId`). Sides are
-  random. `startedAt` is now, so White's time starts at once. The Game has no invite. It is pinned
-  to the `v` of the older Ticket [PV23].
+  random. `startedAt` is now, so White's time starts at once. The Game has no invite. Before v3.0 it
+  was pinned to the `v` of the older Ticket [PV23]. From the Relay that serves v3.0, it gets the
+  default pin of "Versions in v3", `"2.0"` while major 2 is served, whichever major either Ticket
+  came through.
 - A Ticket expires 7 days after it was opened (`ticketExpiresAt`) [PV13]. A matched Ticket is kept 7
   days from the pairing, so the waiting phone can read it, then forgotten. After either, the same
   secret may open a new Ticket.
 - One Ticket per seat-secret hash. The Relay can't tell that two Tickets come from one phone. A phone
   holds at most one Ticket, and a waiting Ticket counts toward its 5 Games [E7].
+- From v2.1 a waiting Ticket may also be paired by a switch (below): a Ticket that arrived later
+  joins the oldest Ticket waiting at the Time Control it names.
+
+#### Switching Time Control (v2.1)
+
+Tickets wait apart by Time Control, so in a small pool two players waiting at 1 and 7 days never
+meet. v2.1 tells the player who arrives where a Ticket already waits, and lets them switch there.
+Only the arriving player is offered a switch. The Ticket that was waiting first gets exactly the
+Time Control it asked for, and its phone is never told or asked anything: the Relay lists, and lets
+a switch join, only Tickets opened before the caller's. A 2.0 phone that waits is therefore paired
+by a switch exactly as by a new Ticket, and reads the same `matched` answer with its own Time
+Control.
+
+**`waitingTimeControls`.** A `waiting` answer of `POST` and `GET /v2/match` carries
+`waitingTimeControls` when a Ticket opened before the caller's waits at another Time Control:
+
+- Each element is a Time Control in canonical form, at most once, in offer order (below). A client
+  that offers a switch offers the first element first.
+- It counts only Tickets opened before the caller's (first in, first out, as in "Pairing"). So the
+  phone that arrives sees the Tickets already waiting, on its `POST` answer and on every `GET` while
+  it waits, and a phone that was waiting first is never told of a later Ticket.
+- It never counts the caller's own Ticket, and never lists the caller's own Time Control: a Ticket
+  waiting there would already have been paired.
+- When there is nothing to list the key is absent, so the answer is byte for byte the 2.0 answer. It
+  is never an empty list.
+- It is a reading at the moment of the answer. A Ticket listed may be paired, cancelled or expire
+  before the phone acts on it; a switch then gets `409 no_ticket_waiting`.
+- A `matched` answer, `409 ticket_matched` and every other answer are unchanged.
+- A 2.0 client ignores the key, as it ignores every key it does not know (see "Versions").
+
+**Offer order.** The Relay orders `waitingTimeControls` for the caller's Ticket, whose Time Control
+has `days` = *own*: the longest wait first, then the nearest `days` when two have waited a similar
+time (owner, 2026-12-08). For each Time Control listed, let *opened* be when its oldest waiting
+Ticket was opened (counting only Tickets opened before the caller's, as above), and let
+SIMILAR_WAIT_MS = 3,600,000 (1 hour).
+
+1. Sort the Time Controls by *opened*, oldest first; equal *opened* by (|`days` − *own*|, `days`).
+2. Cut that list into groups, in order: a group starts at the first Time Control not yet in a group
+   and takes every following one whose *opened* is at most SIMILAR_WAIT_MS after the group's first
+   *opened*. The next Time Control, if any, starts the next group.
+3. Within each group, order by |`days` − *own*|, smallest first, then by `days`, shortest first. The
+   groups keep their order.
+
+Each group is measured from its own first Time Control, never from a neighbour, so "within an hour"
+never chains: three Time Controls opened at 0, 50 and 100 minutes form the groups {0, 50} and {100}.
+Example: a caller at 7 days, with Tickets waiting at 1 day (opened at 0) and at 3 days (opened 59
+minutes later), gets 3 days first: a similar wait, and 3 is nearer 7. Had the 3-day Ticket been
+opened 61 minutes later, 1 day would come first: it has waited longest. With the correspondence Time
+Controls of v2 (1, 3, 7) two listed Time Controls are never equally near the caller's, so the last
+key (`days`) only makes the rule total.
+
+Privacy: `waitingTimeControls` names the Time Controls at which a Ticket opened before the caller's
+waits, and its order says which of them waited longest when the waits differ by more than an hour.
+It holds no Ticket, seat-secret hash, time, count or address. (A second Ticket at a Time Control
+pairs at once, so at most one Ticket waits at each.) Over several answers a caller learns more:
+
+- A caller who reads its Ticket again with `GET /v2/match` sees an entry vanish when the older
+  Ticket at that Time Control is paired, cancelled or expires, so it learns when that happened.
+- A caller who opens, reads and cancels Tickets again and again sees an entry appear in the first
+  list after that Ticket was opened, so it learns when that wait began, to within the limit on
+  opening Tickets. With the above, it learns how long the wait lasted.
+- Anyone can do this: a Ticket opened only to read the list is paired only if someone arrives at its
+  Time Control before it is cancelled.
+
+**`POST /v2/match/switch`.** With `Authorization: Bearer <seatSecret>`, the secret of the caller's
+waiting Ticket:
+
+```json
+{ "v": "2.1", "timeControl": { "kind": "correspondence", "days": 7 } }
+```
+
+- `v` is any minor of major 2 (`"2.0"` is accepted too), as in every v2 body. It is not stored: the
+  Ticket keeps the `v` it was opened with.
+- `timeControl` is the Time Control to switch to, read as in `POST /v2/match`.
+- Not rate-limited: like `GET` and `DELETE /v2/match`, it needs the secret of a Ticket, which
+  carries 256 bits, and opening a Ticket is rate-limited.
+
+The Matchmaker serialises it with every other Ticket request, so of two switches toward one waiting
+Ticket exactly one pairs with it, and of a switch and a cancel, or a switch and a new Ticket,
+exactly one takes it. The order of checks:
+
+1. The bearer: `401 bad_seat_secret` when it is missing or isn't 43 base64url characters.
+2. The body's size: `413 body_too_large`; a body that isn't a JSON object: `400 bad_request`.
+3. `v`: `400 bad_request`, `400 unsupported_version`.
+4. `timeControl`: `400 bad_request`, `400 unsupported_time_control`.
+5. No Ticket for this secret (never opened, expired or cancelled): `404 ticket_not_found`.
+6. The Ticket is already matched (paired before the switch arrived, or by an earlier switch whose
+   answer was lost): `409 ticket_matched`, with the matched answer's fields inside `error`, as for
+   `DELETE /v2/match`. The phone turns the Ticket into the Game; its `timeControl` says which Time
+   Control the Game has.
+7. No Ticket opened before the caller's waits at `timeControl` (none waits there, the one there
+   arrived later, or it is the caller's own Time Control): `409 no_ticket_waiting` ("That player was
+   just matched"). Nothing changes: the Ticket keeps waiting at its own Time Control, with the same
+   `ticketExpiresAt`.
+8. Otherwise the Ticket takes `timeControl` and pairs with the oldest Ticket waiting there, first in
+   first out as in "Pairing" (in practice the only one: a second Ticket at one Time Control pairs at
+   once). The answer is `200` and the `matched` answer of `POST /v2/match`, with the new
+   `timeControl`. The other Ticket's next read gets the same Game, with the Time Control it asked
+   for.
+
+The Game is made as every paired Game is (see "Pairing"): sides at random, `startedAt` now, no
+invite, and pinned as "Pairing" says. A switch opens no Ticket, so it adds nothing to the
+Matchmaker's daily count of Tickets.
+
+`vectors/match-v2.1.json` holds the answers and refusals above as cases a client and the Relay can
+replay.
+
+v3.0, as written below, has no switch. v3 carries it as `POST /v3/match/switch` (bearer, body `v`
+and `timeControl`), answering as here; `waitingTimeControls` comes on the waiting answers of `POST`
+and `GET /v3/match` unchanged.
 
 ### Contacts
 
@@ -1250,10 +1398,12 @@ failure never fails a request. Workers observability stays off [H8].
 - Route names: `health`, `page`, `games_create`, `invite_redeem`, `game_join`, `invite_cancel`,
   `events_read`, `events_append`, `sync`, `live`, `match_open`, `match_read`, `match_cancel`,
   `contact_invite_open`, `contact_invite_read`, `contact_invite_redeem`, `contact_invite_cancel`,
-  `log_index`, `log_day`, `log_entry`, and `unknown` for a path that matches no route.
+  `log_index`, `log_day`, `log_entry`, (v2.1) `match_switch`, and `unknown` for a path that matches
+  no route.
 - One data point per event, `blobs = [event]`, `doubles = [1]`, `indexes = [event]`:
   `game_created`, `invite_redeemed`, `match_waiting`, `match_paired`, `game_ended:<reason>` (the
-  `ended.reason`), `log_day_sealed`.
+  `ended.reason`), `log_day_sealed`, and (v2.1) `match_switched` for a pairing made by a switch,
+  written with its `match_paired`.
 - No address, Seat, seat secret, Game id, Ticket or contact id is ever written.
 - No endpoint or page reads Analytics Engine; its data and timestamps stay with the operator.
 
@@ -1294,3 +1444,604 @@ v1's list holds, with these changes:
   the hourly sync job while a Ticket waits [PV28].
 - Refuse a Game, Ticket or log entry whose `timeControl.kind` it doesn't know.
 - A phone that can't reach the Relay shows that, never a loss.
+
+## v3.0
+
+v3.0 is v2.0 with new request shapes. No request path or query string carries a Game id, an Invite
+Code, a join token, a Contact Invite id, a Log Day, an Entry Hash, a Log code, a seat secret, or
+anything derived from one. Every v3 path is one of the fixed strings in the table below. The ids
+travel in the JSON body. The live socket carries a one-use ticket instead of any id.
+
+v3.0 changes how requests are shaped. It does not change what a Game's entries mean. A Game keeps
+its pin, and a Game created through `/v3/` is pinned `"2.0"` for as long as the Relay serves major 2
+(see "Versions in v3").
+
+The reason is what Cloudflare keeps. Its zone analytics give the account holder a record of
+requests, the **default analytics record**: the client address, the path and the query string, the
+time to the second, the status, the size of the response and the user agent. The record is sampled:
+at high volume it holds a share of the requests, each standing for several. Cloudflare's
+documentation says that record ("adaptive" datasets such as HTTP requests) is kept "at least 31
+days" on every plan. Under v2 a path such as `/v2/games/<gameId>/events` ties an address to a Game
+in that record. "What the record still shows (v3)" says exactly what remains under v3.
+
+v3 hides ids from that record, not from Cloudflare. Cloudflare carries every request, ends its TLS,
+and can read the whole request, body and headers included, in transit.
+
+These hold for v3.0 as v2.0 states them: the entry and its kinds, `seq` and `ply`, appending and
+idempotent re-append, draw offers, rematches, Time Control, losing on time and the Outage Grace,
+`ended`, Contacts and Forgetting, Find an opponent (except the pin of a pairing), the Public Log's
+entries, day records, Merkle roots and Fingerprints, the rate limits and the retention rules. The
+v2 errors hold too, with the additions this section names (`bad_live_ticket`, the `v` rules and
+the query string). Where a v2 rule names a v2 path, the v3 request in the table below takes its
+place.
+
+### Request shapes (v3)
+
+Every v3 request is `GET` or `POST`. A client never sends `PUT` or `DELETE`. Every `POST` has a JSON
+body with `v` of major 3, any minor (`"3.0"` from a v3.0 client), except an append, whose `v` is the
+Game's pin (see "Versions in v3"). A `GET` has no body.
+
+| Method and path | Auth | Body (besides `v`) | Replaces (v2) |
+|---|---|---|---|
+| `GET /health` | none | none | unchanged |
+| `POST /v3/games` | none, rate-limited | `side`, `timeControl`, `invite`, optional `gameV` | `POST /v2/games` |
+| `POST /v3/invites/redeem` | none, rate-limited | `inviteCode`, `seatSecret` | `POST /v2/invites/{code}/redeem` |
+| `POST /v3/games/join` | none | `gameId`, `joinToken`, `seatSecret` | `POST /v2/games/{gameId}/join` |
+| `POST /v3/invites/cancel` | creator's seat (bearer) | `gameId` | `DELETE /v2/games/{gameId}/invite` |
+| `POST /v3/sync` | a seat per Game (in the body) | `games`: 1 to 5 of `{ gameId, seatSecret, since }` | `POST /v2/sync` and `GET /v2/games/{gameId}/events` |
+| `POST /v3/events` | seat (bearer) | `gameId`, then the append body of the Game's pin | `POST /v2/games/{gameId}/events` |
+| `POST /v3/live/ticket` | seat (bearer) | `gameId` | none (new) |
+| `GET /v3/live` | a live ticket (`Sec-WebSocket-Protocol`) | none: a WebSocket upgrade | `GET /v2/games/{gameId}/live` |
+| `POST /v3/match` | none, rate-limited | `timeControl`, `seatSecret` | `POST /v2/match` |
+| `GET /v3/match` | the Ticket's seat (bearer) | none | `GET /v2/match` |
+| `POST /v3/match/cancel` | the Ticket's seat (bearer) | none | `DELETE /v2/match` |
+| `POST /v3/contact-invites/open` | none, rate-limited | `contactInviteId`, `side`, `timeControl`, `seatSecret` | `PUT /v2/contact-invites/{id}` |
+| `POST /v3/contact-invites/read` | none | `contactInviteId` | `GET /v2/contact-invites/{id}` |
+| `POST /v3/contact-invites/redeem` | none | `contactInviteId`, `seatSecret` | `POST /v2/contact-invites/{id}/redeem` |
+| `POST /v3/contact-invites/cancel` | creator's seat (bearer) | `contactInviteId` | `DELETE /v2/contact-invites/{id}` |
+| `GET /v3/log` | none | none | `GET /v2/log` |
+| `POST /v3/log/day` | none | `day` | `GET /v2/log/{YYYY-MM-DD}` |
+| `POST /v3/log/entry` | none, rate-limited | `day`, `h` | `GET /v2/log/{YYYY-MM-DD}/{h}` |
+| `POST /v3/find` | none, rate-limited | `code` or `open`, optional `before` | none (ADR 0007 section 3) |
+
+"Bearer" means `Authorization: Bearer <seat secret>`, as in v2. The default analytics record holds
+no request header but the user agent and the referring host, and the bearer already carries the
+seat secret in v2, so v3 keeps it where a request acts as one Seat. `POST /v3/sync` keeps its secrets in the body, as v2's does,
+because one batch spans several Seats.
+
+Each request answers exactly as the v2 request it replaces, with these rules for the fields that
+moved:
+
+- The fields that moved into the body have the formats v2 gave them in the path: `gameId` 64
+  lowercase hex characters, `inviteCode` read as v1 reads a code (case-insensitive, `-` and spaces
+  ignored, `O` as `0`, `I` and `L` as `1`), `contactInviteId` 64 lowercase hex characters, `day`
+  `YYYY-MM-DD`, `h` 64 lowercase hex characters.
+- A missing field gets `400 bad_request`. A malformed one gets the error v2 gave the same value in
+  the path: a `gameId` that isn't 64 lowercase hex characters gets `404 game_not_found`; an
+  `inviteCode` that can't be a code and a `contactInviteId` that isn't 64 lowercase hex characters
+  get `400 bad_request`; a `day` that isn't a sealed day, malformed or not, gets `404 not_found`, and
+  so does an `h` that isn't an entry of that day, malformed or not.
+- The rate limits of `POST /v3/games`, `/v3/invites/redeem`, `/v3/match` and
+  `/v3/contact-invites/open` are v2's limits on the same requests, under the same limiter bindings,
+  and are counted before the body is read, as in v2. `/v3/find` and `/v3/log/entry` have a new
+  limit ("The Public Log (v3)").
+- `POST /v3/sync` is also the single-Game read: a read of one Game is a batch of one. Each result's
+  `game` is the object v2's `GET events` returns for a v2 Game and v1's for a v1 Game, with the
+  Game's own `v`. A read through it counts for Forgetting as v2's `GET events` and `/sync` both do.
+  As in v1 and v2, one Game's error is a result with `ok: false` inside a `200`, and never fails the
+  batch.
+- `POST /v3/contact-invites/read` answers as `GET /v2/contact-invites/{id}`: `200` with
+  `timeControl`, `side` and `inviteExpiresAt` while the invite is open, otherwise
+  `404 invite_not_found`. It is not rate-limited.
+- `POST /v3/match/cancel` and `POST /v3/invites/cancel` answer as the v2 `DELETE` they replace,
+  `409 ticket_matched` and `409 invite_redeemed` included.
+- Every answer that hands a client a Game says the Game's pin in `v`: create, redeem, join, Contact
+  Invite open and redeem (as in v2), and, new in v3, the `matched` answer of `POST` and
+  `GET /v3/match` and the fields inside a `409 ticket_matched`. The Matchmaker gives `/v2/match` the
+  same answer: a v2 client ignores a field it does not know.
+- A path that matches no v3 path gets `404 not_found`, and a v3 path with a method it doesn't take
+  gets `405 method_not_allowed`, as in v2.
+- **No query string.** A `/v3/` request with a query string, even an empty one (`?`), gets
+  `400 bad_request`. A client bug that puts an id there is then refused on staging, before it can
+  leak on production. The Relay tests the raw request URL (`request.url`) for a `?`, not the parsed
+  URL: a parsed URL's `search` is empty for both `/v3/log` and `/v3/log?`, so it hides a bare `?`.
+- **Unknown fields are ignored.** The Relay ignores a body field it does not know, as a client does
+  (see "Versions"). A later minor adds fields without breaking a v3.0 Relay or client.
+- **A place for an anonymous token.** The six rate-limited requests carry no bearer. They may
+  carry `Authorization: PrivateToken token="…"` (RFC 9577 section 2.2, Privacy Pass), which a later
+  minor may use in place of the address for the rate limits. A v3.0 Relay reads the header, if
+  present, before the body and before the limits, and ignores it.
+
+An append, for example:
+
+```
+POST /v3/events
+Authorization: Bearer qIuq…
+
+{ "v": "2.0", "gameId": "5f0c…", "seq": 3, "ply": 2, "kind": "move", "uci": "e7e5", "hash": "9c1b…" }
+```
+
+`gameId` names the Game. It is not part of the entry the phone appends, and idempotent re-append does
+not compare it: the entry's `gameId` is still set by the Relay. A `rematchOffer` carries two Game
+ids, both in the body: `gameId` (the Game it is appended to) and `rematch.gameId` (the new Game).
+
+A create, for the rematch of a v2 Game: `gameV` is the old Game's pin (see "Versions in v3").
+
+```
+POST /v3/games
+
+{ "v": "3.0", "gameV": "2.0", "side": "black", "timeControl": { "kind": "correspondence", "days": 3 }, "invite": "token" }
+```
+
+#### Order of checks (v3)
+
+A `/v3/` request is checked in this order. The first check that fails gives the answer.
+
+1. Plain HTTP: `426 upgrade_required`, before anything else, as for every path.
+2. The path and the method: `404 not_found`, `405 method_not_allowed`.
+3. A query string: `400 bad_request`.
+4. `PrivateToken`, if present: read and ignored in v3.0.
+5. The rate limit, on the six rate-limited requests: `429 rate_limited`.
+6. The body's size: `413 body_too_large`.
+7. The body is a JSON object: `400 bad_request`.
+8. `v` (see "Versions in v3"): `400 bad_request`, `400 unsupported_version`.
+9. The ids in the body: `400 bad_request` when missing, else the error v2 gave a malformed id in
+   the path (above). In `POST /v3/sync`, as in v2's, each Game's id is checked per Game: a
+   malformed `gameId` is that Game's `ok: false` result with `game_not_found` inside the `200`.
+   Only the batch's shape (1 to 5 Games, each `seatSecret` 43 base64url characters) fails the whole
+   request.
+10. The body's other fields: `400 bad_request`, `400 unsupported_time_control`. An append is read
+    by the parser of the pin in its `v` (v1's for `"1.0"`, v2's for `"2.0"` and `"3.0"`), and a
+    create by v2's parser whatever its `gameV`. The Game then checks that pin against its own at
+    step 12 (`409 version_mismatch`), so an append with `v: "1.0"` and a kind only v2 has gets
+    `400 bad_request` before the Game is asked.
+11. The bearer, where the request takes one: `401 bad_seat_secret` when missing.
+12. The Game's Durable Object, in v2's order: `404 game_not_found`, `401 bad_seat_secret`, then the
+    checks of the request (`409 game_not_started`, `409 version_mismatch`, `409 time_up`, …).
+
+This is not v2's order, because in v2 some ids were checked as part of the path. The differences,
+each of which changes which error a malformed request gets:
+
+- v2 reads the bearer before the body and before the `gameId`'s format, on cancel, read and append.
+  A v2 append with no bearer and an oversized body gets `401`; the v3 one gets `413`. A malformed
+  `gameId` with no bearer gets `401` in v2 and `404 game_not_found` in v3.
+- v2 checks a Contact Invite id, in the path, before the body. An oversized body with a malformed id
+  gets `400` in v2 and `413` in v3.
+- v2's documented append order [PV16] puts `game_not_started` before `v` and the body's format. In
+  v3 the Worker reads `v` and the body before it asks the Game, so a malformed append on a Game
+  nobody has joined gets `400` in v3. Steps 4 and 5 of that order, inside the Game, are kept.
+
+A request that is well formed gets the same answer in v2 and v3. `/v1/` and `/v2/` requests keep
+their own order unchanged.
+
+### The live socket (v3)
+
+A browser can't set `Authorization` or any header of its own on a WebSocket upgrade. It can set only
+the list of subprotocols (`new WebSocket(url, protocols)`), which it sends as
+`Sec-WebSocket-Protocol` (RFC 6455 section 4.1). That header is not in the default analytics
+record, but it is in the Worker's live tail (`wrangler tail`), in clear: the tail replaces `Authorization`
+and a long hex or base64 run in the URL with `REDACTED`, and replaces no other header (Cloudflare's
+documentation, "Tail Workers", `TailRequest`). So the header carries neither the Game id nor the seat
+secret. It carries a one-use ticket.
+
+1. The phone asks for a ticket:
+
+   ```
+   POST /v3/live/ticket
+   Authorization: Bearer qIuq…
+
+   { "v": "3.0", "gameId": "5f0c…" }
+   ```
+
+   The Relay checks the Game and the Seat as v2's `/live` did (`404 game_not_found`,
+   `401 bad_seat_secret`, `409 game_not_started`) and answers `200`:
+
+   ```json
+   { "ticket": "x-q5…", "expiresAt": 1790000060000 }
+   ```
+
+2. Within 60 seconds it opens the socket with the ticket, once:
+
+   ```
+   GET /v3/live
+   Upgrade: websocket
+   Sec-WebSocket-Protocol: chessfax.v3, ticket.x-q5…
+   ```
+
+**The ticket.** A client treats the ticket as an opaque string. The Relay makes it as
+base64url(`nonce` ‖ AES-256-GCM(`key`, `nonce`, `plaintext`, `aad`)), unpadded, where `nonce` is 12
+random bytes, `plaintext` is the Game id's 32 bytes, the SHA-256 of the seat secret (32 bytes) and
+`expiresAt` (8 bytes, unsigned big-endian milliseconds), and `aad` is the ASCII string
+`chessfax.v3 live ticket`. That is 100 bytes, written as 134 base64url characters. `expiresAt` is at
+most 60 seconds after the ticket is made. 100 bytes leave 4 spare bits in the last character, so the
+Relay writes only canonical tickets (spare bits zero: the last character is `A`, `Q`, `g` or `w`)
+and refuses any other as malformed (`400 bad_request`, below). A client sends the ticket exactly as
+it got it.
+
+**The ticket key.** The Relay stores no secret on disk. Like the key that scrambles addresses, the
+ticket key is 32 random bytes held in memory only by an instance of the `AddressKey` Durable Object
+class, which never writes it to its storage. It is its own instance, named `live-ticket`, never the
+instance (`today`) that scrambles addresses, so a failure or a flood of tickets cannot slow, evict or
+reset the address keys that the rate limits use. The key is made when the instance starts and is
+replaced when the instance is evicted. Cloudflare may evict an instance that has had no request for
+about 10 seconds, so on an idle Relay a ticket can fail to open a few seconds after it was made; the
+client then asks for a new ticket (below). A replaced key fails only tickets made before it. The
+same instance opens each ticket for the Worker and keeps, in memory, the nonce of each ticket it has
+opened until that ticket expires, so a second use fails. The list holds at most the tickets opened
+in the last 60 seconds; a forged ticket fails its tag check and never enters it.
+
+**What a forged `GET /v3/live` costs.** A list that doesn't parse is refused by the Worker and costs
+one Worker request. A well-formed forged ticket costs one Worker request and one request to the
+`live-ticket` instance, which tries one AES-GCM open, fails, and reads and writes no storage. No
+limit is keyed on the source of an upgrade, so a flood is bounded by the plan's daily totals: on
+the Workers Free plan, 100,000 Worker requests and 100,000 Durable Object requests a day
+(Cloudflare's documentation, "Limits" and "Durable Objects pricing"), which every route shares.
+Because the instance is separate, such a flood can delay other tickets but never the address keys.
+
+**The upgrade.** The Worker:
+
+- Answers `426 upgrade_required` to a request without `Upgrade: websocket`, as in v2.
+- Parses the list. It holds exactly two values, in any order: `chessfax.v3`, and `ticket.` followed
+  by 134 base64url characters whose last is canonical (above). Values are compared as written:
+  `Chessfax.v3` is not `chessfax.v3`. Any other list (another number of values, a repeat, an empty
+  value, a value of another length or alphabet, a ticket whose last character is not canonical)
+  gets `400 bad_request` before the upgrade.
+- Asks the `live-ticket` instance to open the ticket. A ticket that is forged, expired, already used or
+  made under a replaced key gets `401 bad_live_ticket`.
+- Removes `Sec-WebSocket-Protocol`, `Authorization` and `Cookie` from the request it passes on,
+  sets its internal headers `X-Relay-Major: 3` and `X-Relay-Seat-Hash` (the hash from the ticket),
+  and hands the upgrade to the Game's Durable Object, which checks the Game and the Seat as v2's
+  `/live` did. The Durable Object never sees a ticket or a seat secret.
+- On success answers `101` with `Sec-WebSocket-Protocol: chessfax.v3`, the one value it selects.
+
+Once open, the socket is v2's: `ping`, `presence`, `entry` and `error` messages, the close codes
+`4001` and `4004`, at most 256 bytes a message, and no message for a close by time. A Seat opens
+`/v3/live` for a Game of any pin.
+
+**The internal headers.** On every request, on every path and every major, the Worker first deletes
+any `X-Relay-Major` and `X-Relay-Seat-Hash` the request carried. It sets them only when it forwards
+a `/v3/live` upgrade, as above (and `X-Relay-Major` alone on a v1 or v2 upgrade, as today). The
+Game's Durable Object reads `X-Relay-Seat-Hash` only when `X-Relay-Major` is `3`; on any other
+request it identifies the Seat by the bearer, as in v2. So no client can name a Seat by its hash.
+
+**What a client does when the socket closes or fails.** A browser can't read the body of a refused
+upgrade: it sees the socket close. So a client follows these rules:
+
+- **Close code `4001`** (another socket took the Seat): do not reconnect until the player acts (for
+  example opens the Game again). Two clients of one Seat would otherwise take the socket from each
+  other in a loop.
+- **A refused or failed open** (`bad_live_ticket`, or any close before the socket opened): ask for
+  one new ticket at once and open again. If that fails too, poll `POST /v3/sync` and try the socket
+  again after 5 seconds, doubling the wait each time up to 60 seconds. A socket that opens resets
+  the wait.
+- **Any other close:** read the Game with `POST /v3/sync`, which says why (a Game that is gone, for
+  example), then ask for a new ticket.
+- **`expiresAt`** is the Relay's clock. Never compare it with the client's clock, which may be wrong.
+  Use a ticket at once, and when it fails ask for another.
+
+**Polling is a complete substitute.** Everything the socket pushes, `POST /v3/sync` returns. A
+client with no WebSocket (the Playdate client) and a client behind a forwarder (Oblivious HTTP
+carries requests and their answers, not sockets) poll `POST /v3/sync` and miss nothing but
+presence.
+
+Evidence, 2026-12-06, on a local HTTPS server that serves `relay/public/_headers` unchanged (so the
+page has its `Content-Security-Policy` with `connect-src 'self'`), Chromium 138, Firefox 139 and
+WebKit 18.5 under Playwright 1.53:
+
+| Case | Chromium 138 | Firefox 139 | WebKit 18.5 |
+|---|---|---|---|
+| `wss:` to the page's own origin, offering `chessfax.v3` and a 134-character ticket; the server selects `chessfax.v3` | opens | opens | opens |
+| The same, the server selects no value | fails | opens | opens |
+| The same, the server selects a value not offered | fails | fails | fails |
+| `wss:` to another origin (the CSP must refuse it) | refused, no request sent | refused, no request sent | refused, no request sent |
+
+The server received the two values unchanged in every case that reached it. So the Relay always
+selects `chessfax.v3`.
+
+### The Public Log (v3)
+
+The Public Log's entries, day records, Fingerprints, inclusion proofs, Witness and Log codes are v2's.
+Only the reads change.
+
+- `GET /v3/log` answers as `GET /v2/log`, with `Cache-Control: public, max-age=300`. It names no day
+  and no Game.
+- `POST /v3/log/entry` with `{ "v": "3.0", "day": "2026-12-05", "h": "f7b3…" }` answers as
+  `GET /v2/log/2026-12-05/f7b3…`: one entry, its position and its inclusion proof, and the day's
+  record and Fingerprint. A phone or a page that checks one Game uses this read, never a whole-day
+  read. **Its size is not constant.** The answer holds the entry, and an entry holds the Game's
+  Moves, so its size grows with the length of the Game; the proof adds up to ceil(log2(`count`))
+  hashes of 64 characters. The size therefore says roughly how long the Game was, and, with the
+  Moves published, can narrow which Game of the day it was. No padding is added.
+- `POST /v3/log/day` with `{ "v": "3.0", "day": "2026-12-05" }` answers as `GET /v2/log/2026-12-05`.
+  It is for the page's list of recent days and for a full audit. **Reading a day shows the day.**
+  The day is not in the default analytics record, but the size of the answer is, and on most days that size
+  is the day's alone.
+- `POST /v3/find` is ADR 0007 section 3's search, with its keys in the body: `{ "v": "3.0",
+  "code": { "lo": 612000000, "hi": 612400000 } }` for a range of Log code numbers, or `{ "v": "3.0",
+  "open": ["e2e4 e7e5 g1f3", "e2e4 e7e5 b1c3"] }` for at most 20 opening prefixes in UCI, either with
+  an optional `before` (the `next` of an earlier answer). It answers as that section says: `through`,
+  `count`, `rows` (each with `day`, `i`, `proof` and `entry`), `days` and `next`. A body with both
+  `code` and `open`, or neither, gets `400 bad_request`. There is no `/v2/find`: a query string would
+  put the typed code in the default analytics record. **Its size is not constant either**: it grows with the
+  number of rows and their entries, so a search that finds one Game answers with a size near that
+  Game's entry. No padding is added.
+- **The cache.** A sealed day's Fingerprint never changes, and its answers change only when an
+  entry is redacted. The Worker caches the answers of `/v3/log/day`, `/v3/log/entry` and `/v3/find`
+  with the Workers Cache API, so a repeated read costs no Durable Object request.
+  - **The key** is `https://log-cache.invalid/<kind>/<hash>`, where `<kind>` is `day`, `entry` or
+    `find`, and `<hash>` is the lowercase hex SHA-256 of the canonical JSON ("Canonical JSON", above:
+    keys sorted, no spaces, UTF-8) of an object of the fields the Relay parsed from the body, after
+    their parsing: `community` (the Relay's own), and `day` and `h`, or `code` (`lo` and `hi` as
+    numbers) or `open` (the prefixes in the order sent) and `before`, each only when present. `v`
+    and unknown fields are never in it, so a reader cannot skip the cache by varying them. The
+    `.invalid` host (RFC 6761) never receives a request, so the key never appears in one.
+  - **What is stored:** only a `200` answer, and only for sealed days. A `404` (an unsealed or
+    unknown day, an unknown entry) and every error are never stored. A `/v3/find` answer covers only
+    sealed days (its `through`), so it is stored, and a newly sealed day shows in it within 300
+    seconds.
+  - **How long:** the stored copy carries `Cache-Control: max-age=300`, so a redaction shows within
+    5 minutes. The copy sent to the client carries no `Cache-Control`, so no browser or proxy keeps
+    it.
+  - The Cache API is per data center and works on the Relay's custom domains only (not on a
+    `workers.dev` address), so the staging check runs on `staging.chessfax.com`.
+- **An abusive reader.** The cache helps only a reader who repeats a key. A reader who sends a new
+  key each time (another `h`, another `code` range, another `before`) misses the cache every time,
+  and each read costs one Worker request and one Durable Object request. Across many sources that
+  is bounded only by the plan's daily totals: on the Workers Free plan, 100,000 Worker requests and
+  100,000 Durable Object requests a day (Cloudflare's documentation, "Limits" and "Durable Objects
+  pricing"), which every route shares. `/v3/log/day` has one key per sealed day, so the cache bounds
+  it. `/v3/find` and `/v3/log/entry` therefore get a **per-source limit**:
+  - 30 requests per 60 seconds per client address (`LOG_LIMITER`), and 300 per 60 seconds per IPv6
+    /48 (`LOG_WIDE_LIMITER`), the two requests counted together, keyed by the scrambled address as
+    for creates [L1, L5], and counted before the body is read and before the cache is asked. Past
+    it: `429 rate_limited` with `Retry-After: 60`.
+  - A page that checks one Game sends one `/v3/log/entry`; a search sends one `/v3/find` per page
+    of rows. 30 a minute is far above either.
+  - The limit costs one request to the address-key instance per read, as every limited request
+    does.
+- The answers send no CORS headers, as in v2 [PV25].
+- A verifier follows "Verifying" with `GET /v3/log` and `POST /v3/log/day`, and checks one entry
+  with `POST /v3/log/entry`.
+
+#### The page's own URLs
+
+The rule covers the public page and the web client, not only their requests: a Log code, a Game id,
+an Entry Hash, an Invite Code, a Contact Invite id, or anything derived from one goes in the URL's
+fragment, after `#`, never in the path or the query string. A browser never sends the fragment
+(RFC 3986 section 3.5), and the page sends `Referrer-Policy: no-referrer`.
+
+- A link to one Game: `https://chessfax.com/#2026-12-05/f7b3d7728729` (the day and the start of the
+  Entry Hash), as the page already writes.
+- A search: `https://chessfax.com/#q=ebay%20paper%20spout`.
+- The page's paths are `/` and `/play/`. `/play/` is the web client. The web client keeps its routes
+  in the fragment too, for example `/play/#invite=ABCD-EFGH`, and keeps each Game's id and seat
+  secret in the browser's storage.
+- The query string holds only these words, none of which names a Game: `sample` with one of `full`, `short`, `empty`, `lone-king`, `huge`; `times` with a whole number from 1 to 40; `about` with `1`; `check` with `1`.
+- No path or query string of a link holds a run of 7 or more digits or of 8 or more hex characters.
+  A Log code's number has 9 digits and a Game id or Entry Hash is hex, so a link that holds one is
+  refused even when it is cut short.
+- Old links keep working: the page still reads `?q=` and `?code=` and fills the search box. Such a
+  link has already put the code in the default analytics record of the request that loaded the page. New
+  links use the fragment, and the page replaces an old link's query with the fragment
+  (`history.replaceState`), so a reload or a copied address does not send the code again.
+
+`vectors/requests-v3.json` lists the page's link forms, and `scripts/check.mjs` checks them.
+
+### Versions in v3
+
+In v3 two version numbers say different things, and the Relay keeps two separate lists.
+
+- The **request major** is the major in the path: how a request is sent. The Relay serves request
+  majors 1, 2 and 3, and `/health` lists them in `majors`: `[1, 2, 3]`, with `protocol` `"3.0"`.
+  Retiring a request major removes it from this list ("Retiring a major").
+- The **pin** is a Game's `v`: what the Game is, its entry format and its rules. A Game may be pinned
+  `"1.0"`, `"2.0"` or `"3.0"`. A Game pinned `"3.0"` has v2's entries and rules: v3.0 changes only
+  how requests are sent. A pin never changes, and it stays valid after the request major of the same
+  number is retired: a `"2.0"` Game goes on through `/v3/` once `/v2/` is gone.
+
+The rules that join the two:
+
+- **`/v3/` serves a Game of every pin.** The Game's pin picks the parser of an append and the shape
+  of the Game in an answer: a v1 Game is read and appended to through `/v3/` with v1's fields, a v2
+  or v3 Game with v2's. A v3 client never sends a request to `/v1/` or `/v2/`, so its own requests
+  never carry an id in a path. A `/v3/` request never changes a pin.
+- **An append carries the Game's pin** in `v`: `"1.0"` in a v1 Game, `"2.0"` in a v2 Game, `"3.0"`
+  in a v3 Game, whichever request major it is sent on. A `v` of no pin (any major but 1, 2 and 3)
+  gets `400 unsupported_version` with `majors`. A pin that isn't the Game's gets
+  `409 version_mismatch` with `gameV`, from the Game. So a Game's entries all carry its own `v`, and
+  Chess 0.7.0 never reads an entry of another pin.
+- **The pin of a new Game.** `POST /v3/games` takes an optional `gameV`, the pin asked for:
+  `"2.0"` or `"3.0"`. Without it the Game gets the **default pin**: `"2.0"` while the Relay serves
+  request major 2, `"3.0"` after. Any other `gameV`, `"1.0"` included, gets `400 bad_request`. A
+  Contact Invite (`POST /v3/contact-invites/open`) and a pairing by the Matchmaker get the default
+  pin.
+- **A rematch sends the old Game's pin** in `gameV` [PV32]. A rematch of a `"2.0"` Game is `"2.0"`,
+  also after the default flips to `"3.0"`, so a rematch never moves a pair of phones to a new pin.
+- **No new v1 Game through `/v3/`.** The Relay cannot tell a rematch from a plain create, and v1
+  Games are never published in the Public Log and cannot be lost on time, so a `gameV` of `"1.0"`
+  would let any client opt a Game out of both. A v3 client that rematches a v1 Game creates a
+  `"2.0"` Game (it omits `gameV`); an Opponent on Chess 0.6.x then sees "Update Chess" (table below).
+- **`v` in a v3 body other than an append** is of request major 3, any minor. A `v` that isn't
+  `major.minor` gets `400 bad_request`. A `v` of a major the Relay doesn't serve gets
+  `400 unsupported_version` with `majors`. A `v` of a major it serves, but not 3, gets
+  `400 bad_request`. These are the only `v` errors of a v3 body.
+- **Every answer that hands a client a Game says its pin** in `v`: create, redeem, join, Contact
+  Invite open and redeem, each `/v3/sync` result's `game`, the `matched` answer of `POST` and
+  `GET /v3/match`, and the fields inside a `409 ticket_matched`.
+- A redeem, join or Contact Invite redeem through `/v3/` takes the Seat of a Game of any pin and
+  answers with the Game's `v`.
+- **Find an opponent pairs across request majors.** A Ticket opened through `/v3/` and one opened
+  through `/v2/` on the same Time Control are paired, and the Game gets the default pin, `"2.0"`
+  while major 2 is served, so both phones can play it. (v2.0 pinned a Game to the older Ticket's
+  `v` [PV23]; a Ticket's `v` is now a request major, not a pin.) `GET /v3/match` and
+  `POST /v3/match/cancel` find a Ticket opened through `/v2/` too, since a Ticket is found by its
+  seat secret.
+- Under `/v1/` and `/v2/` the requests, their answers and their errors are unchanged, with two
+  additions a v2 client ignores: the `v` in a `matched` answer, and the pin of a pairing (above). A
+  request acts only on a Game whose pin is its own major, and any other Game gets
+  `409 version_mismatch` with `gameV`. A Game pinned `"3.0"` exists before the flip only if a client
+  asked for it with `gameV`; a v3 client does so only to rematch a `"3.0"` Game, so a v2 Opponent
+  never meets one in play.
+
+**What a phone on an older Chess sees.** The owner's two phones may be one updated phone and one on
+0.7.0, so every 0.7.0 row below must work. Chess 0.6.x speaks major 1 only.
+
+| Case | What happens |
+|---|---|
+| 0.7.0: a v2 Game, and the other phone updates to a client that speaks v3. | Nothing changes for 0.7.0. The updated phone sends `"2.0"` entries through `/v3/`, and 0.7.0 still reads a v2 Game with v2 entries. The updated phone's requests name no Game; 0.7.0's own requests still carry the Game id in the path. |
+| 0.7.0: the updated phone offers a rematch of a v2 Game. | It creates the rematch through `POST /v3/games` with `"gameV": "2.0"` and `"invite": "token"`. The new Game is pinned `"2.0"`. 0.7.0 accepts with `POST /v2/games/{gameId}/join` and plays it. |
+| 0.7.0 offers a rematch. | It creates a v2 Game through `/v2/`. The updated phone joins with `POST /v3/games/join` and plays it through `/v3/`. |
+| 0.7.0: the updated phone opens a Contact Invite. | It gets the default pin, `"2.0"`. 0.7.0 reads it with `GET /v2/contact-invites/{id}` and redeems it through `/v2/`. The reverse works the same way. |
+| 0.7.0: the updated phone shares an Invite Code for a new Game. | The Game gets the default pin, `"2.0"`. 0.7.0 redeems it with `POST /v2/invites/{code}/redeem` and plays it. |
+| 0.7.0: Find an opponent with the updated phone. | The Game gets the default pin, `"2.0"`, and both phones play it. |
+| 0.6.x: a v1 Game, and the other phone updates. | Nothing changes for 0.6.x. The updated phone sends `"1.0"` entries through `/v3/`. |
+| 0.6.x: the updated phone offers a rematch of a v1 Game. | The rematch is pinned `"2.0"` (a v3 client cannot create a v1 Game). 0.6.x tries to join through `/v1/`, gets `409 version_mismatch`, and shows "Update Chess to continue this game". |
+| 0.6.x offers a rematch. | It creates a v1 Game through `/v1/`. The updated phone joins with `POST /v3/games/join` and plays it through `/v3/` with v1's entries. |
+| 0.6.x: the updated phone shares an Invite Code for a new Game. | The Game is pinned `"2.0"`. 0.6.x redeems through `/v1/`, gets `409 version_mismatch`, and shows "Update Chess". |
+| 0.6.x shares an Invite Code. | The Game is pinned `"1.0"`. The updated phone redeems it with `POST /v3/invites/redeem` and plays it through `/v3/`. |
+| 0.6.x: Contact Invites and Find an opponent. | 0.6.x has neither (both are v2), so no case arises. |
+| Major 2 is retired (see "Retiring a major"). | Every `/v2/` request but the two public log reads gets `400 unsupported_version`, and 0.7.0 shows "Update Chess to continue this game" on every Game. After the update, every Game continues through `/v3/` with the same Seat and the same pin. Until then the Deadline keeps running. New Games get the pin `"3.0"`; a rematch of a `"2.0"` Game stays `"2.0"`. |
+| Major 1 is retired. | The same for 0.6.x: "Update Chess" on every Game, which continue through `/v3/` with pin `"1.0"`. |
+
+### Retiring a major
+
+A major stays on the Relay until the operator retires it, and only under a rule the Relay can check.
+
+**What the Relay records.** Each Game's Durable Object records, per Seat, the last request major it
+heard from that Seat: the major of the last request that named the Seat, by its bearer or by its
+secret in `/sync` (create, redeem, join, append, read, cancel, live ticket or `/live`). It records
+no address and no time. It writes the row only when the major changes, so it costs one row write per
+Seat per change of client, not one per request. A Seat with no record, in a Game created before the
+Relay began recording, counts as last heard on the Game's pin's major. A Game made by the
+Matchmaker gives each Seat the major its Ticket was last read or opened on.
+
+**What the totals count.** While the Relay serves a request major older than 3, every open Game (it
+exists and its log is not closed, a waiting invite included) writes one Analytics Engine data point
+per UTC day: `blobs = ["seat_major"]`, `doubles = [s1, s2, s3]`, where `s1`, `s2` and `s3` are the
+number of the Game's Seats (0, 1 or 2) last heard on major 1, 2 and 3. It writes no Game id.
+
+- **The count to retire a major** is the number of Games with a Seat on it: for major 2, the Games
+  whose `s2` is above 0.
+- **The positive control** is the same day's Seats on the current major, the sum of `s3`. A zero for
+  major 2 means "no Seat on major 2" only when the control for the same day is above zero. A zero
+  control means the count is broken (the recording, the alarm, or a missing `ANALYTICS` binding),
+  and the day says nothing.
+- **Sampling.** Analytics Engine may sample what it stores; each stored row carries
+  `_sample_interval`, the number of data points it stands for. Every total weights each row by it:
+  `SUM(_sample_interval)` for Games, `SUM(_sample_interval * double3)` for the control, and
+  `SUM(IF(double2 > 0, _sample_interval, 0))` for the Games with a Seat on major 2. A sampled total
+  is an estimate; at the volume of one data point per open Game per day it is expected to be exact,
+  and the rule below does not depend on it being exact for any count but zero.
+- **One point per Game per day.** The Game keeps, in its storage, the UTC day of its last data point
+  (`countedDay`). It writes a point only when today is later than `countedDay`, then sets
+  `countedDay` to today. A Game woken twice in one day (by its alarm and by a request) is counted
+  once.
+
+The Game has one Durable Object alarm, which already serves retention, the v2 time decision and a
+pending publish: it is set to the soonest of them. The count is a fourth time in that same choice
+(the next UTC midnight), never a separate `setAlarm`, so it cannot replace the others. Every wake of
+the Game, by a request or by its alarm, chooses again.
+
+**What the daily wake costs.** For each open Game, each day: one Durable Object request (the alarm's
+wake; Cloudflare counts an alarm invocation as a request), two rows written (`countedDay` and the
+next alarm), and one Analytics Engine data point. On the Workers Free plan the account has 100,000
+Durable Object requests and 100,000 rows written a day (Cloudflare's documentation, "Durable Objects
+pricing"; rows are priced as in D1), so 1,000 open Games spend 1% of the requests and 2% of the rows.
+A Game that a request wakes that day anyway costs no extra request. The count stops, and its cost
+with it, when the Relay serves no request major older than 3.
+
+A Game that existed before the Relay began recording joins the count at its first wake. Every Game
+holds an alarm no later than its deletion date, which is at most 30 days after its last entry
+("Retention" and "Retention (v2)"), so within 30 days of that Relay's deploy every Game that still
+exists has woken at least once and is counted.
+
+**The rule.** The Relay may retire major 2 when all of these hold:
+
+1. Every client that ChessFax lists (the Light Phone Tool, the web client, the Playdate client and
+   the sample client) has a released version that speaks v3.
+2. At least 30 days have passed since the Relay that records Seat majors was deployed to
+   production, so every Game is counted (above).
+3. For the latest whole UTC day before the deploy that retires major 2, the totals count no open
+   Game with a Seat on major 2, and the positive control for that day is above zero. The operator
+   reads both after that day ends and before the deploy, not on an earlier day.
+
+Major 1 is retired by the same rule with major 1 (`s1`). Scanners that request `/v2/` paths with no
+Game behind them count nothing, because only a Game's own Seats are counted.
+
+**When a major is retired.** The Relay drops it from `majors` and from `/health`:
+
+- Every request to the retired major gets `400 unsupported_version` with the remaining `majors`, for
+  example `[1, 3]`, except its public log reads that carry no id (below). The Chess that speaks it (0.7.0 for major 2, 0.6.x for major 1) shows "Update
+  Chess to continue this game" on every Game.
+- Games keep their pins. Their Seats continue them through `/v3/` with the same seat secrets. No
+  Game is migrated.
+- A Ticket still waiting from the retired major is cancelled: it holds no Game.
+- The Deadline of a Game keeps running while a phone has not updated. In a v2 Game, a side to move
+  that does not update before its Deadline loses on time, as any v2 Game whose phone stays away
+  does; the Outage Grace does not apply, because the Relay is up. In a v1 Game there is no loss on
+  time without a claim: once the timeout deadline passes, the other Seat may claim the win
+  ("The timeout deadline").
+- The Public Log is unchanged. A day sealed before the retirement keeps its Fingerprint.
+- **The public log reads stay served.** `GET /v2/log` and `GET /v2/log/{YYYY-MM-DD}` carry no Game
+  id and answer as before after major 2 is retired, so independent verifiers and old copies of the
+  page keep working. `GET /v2/log/{YYYY-MM-DD}/{h}` carries an Entry Hash and is retired with the
+  major. Major 1 has no log reads. `/health` does not list a retired major because of these two
+  reads.
+- When major 2 is retired, the default pin of a new Game becomes `"3.0"`.
+
+### What the record still shows (v3)
+
+For a v3 request, the default analytics record holds no Game id, Invite Code, join token, Contact
+Invite id, Log Day, Entry Hash, Log code or seat secret. That record is sampled, and this hides the
+ids from the record, not from Cloudflare, which carries each request and can read it in transit. The
+record still holds, for each request it keeps:
+
+- the client address and the time, to the second;
+- the method and the fixed path, which is the kind of request (`POST /v3/events` is an append);
+- the status, and the size of the request and of the response;
+- the user agent, which tells which kind of client sent it (the Tool, a browser, the Playdate);
+- through the size of a `/v3/sync` answer, roughly how many Games the sync carried;
+- for the live socket, when it opened and how long it stayed open;
+- for `POST /v3/log/day`, the day, through the size of the answer ("The Public Log (v3)");
+- for `POST /v3/log/entry`, roughly how long the Game was, through the size of the answer, since the
+  entry holds its Moves;
+- for `POST /v3/find`, roughly how many rows it found and how long their Games were, through the size
+  of the answer;
+- for an old link with `?q=` or `?code=`, the code, in the query string of the page's own request;
+- for as long as the Opponent's phone sends requests on major 1 or 2, the Opponent's requests, which
+  name the Game in their paths. Their times alternate with this phone's, so the two addresses can be
+  linked to the Game.
+
+Two addresses that act on one Game within seconds of each other can also be linked by their times
+alone. Only a forwarder run by a company other than the host would remove that, and a forwarder
+carries polling only (see "The live socket (v3)").
+
+### Analytics (v3)
+
+As v2's, with `major` `"v3"` for v3 requests. The v3 requests use v2's route names (`games_create`,
+`invite_redeem`, `game_join`, `invite_cancel`, `sync`, `events_append`, `live`, `match_open`,
+`match_read`, `match_cancel`, `contact_invite_open`, `contact_invite_read`,
+`contact_invite_redeem`, `contact_invite_cancel`, `log_index`, `log_day`, `log_entry`), and two new
+ones: `live_ticket` and `find`. v3 has no `events_read`. The daily `seat_major` data points
+(`doubles = [s1, s2, s3]`, "Retiring a major") are what the retirement rule reads, weighted by
+`_sample_interval`.
+
+### What the phone does with this (v3)
+
+v2's list holds, with these changes:
+
+- Send every request through `/v3/`, for a Game of any pin. Never send a request to `/v1/` or
+  `/v2/`: the Relay that serves v3 is deployed before any client that speaks it is released.
+- Create a new Game through `/v3/` without `gameV`, so it gets the default pin. Create a rematch
+  with `gameV` set to the old Game's pin, except the rematch of a v1 Game, which omits `gameV` and
+  so is pinned `"2.0"`. Keep each Game's pin as the Relay gives it in `v`, and give every append
+  the Game's pin. A pending entry saved by an older Chess keeps its `v` and is sent through
+  `POST /v3/events`.
+- Read a Game, one or several, through `POST /v3/sync`.
+- Open the live socket with a fresh ticket from `POST /v3/live/ticket`, offering `chessfax.v3` and
+  `ticket.<ticket>`, and follow "What a client does when the socket closes or fails": no reconnect
+  after `4001` without the player, one new ticket at once after a refused open and then a backoff
+  from 5 to 60 seconds with polling, and no comparison of `expiresAt` with the phone's clock.
+- Check one Game in the Public Log with `POST /v3/log/entry`, never with a whole-day read.
+- Never put an id in a path, a query string or the path or query of a link. A client's tests check
+  every request it sends against `vectors/requests-v3.json`.
