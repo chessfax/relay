@@ -42,8 +42,8 @@ Cloudflare (this repository). The service is called ChessFax, at https://chessfa
 - While both phones have the same Game open, the relay tells each phone that the other has it open.
   It keeps no record of this.
 - While you look for an opponent, another player looking at a different speed can see that someone
-  has waited longer at yours, and, by checking again, when that wait ends; never who, how long, or
-  how many.
+  has waited longer at yours. By checking again and again, they can tell roughly when your wait began
+  and when it ended. They never learn who you are or anything else about you.
 - The relay keeps no request logs. Cloudflare's logging for the relay (Workers Logs, Logpush and
   Tail) is turned off.
 - The relay may count totals about how it is used, such as how many Games finished each day, to check
