@@ -1,0 +1,8 @@
+{
+  "result": "could not check",
+  "reason": "the judge job ended with failure and wrote no result.",
+  "checked_at": "2026-12-08T07:54:07Z",
+  "run_url": "https://github.com/chessfax/relay/actions/runs/48014551643",
+  "checker_commit": "501983b759e1ab628bc78d14505530ae7d79ea26",
+  "items": []
+}
