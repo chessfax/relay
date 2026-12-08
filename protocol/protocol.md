@@ -1161,9 +1161,11 @@ Log entries and day records are hashed as canonical JSON:
 A **day number** is (the UTC date of the time − the UTC date of the first Move's `serverTime`) + 1,
 counted in whole calendar days. The first Move is on day 1.
 
-`result` [PV8, amended by PV36]: `resignation` → the side that didn't resign wins; `time` → the
-stored `timeResult`'s `result`, or, if none was stored when the entry is sent, the side that didn't
-run out wins; `agreement` → `"1/2-1/2"`; `final-move` → the closing Move's `result`.
+`result` [PV8, amended by PV36 and, from v3.1, PV68]: `resignation` → the side that didn't resign
+wins; `time` → the stored `timeResult`'s `result`, or, if none was stored when the entry is sent, the
+side that didn't run out wins (from v3.1, the time rule's Result when the Relay judges the Game: see
+"A Game closed by time with no timeResult (v3.1)"); `agreement` → `"1/2-1/2"`; `final-move` → the
+closing Move's `result`.
 
 An entry never holds a time of day, a Seat or seat secret, which phone played which side, how the
 players met (code, Contact or Find an opponent), the rematch link, a `contact`, or draw offers.
@@ -2158,6 +2160,14 @@ A Game created before, or one whose rules state is behind its log, is judged fro
 if it has at most 150 Moves, the most the Relay replays in one request; a longer one keeps 3.0's
 checks until it ends. If the rules module fails on an entry, the Relay accepts the entry with 3.0's
 checks rather than refuse an entry it could not judge.
+
+### A Game closed by time with no timeResult (v3.1)
+
+When no `timeResult` is stored by the time a Game closed by time sends its Public Log entry, a Relay
+that judges the Game takes the entry's `result` from the time rule, as a `timeResult` would state it:
+the side that did not run out wins, or `"1/2-1/2"` if that side has only its king [PV68]. A Game the
+Relay does not judge (above) keeps v2's projection, the side that did not run out wins. The entry, once
+sent, never changes.
 
 ### Analytics (v3.1)
 
