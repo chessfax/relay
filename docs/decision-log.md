@@ -814,6 +814,38 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   against a lone king), and a Public Log entry is permanent. Found while migrating the tests to the
   referee (relay#31).
 
+## Contacts by Diffie-Hellman (protocol v3.2, coordinator default, 2026-12-08; owner may override)
+- PV70 RULING (coordinator default, 2026-12-08; owner may override; AMENDS PV20 for Contact keys;
+  protocol v3.2): a `contactOffer` may carry `contactKey`, a P-256 public key (65 bytes, 0x04 then X
+  and Y, as 87 canonical unpadded base64url characters), in place of v2's `contact` half; the phones
+  derive the contact secret by ECDH and HKDF-SHA256, so the Relay, which carries and stores only the
+  two public keys, cannot compute it. Rulings within it:
+  1. The Relay checks the key's form only (step 3 of the order of checks, with the body's other
+     format checks): exactly one of `contact` and `contactKey` on a `contactOffer`, neither on any
+     other kind, else `400 bad_request`. No curve arithmetic: the phones check the point.
+  2. One `contactOffer` per Seat per Game whichever field it carries (`409 contact_already_offered`),
+     on every request major that appends to a Game pinned "2.0" or "3.0" (`/v2/` included).
+  3. The Relay forgets a `contactKey` once both Seats have sent a read (events, sync, or their v3
+     forms) whose `since` is at or past the offer, capped at the Game's latest seq; the seq returned
+     in an answer does not count, since that answer can be lost. v2's `contact` keeps PV20's rule.
+     Reads, sync and live pushes carry `contactKey` until then, `contactForgotten: true` after.
+  4. An idempotent re-append compares `contactKey` too; a stored value the Relay has forgotten matches
+     any value of the same field, never the other field.
+  5. Storage: the value stays in the entries' `contact` column, and a new `contact_field` column says
+     which field it is (null on rows from before 3.2: `contact`); each Seat's highest `since` is kept
+     beside `readSeq` as `heldSeq`. Nothing new links the two Seats or later Contact Invites.
+  Why: from what it stores, a Relay that held both v2 halves could compute the secret, and so link a
+  Contact's later invites to the Game it came from; two public keys don't give it. Forgetting on
+  `since` keeps a key until each phone has said it holds it, because a phone that loses the answer
+  carrying the other Seat's key could never get it again. Measured in workerd
+  (`test/v3/contact-key-cpu.test.ts`, 5 runs of 40 samples of 25 appends): one contactOffer append
+  with a `contactKey` inside the Game takes p50 0.04 to 0.08 ms and p99 0.08 to 0.24 ms of wall time
+  (an upper bound on CPU); the form check about 1 microsecond.
+- Coordinator decision 7 (coordinator default, 2026-12-08; owner may override): new requests and
+  fields ship as additive minors of protocol v3 (3.1, 3.2, ...): no new major, no new pin, and no v3.0
+  client breaks. A Relay that serves a minor says so in `/health`'s `protocol`; a client checks it
+  before relying on the addition.
+
 ## The rules as a gift (coordinator, owner's yes of 2026-12-08)
 - PV71 RULING (owner's yes, 2026-12-08; AMENDS PV67 on where the chess module lives): the chess
   rules (`public/chess.js`), their vector runner (`scripts/rules-conformance.mjs`) and the mutation

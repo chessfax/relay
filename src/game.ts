@@ -86,8 +86,10 @@ interface Meta {
   timeUpDeadline?: number | null;
   /** When the alarm next decides the side to move's time; null means at the unextended Deadline. */
   timeCheckAt?: number | null;
-  /** The highest seq each Seat has received in a read, for forgetting contacts. */
+  /** The highest seq each Seat has received in a read (its `since` or the entries returned), for forgetting `contact`. */
   readSeq?: Record<Side, number>;
+  /** The highest `since` each Seat has sent in a read, for forgetting `contactKey` (PV70); absent on Games from before 3.2. */
+  heldSeq?: Record<Side, number>;
   /** False while a finished Game with Moves is still to be sent to the Public Log. */
   published?: boolean;
   /** When the alarm next sends the unpublished Game to the Public Log. */
@@ -108,10 +110,26 @@ interface EntryRow {
   server_time: number;
   // Undefined at runtime in the tables of Games created before major 2.
   result: Result | null;
+  /** A contactOffer's value, of the field `contact_field` names, until it is forgotten. */
   contact: string | null;
+  /** Which field `contact` holds; null on rows from before 3.2, which hold `contact`. */
+  contact_field: ContactField | null;
   contact_forgotten: number | null;
   [key: string]: SqlStorageValue;
 }
+
+/** The two fields a contactOffer may carry: v2's half, or from 3.2 a Contact key. */
+type ContactField = "contact" | "contactKey";
+
+/**
+ * Which watermark forgets each field once both Seats pass it. A half goes once both have received it
+ * (PV20); a Contact key only once both have said so in a read's `since`, since the answer that carries
+ * it can be lost on the way (PV70).
+ */
+const FORGOTTEN_PAST: Record<ContactField, "readSeq" | "heldSeq"> = { contact: "readSeq", contactKey: "heldSeq" };
+
+const contactOf = (e: Pick<Entry, "contact" | "contactKey">): { field: ContactField; value: string } | null =>
+  e.contactKey !== undefined ? { field: "contactKey", value: e.contactKey } : e.contact !== undefined ? { field: "contact", value: e.contact } : null;
 
 interface SocketAttachment {
   side: Side;
@@ -141,6 +159,13 @@ const CLOSE_REPLACED = 4001;
 const CLOSE_DELETED = 4004;
 
 export class CorrespondenceGame extends DurableObject<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    // A v2 Game from before 3.2 gets the column that says which field a contactOffer holds.
+    const columns = this.sql.exec<{ name: string }>("PRAGMA table_info(entries)").toArray().map((c) => c.name);
+    if (columns.includes("contact") && !columns.includes("contact_field")) this.sql.exec("ALTER TABLE entries ADD COLUMN contact_field TEXT");
+  }
+
   private get sql(): SqlStorage {
     return this.ctx.storage.sql;
   }
@@ -227,6 +252,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
         server_time INTEGER NOT NULL,
         result TEXT,
         contact TEXT,
+        contact_field TEXT,
         contact_forgotten INTEGER
       )`);
       this.writeRules({ kind: DEFAULT_KIND, seq: 0, state: RULES[DEFAULT_KIND].start() });
@@ -340,6 +366,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
         timeUpDeadline: null,
         timeCheckAt: null,
         readSeq: { white: 0, black: 0 },
+        heldSeq: { white: 0, black: 0 },
         published: true,
       } satisfies Partial<Meta>);
     }
@@ -490,7 +517,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
       .toArray()
       .map((row) => this.toEntry(meta, row));
     // A read with `since = s` says the phone holds every entry up to s, its own appends included (PV20).
-    if (meta.timeControl) this.received(meta, side, entries.at(-1)?.seq ?? Math.min(since, meta.latestSeq));
+    if (meta.timeControl) this.received(meta, side, Math.min(since, meta.latestSeq), entries.at(-1)?.seq);
     return ok({
       v: meta.v,
       gameId: meta.gameId,
@@ -512,18 +539,29 @@ export class CorrespondenceGame extends DurableObject<Env> {
   }
 
   /**
-   * Records that [side] has received the log up to [seq], and forgets every contact half both Seats
-   * have now received: from then on the Relay holds neither half, and reads say `contactForgotten`.
+   * Records that [side] holds the log up to [held] (its read's `since`) and has received it up to
+   * [returned] (the last entry of the answer), and forgets every contactOffer value both Seats have
+   * passed by its field's watermark: from then on reads say `contactForgotten`.
    */
-  private received(meta: Meta, side: Side, seq: number): void {
-    const readSeq = meta.readSeq!;
-    if (seq <= readSeq[side]) return;
-    readSeq[side] = seq;
+  private received(meta: Meta, side: Side, held: number, returned: number = held): void {
+    const marks = { readSeq: meta.readSeq!, heldSeq: (meta.heldSeq ??= { white: 0, black: 0 }) };
+    const next = { readSeq: Math.max(held, returned), heldSeq: held };
+    let moved = false;
+    for (const name of ["readSeq", "heldSeq"] as const) {
+      if (next[name] > marks[name][side]) {
+        marks[name][side] = next[name];
+        moved = true;
+      }
+    }
+    if (!moved) return;
     this.writeMeta(meta);
-    this.sql.exec(
-      "UPDATE entries SET contact = NULL, contact_forgotten = 1 WHERE contact IS NOT NULL AND seq <= ?",
-      Math.min(readSeq.white, readSeq.black),
-    );
+    for (const [field, name] of Object.entries(FORGOTTEN_PAST)) {
+      this.sql.exec(
+        "UPDATE entries SET contact = NULL, contact_forgotten = 1 WHERE contact IS NOT NULL AND coalesce(contact_field, 'contact') = ? AND seq <= ?",
+        field,
+        Math.min(marks[name].white, marks[name].black),
+      );
+    }
   }
 
   /** Appends one Game Event (protocol/protocol.md "Appending"). [major] is the request's; v1 and v2 omit it, their `v` says it. */
@@ -542,7 +580,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
     if (e.seq <= meta.latestSeq) {
       const row = this.sql.exec<EntryRow>("SELECT * FROM entries WHERE seq = ?", e.seq).toArray()[0];
       const stored = row && this.toEntry(meta, row);
-      if (stored && sameEvent(stored, e, side)) return ok({ entry: stored });
+      if (stored && sameEvent(stored, row.contact_field ?? "contact", e, side)) return ok({ entry: stored });
     }
     // v2 (PV16): a closed log refuses before seq is looked at, so a retry sees the same answer.
     if (e.kind === "timeResult") {
@@ -593,10 +631,11 @@ export class CorrespondenceGame extends DurableObject<Env> {
         if (meta.published === false) meta.publishAt = now;
       }
     }
+    const contact = contactOf(entry);
     this.ctx.storage.transactionSync(() => {
       if (meta.timeControl) {
         this.sql.exec(
-          "INSERT INTO entries (seq, ply, side, kind, uci, end_game, hash, v, rematch_game, rematch_token, server_time, result, contact) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO entries (seq, ply, side, kind, uci, end_game, hash, v, rematch_game, rematch_token, server_time, result, contact, contact_field) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
           entry.seq,
           entry.ply,
           entry.side,
@@ -609,7 +648,8 @@ export class CorrespondenceGame extends DurableObject<Env> {
           entry.rematch?.joinToken ?? null,
           entry.serverTime,
           entry.result ?? null,
-          entry.contact ?? null,
+          contact?.value ?? null,
+          contact?.field ?? null,
         );
       } else {
         this.sql.exec(
@@ -703,7 +743,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
     if (row.end_game) entry.end = true;
     if (row.rematch_game !== null) entry.rematch = { gameId: row.rematch_game, joinToken: row.rematch_token! };
     if (row.result) entry.result = row.result;
-    if (row.contact) entry.contact = row.contact;
+    if (row.contact) entry[row.contact_field ?? "contact"] = row.contact;
     if (row.contact_forgotten) entry.contactForgotten = true;
     return entry;
   }
@@ -992,11 +1032,12 @@ function judgedOf(e: Pick<Entry, "kind" | "uci" | "end" | "result" | "hash">, si
   return judged;
 }
 
-function sameEvent(stored: Entry, e: Append, side: Side): boolean {
+/** Whether [e] repeats [stored], whose contactOffer value, if any, is of [storedField]. */
+function sameEvent(stored: Entry, storedField: ContactField, e: Append, side: Side): boolean {
   return (
     stored.result === e.result &&
-    // A forgotten contact can't be compared; the rest of the entry still must match.
-    (stored.contactForgotten === true || stored.contact === e.contact) &&
+    // A forgotten value can't be compared, only its field; the rest of the entry still must match.
+    (stored.contactForgotten === true ? contactOf(e)?.field === storedField : stored.contact === e.contact && stored.contactKey === e.contactKey) &&
     stored.side === side &&
     stored.kind === e.kind &&
     stored.ply === e.ply &&
