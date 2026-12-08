@@ -231,5 +231,8 @@ _Avoid_: ECO (the list's codes, not shown), variation, line
 A historical Game in `public/famous.json`, each score cited from at least two published sources. A
 Log Entry whose Moves are a famous Game's whole score, ended the same way, is labelled with it
 ("The Immortal Game: Anderssen–Kieseritzky, London 1851"). The label names the historical players,
-never the Log's (PV61).
+never the Log's (PV61). A Log Entry **follows** a famous Game when it matches its score, Position by
+Position, at least 2 Moves past where the famous Game leaves the opening list and for at least 10
+Moves in all, and then leaves it
+or ends another way ("Follows the Opera Game to 12…Rd8", PV63).
 _Avoid_: classic game, replay, reenactment

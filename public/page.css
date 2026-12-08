@@ -14,6 +14,9 @@
   --panel2: #1a1a1a;
   --ok: #3fb950;
   --bad: #f0605a;
+  /* Famous Games (PV61, PV63): one gold, bright for a whole replay, muted for a Game that follows one. */
+  --famous: #e3b341;
+  --follows: #a88a4e;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
@@ -119,6 +122,11 @@ body.sample .about { top: 34px; }
 .games small { color: var(--soft); font-size: 12.5px; white-space: nowrap; }
 .games .wide { grid-column: 2 / -1; white-space: normal; }
 .games .bad-c { color: var(--bad); }
+.games button.famous { box-shadow: inset 3px 0 0 var(--famous); background: #19150a; }
+.games button.famous .op, .famous-c { color: var(--famous); }
+.games button.follows { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--follows) 55%, transparent); }
+.games button.follows .op, .follows-c { color: var(--follows); }
+.games button.famous[aria-pressed="true"] { background: var(--panel2); }
 .games .gone { color: var(--soft); font-style: italic; }
 .empty { color: var(--soft); font-size: 14px; padding: 14px 0; margin: 0; }
 .games .grp { display: grid; gap: 6px; }
@@ -152,6 +160,8 @@ input[type="range"]:disabled { opacity: 0.3; }
 /* Inside the cell, so the list's own scroll edge never clips it. */
 .moves button:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
 .moves button small { display: block; font-size: 10.5px; color: var(--faint); }
+.moves button.leaves { box-shadow: inset 3px 0 0 var(--faint); }
+.leaves-c { font-style: italic; }
 .moves button[aria-current="true"] { background: var(--ink); color: #000; }
 .moves button[aria-current="true"] small { color: #444; }
 

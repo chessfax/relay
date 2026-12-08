@@ -733,4 +733,36 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
     for Move with at least two published sources cited in the entry. Labels name only the
     historical players, never the Log's: a Log Entry still carries no name (ADR 0002, ADR 0005).
   - Not yet: a label for a Game that follows a famous score for some Moves and then leaves it. To be
-    designed; `famousOf` finds a score by its Moves so that reading can be added.
+    designed; `famousOf` finds a score by its Moves so that reading can be added. (PV63.)
+
+
+## Famous Games followed (2026-12-08)
+- PV63 RULING (owner, 2026-12-08; tried on staging, then confirmed with the 10-Move floor and the
+  gold shading): a Log Entry that follows a famous Game for a while and then leaves it says so.
+  Every famous Game opens with a well-known line, so sharing its opening is no claim at all.
+  - A famous Game leaves the opening list at its first Position the list does not name
+    (`famousLeaves`). A Log Entry follows it when, ply by ply, every Position is the famous score's
+    Position at the same ply, from a ply no later than that exit (so a Game that reached the
+    theory by another Move order, a transposition, still follows), to a depth at least
+    `FOLLOW_PAST` = 4 plies (2 Moves) past that exit, and at least `FOLLOW_FLOOR` = 20 plies (10
+    Moves) in all (owner, 2026-12-08). Without the floor, Lasker–Bauer and Ed. Lasker–Thomas, which
+    leave the list at ply 3, were "followed" by any Game playing 1.f4 d5 2.e3 Nf6 3.b3 e6 4.Bb2, an
+    ordinary start; matching a famous score Move for Move to move 10 is roughly one in millions per
+    Game, so the label now means a deliberate replay or deep book. The floor changes nothing for
+    Fischer–Spassky game 6, still in the list until ply 23. Opening theory alone never follows anything,
+    and while the list cannot be read nothing does. An entry that replays the score whole and ends
+    the same way keeps its famous label (PV61) instead.
+  - When two famous Games qualify, the deeper match wins, then the older Game.
+  - Shading: a famous Game's row and caption are gold (`--famous`), bright with a bar and a faint
+    tint for a whole replay (PV61), muted with a fainter bar for a follow. Green and red keep their
+    meanings (verified, failed), so gold cannot be read as either.
+  - Wording: "Follows the Opera Game to 12…Rd8", naming the last shared Move with its number
+    ("8.Nh4" for White, "12…Rd8" for Black); a Game with no name is named by its players ("Follows
+    Lasker–Bauer to 38.Qxd3"); an entry that played the whole score and then went on or ended
+    another way reads "Follows Lasker–Bauer to its last Move". It replaces the opening name in the
+    list of Games and heads the replay's captions; the opening name stays in the first caption. The
+    first Move off the score carries a mark in the replay's Moves and the caption "Leaves the Opera
+    Game here".
+  - Search: three letters or more of a famous Game's name or players ("Immortal", "opera",
+    "Fischer"), read without case or accents, list the entries that replay or follow it, under
+    "Famous Game", before any Log code starting the same way.
