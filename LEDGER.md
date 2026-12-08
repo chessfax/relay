@@ -9,6 +9,15 @@
 - The Public Log's daily witness: the `log-witness` branch here carries the branch of the same name
   from light-chess (every day witnessed there, unchanged) and continues it.
 
+## Cross-match in Find an opponent, protocol 2.1, 2026-12-07 (ADR 0008)
+
+On branch `relay/cross-match-2.1`, draft PR, not deployed. A waiting answer of `/v2/match` lists
+`waitingTimeControls` (older Tickets only, sorted by days, absent when none); `POST /v2/match/switch`
+joins the oldest older Ticket at the named Time Control, or answers `409 no_ticket_waiting`.
+`/health` says `"protocol": "2.1"`. `protocol/` is chessfax/protocol at the commit in
+`PROTOCOL_VERSION`; `scripts/protocol-check.sh` fails until `v2.1.0` is tagged at that commit. Next:
+the protocol review and tag, then staging; the v3 stack must carry `/v3/match/switch`.
+
 ## IP addresses, phase 1, 2026-12-06 (decision log PV59)
 
 Carried over from yarosz/light-chess draft PR #83. The Relay keys its limits by an HMAC of the

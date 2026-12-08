@@ -15,9 +15,9 @@ const fakeAssets = { fetch: async () => new Response("<!doctype html><title>Ches
 describe("/health", () => {
   it("keeps v1's keys, lists both majors, and names the commit or unknown", async () => {
     const res = await call("GET", "/health");
-    expect(res.json).toEqual({ status: "ok", protocol: "2.0", majors: [1, 2], commit: "unknown" });
+    expect(res.json).toEqual({ status: "ok", protocol: "2.1", majors: [1, 2], commit: "unknown" });
     const tagged = await worker.fetch(new Request(`${ORIGIN}/health`), withEnv({ RELAY_COMMIT: "9f2c1e0" }));
-    expect(await tagged.json()).toEqual({ status: "ok", protocol: "2.0", majors: [1, 2], commit: "9f2c1e0" });
+    expect(await tagged.json()).toEqual({ status: "ok", protocol: "2.1", majors: [1, 2], commit: "9f2c1e0" });
   });
 });
 
