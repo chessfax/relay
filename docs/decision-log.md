@@ -877,3 +877,27 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   these are totals in Analytics Engine, not request logs, and Workers Logs and observability stay
   off. Why: launch counts showed 4xx but could not tell one error from another, or an old Tool from
   a new one.
+
+## The Captured Pieces under the page's board (owner, 2026-12-08)
+- PV79 RULING (owner, 2026-12-08: "ensure that we include what lightchess has onto chessfax's
+  board"; recorded 2026-12-09 for what #39 shipped): the page's replay draws the Captured Pieces row
+  under its board as Chess on the LP3 does (yarosz/light-chess decision log P3, J1, E13;
+  `CapturedPieces`, `CapturedRowLayout`, `UiCopy.capturedPieces`), at the Move shown, so it changes
+  as the replay steps.
+  - Counting (`capturedPieces` in `public/log.js`): what each Side has taken up to the Move shown,
+    en passant included, a promoted pawn taken later counted as the piece it became; the Material
+    Lead from the Position on the board (P1 N3 B3 R5 Q9), so a promotion counts. It reads the
+    replay of `public/chess.js` and adds nothing to it, which stays protocol's copy (PV71).
+  - Drawing (`capturedSvg` in `public/board.js`): the page's board always has White at the bottom,
+    so what White took files in from the right edge and what Black took from the left, each end
+    pawns outermost, then knights, bishops, rooks and queens going inwards; pieces of one kind
+    overlap like a fanned hand, the inner over the outer; a captured black piece is the sprite's
+    gray-bodied twin (`captured-b*` in `pieces.svg`). The Tool's dp measures (15 dp drawings, steps
+    of 5 and 14.5 dp) scale with the board, its 312 dp to the page's board width. The Material Lead
+    ("+7") sits just inside the leading Side's end; nothing when the material is even.
+  - The row keeps its height with nothing taken, so nothing moves on the first capture. Its label
+    is the Tool's: "Captured by White: two pawns, a rook. Captured by Black: a knight. White is
+    ahead by 4."; "Material is even." when neither leads.
+  - Not carried over: the Tool's tightening of the steps in a narrower room (`fit`). The page's row
+    always spans the board's own width, where the widest row already fits (light-chess
+    `CapturedRowTest`).

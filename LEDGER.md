@@ -16,6 +16,8 @@ Draft PR #39, not deployed. The slider is gone: a wheel, a trackpad or a finger 
 Move list steps the Moves, and the board is a focusable `role="slider"`. The Captured Pieces row
 follows the Tool's DESIGN.md. Names wrap in full. Search matches opening and famous Game names. The
 panel describes the referee (PV67) and Contact keys (PV70), so it ships with or after their deploy.
+The Captured Pieces row's ruling is PV79 and its terms are in CONTEXT.md (#25, docs only: #39
+carried the code that #25 first proposed).
 
 ## The v3 log cache keyed by host, 2026-12-09
 

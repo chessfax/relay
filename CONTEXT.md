@@ -251,3 +251,16 @@ Position, at least 2 Moves past where the famous Game leaves the opening list an
 Moves in all, and then leaves it
 or ends another way ("Follows the Opera Game to 12…Rd8", PV63).
 _Avoid_: classic game, replay, reenactment
+
+## The page's board
+
+**Captured Pieces**:
+The pieces a Side has taken from the other in a Game, up to the Position shown, drawn in a row under
+the replay's board as Chess on the LP3 draws them (PV79). A piece taken is the one its capture
+removed from the board: a pawn that was promoted and then taken counts as the piece it became.
+_Avoid_: taken pieces, graveyard, losses
+
+**Material Lead**:
+How far one Side is ahead in material in a Position, counting a pawn as 1, a knight or bishop as 3, a
+rook as 5 and a queen as 9. Nothing when the material is even.
+_Avoid_: advantage, points
