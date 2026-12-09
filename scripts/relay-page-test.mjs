@@ -839,12 +839,15 @@ async function test() {
     assert.match(html, /<body class="open"/);
     assert.ok(!/<aside [^>]*id="about"[^>]*inert/.test(html), "the open panel is not inert");
     assert.match(html, /id="what" aria-expanded="true"/);
-    for (const label of ["The phones and the Relay", "Opponent's name: never sent", "Seat secret: the Relay stores only a hash", "No chess rules", "The Relay's record", "The log entry", "sample values"]) assert.ok(html.includes(label), label);
+    for (const label of ["The phones and the Relay", "Opponent's name: never sent", "Seat secret: the Relay stores only a hash", "Referee: checks every Move, Result and digest", "Rules state: kept with each Game", "Contact keys: until both phones hold them", "What the Relay checks and keeps", "The Relay's record", "The log entry", "sample values"]) assert.ok(html.includes(label), label);
+    // Since protocol 3.1 the Relay referees every entry (PV67): nothing may say it has no rules or takes the Result unchecked.
+    const about = html.match(/<aside [^>]*id="about"[^>]*>([\s\S]*?)<\/aside>/)?.[1] ?? "";
+    for (const stale of ["No chess rules", "not checked", "as Seat W sent it"]) assert.ok(!about.includes(stale), stale);
     assert.match(html, /<dd id="sCode">ebay paper spout<\/dd>/, "the sample's Log code, from the word list");
   });
 
   await check("(browser) no banned words in the page's copy", async () => {
-    const banned = /\b(permanent\w*|forever|remov\w*|delet\w*|request\w*|the day after|contact\w*|redact\w*|stays|who holds)\b/i;
+    const banned = /\b(permanent\w*|forever|remov\w*|delet\w*|request\w*|the day after|redact\w*|stays|who holds)\b/i;
     const states = [["busy", "?about=1"], ["three-days", "?about=1#2026-12-03"], ["unpublished", ""], ["empty", ""], ["quiet", ""], ["before-heartbeat", ""], ["busy", "?code=ebay%20paper%20spout"], ["busy", "?q=e4"]];
     for (const [fixture, query] of states) {
       const html = await page(fixture, query);

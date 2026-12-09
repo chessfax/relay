@@ -71,13 +71,13 @@
   <div class="dia">
     <div class="node phone"><b>Phone A <small>White</small></b>
       <span class="chip" tabindex="0" data-tip="Every Move from either side is checked on the phone.">Chess rules: checks every Move</span>
-      <span class="chip" tabindex="0" data-tip="Checkmate, stalemate and draws are found on the phone, which sends the Result.">Result: decides it</span>
+      <span class="chip" tabindex="0" data-tip="Checkmate, stalemate and draws are found on the phone, which sends the Result. The Relay checks it.">Result: works it out</span>
       <span class="chip" tabindex="0" data-tip="The phone's own name for the other player.">Opponent's name: never sent</span>
       <span class="chip" tabindex="0" data-tip="32 random bytes. The phone sends it to the Relay to act for its seat. The Relay keeps only its SHA-256; the other phone never sees it.">Seat secret: the Relay stores only a hash</span>
     </div>
     <div class="node phone"><b>Phone B <small>Black</small></b>
       <span class="chip" tabindex="0" data-tip="Every Move from either side is checked on the phone.">Chess rules: checks every Move</span>
-      <span class="chip" tabindex="0" data-tip="Checkmate, stalemate and draws are found on the phone, which sends the Result.">Result: decides it</span>
+      <span class="chip" tabindex="0" data-tip="Checkmate, stalemate and draws are found on the phone, which sends the Result. The Relay checks it.">Result: works it out</span>
       <span class="chip" tabindex="0" data-tip="The phone's own name for the other player.">Opponent's name: never sent</span>
       <span class="chip" tabindex="0" data-tip="32 random bytes. The phone sends it to the Relay to act for its seat. The Relay keeps only its SHA-256; the other phone never sees it.">Seat secret: the Relay stores only a hash</span>
     </div>
@@ -86,16 +86,22 @@
     <div class="node relay"><b>Relay</b>
       <span class="chip" tabindex="0" data-tip="Each entry gets the next sequence number.">Order of entries</span>
       <span class="chip" tabindex="0" data-tip="Every entry is stamped with the Relay's time. Time limits use these stamps, not a phone's clock.">Clock</span>
-      <span class="chip" tabindex="0" data-tip="The Relay stores the Result a phone sends.">Result sent by a phone, not checked</span>
+      <span class="chip" tabindex="0" data-tip="Before it stores an entry, the Relay plays it through the same chess rules this page runs. An illegal Move, a Result the rules don't give or a wrong digest is refused.">Referee: checks every Move, Result and digest</span>
+      <span class="chip" tabindex="0" data-tip="The Position after the latest entry, with what the draw rules need, kept with the Game so the next entry is judged without replaying it.">Rules state: kept with each Game</span>
+      <span class="chip" tabindex="0" data-tip="A public key from each phone, passed on and checked for form only. The Relay forgets it once both phones have read it.">Contact keys: until both phones hold them</span>
       <span class="chip" tabindex="0" data-tip="Just after midnight UTC, the day's entries are hashed and chained to the day before, then published.">Daily seal and the log</span>
-      <span class="chip no" tabindex="0" data-tip="The Relay never checks a Move or reads a Position.">No chess rules</span>
+      <span class="chip no" tabindex="0" data-tip="A Seat is a secret on one phone. The Relay never receives a name.">No player names or accounts</span>
     </div>
     <div class="stem"></div>
     <div class="node logn"><b>Public Log</b>after the Game ends</div>
   </div>
 
+  <h3>What the Relay checks and keeps</h3>
+  <p>Since protocol 3.1 the Relay referees every Game. Before it stores an entry, it plays it through the same chess rules this page runs (chessfax/protocol's <code>rules/chess.js</code>) and refuses an illegal Move, a Result the rules don't give, or a Position digest that does not match. A refused entry is not stored, and the Game goes on. With each Game it keeps the rules' state after the latest entry, so the next one is judged without replaying the Game. A Game older than the referee with more than 150 Moves keeps the checks of protocol 3.0. The phones still check every Move themselves.</p>
+  <p>Since protocol 3.2, two players who have played can keep a Contact, to play again later. Each phone passes a public key through the Game, and the two phones work out a secret from both keys that the Relay cannot compute. The Relay checks each key's form only, never puts it in the log, and forgets it once both phones have read it, at the latest when it clears the Game, 30 days after its last entry. Phones from before protocol 3.2 send halves of the secret instead, which the Relay could combine until it forgets them.</p>
+
   <h3>The Relay's record <span class="sample">sample values</span></h3>
-  <dl class="kv"><dt>Game ID</dt><dd id="sGameId"></dd><dt>Seat W</dt><dd>sha256 3f9a0c71e2&hellip;</dd><dt>Seat B</dt><dd>sha256 c41e88b05d&hellip;</dd><dt>Time control</dt><dd>3 days per move</dd><dt>Result</dt><dd>1-0, as Seat W sent it</dd></dl>
+  <dl class="kv"><dt>Game ID</dt><dd id="sGameId"></dd><dt>Seat W</dt><dd>sha256 3f9a0c71e2&hellip;</dd><dt>Seat B</dt><dd>sha256 c41e88b05d&hellip;</dd><dt>Time control</dt><dd>3 days per move</dd><dt>Result</dt><dd>1-0, sent by Seat W, checked by the referee</dd><dt>Rules state</dt><dd>the Position after seq 7</dd></dl>
   <div class="scroll"><table class="sample-t"><thead><tr><th>seq</th><th>received (UTC)</th><th>seat</th><th>move</th></tr></thead><tbody id="sRelay"></tbody></table></div>
 
   <h3>The log entry <span class="sample">same sample Game</span></h3>
