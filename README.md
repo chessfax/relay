@@ -388,7 +388,7 @@ migration. Do it by "Renaming the Worker" below, not by the plain commands, and 
   3.4 ("The note secrets" below). Every other secret the Relay uses is made per Game or held only in
   memory: seat secrets are generated per Game and stored only as SHA-256 digests. `RELAY_COMMIT` is
   a plain variable passed with `--var` at deploy time; `/health` answers `"unknown"` without it.
-- The rate limiters' `namespace_id`s (`"1001"` to `"1010"`, and `"2001"` to `"2010"` for staging):
+- The rate limiters' `namespace_id`s (`"1001"` to `"1012"`, and `"2001"` to `"2012"` for staging):
   two bindings with the same id share counts, even in different Workers, so no other Worker in the
   account may use them. The renamed Workers kept the old ones' ids on purpose.
 - Workers Analytics Engine enabled on the account (it is, since 2026-12-05). Without it a deploy
