@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_SERVED, gatePin, servedOf } from "../../src/majors";
 import { WIRE, resolve, type WireName } from "../../src/wire";
+import protocolText from "../../protocol/protocol.md?raw";
 import vectorsText from "../../protocol/vectors/requests-v3.json?raw";
 
 const vectors = JSON.parse(vectorsText) as { requests: { name: string; method: string; path: string }[] };
@@ -9,6 +10,12 @@ const vectors = JSON.parse(vectorsText) as { requests: { name: string; method: s
 describe("the wire table", () => {
   it("names every v3 route as vectors/requests-v3.json does, with its method and path", () => {
     const spec = Object.fromEntries(vectors.requests.filter((r) => r.name !== "health").map((r) => [r.name, `${r.method} ${r.path}`]));
+    // v3.4's requests are in protocol.md's "Requests (v3.4)" table, not in requests-v3.json; their
+    // route names are those of "Analytics (v3.4)".
+    const v34 = [...protocolText.matchAll(/^\| `(GET|POST) (\/v3\/note\/[a-z]+)` \|/gm)].map((m) => `${m[1]} ${m[2]}`);
+    expect(v34).toEqual(["POST /v3/note/settle", "POST /v3/note/renew", "GET /v3/note/keys"]);
+    expect(protocolText).toContain("with the route names `note_settle`, `note_renew` and `note_keys`");
+    Object.assign(spec, { note_settle: v34[0], note_renew: v34[1], note_keys: v34[2] });
     const ours = Object.fromEntries(Object.entries(WIRE).flatMap(([name, majors]) => ((majors as Record<number, string>)[3] ? [[name, (majors as Record<number, string>)[3]]] : [])));
     expect(ours).toEqual(spec);
   });

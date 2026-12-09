@@ -83,7 +83,7 @@ Needs Node 22 or later (wrangler 4 refuses older versions) and npm. No Cloudflar
 
 ```sh
 npm ci
-npm test            # 255 tests in workerd, fully local
+npm test            # tests in workerd, fully local
 npm run typecheck
 npm run dev         # http://localhost:8787, local Durable Objects under .wrangler/state
 ```
@@ -92,6 +92,13 @@ npm run dev         # http://localhost:8787, local Durable Objects under .wrangl
 `wrangler.jsonc` with its migrations replaced by one that creates every bound class:
 locally there is no old script to transfer from, and wrangler doesn't read transferred classes as
 SQLite-backed. `vitest.config.ts` says the same for the tests (`useSQLite`).
+
+The note secrets ("The note secrets" below) come, for `npm run dev`, from `.wrangler/.dev.vars`,
+which `scripts/dev-config.mjs` writes with fixed values derived from public labels, and for the
+tests from `vitest.config.ts`, which uses the keys and token key of
+`protocol/vectors/rating-v3.4.json` so the vectors' notes verify. Neither protects anything.
+`node scripts/note-play.mjs` plays one rated Game against `npm run dev` (two Tickets opened with
+`"note": "new"`, Fool's mate, both notes settled) and prints the two new notes.
 
 `npm run check` runs the typecheck, the tests, and `wrangler deploy --dry-run` for production and for
 staging, which bundles the Worker without contacting Cloudflare. Run `npm run types` after changing a
@@ -377,10 +384,11 @@ migration. Do it by "Renaming the Worker" below, not by the plain commands, and 
   - `npm exec --no -- wrangler login` (browser OAuth), or
   - `CLOUDFLARE_API_TOKEN` (a token from the "Edit Cloudflare Workers" template, scoped to that one
     account) plus `CLOUDFLARE_ACCOUNT_ID`.
-- No Worker secrets. The Relay holds none: seat secrets are generated per Game and stored only as
-  SHA-256 digests. `RELAY_COMMIT` is a plain variable passed with `--var` at deploy time; `/health`
-  answers `"unknown"` without it.
-- The rate limiters' `namespace_id`s (`"1001"` to `"1008"`, and `"2001"` to `"2008"` for staging):
+- The four note secrets of protocol v3.4, set on each Worker before the first deploy that serves
+  3.4 ("The note secrets" below). Every other secret the Relay uses is made per Game or held only in
+  memory: seat secrets are generated per Game and stored only as SHA-256 digests. `RELAY_COMMIT` is
+  a plain variable passed with `--var` at deploy time; `/health` answers `"unknown"` without it.
+- The rate limiters' `namespace_id`s (`"1001"` to `"1010"`, and `"2001"` to `"2010"` for staging):
   two bindings with the same id share counts, even in different Workers, so no other Worker in the
   account may use them. The renamed Workers kept the old ones' ids on purpose.
 - Workers Analytics Engine enabled on the account (it is, since 2026-12-05). Without it a deploy
@@ -409,6 +417,35 @@ commit is pushed: on `origin/main` for production, on any branch of `origin` for
 `RELAY_COMMIT` to the commit. Run any other wrangler command as `npm exec --no -- wrangler ...`,
 never as `npx wrangler` (which downloads the newest wrangler when `node_modules` is missing) or as a
 `wrangler` found on PATH (see "The same bytes everywhere" below).
+
+### The note secrets
+
+Protocol v3.4's rating notes (`src/notes/`) need four Worker secrets on each Worker, production's and
+staging's each with their own values. A request that uses a note fails with a 500 while one is
+missing or malformed; nothing else needs them. They are never written to a Durable Object's storage.
+
+| Secret | Value |
+|---|---|
+| `NOTE_SIGNING_KEYS` | A JSON object of kid (1 to 255) to the 32-byte Ed25519 seed of that key, in unpadded base64url: every key the Relay still accepts. |
+| `NOTE_ACCEPTED_KIDS` | A JSON object of kid to the last day (`"YYYY-MM-DD"`) its notes are accepted, or `null`. The highest kid signs and must be `null`. A kid not listed is not accepted. |
+| `NOTE_TOKEN_KEY` | 32 random bytes, unpadded base64url: the key of the tokens and of every keyed hash in the store of notes and the Matchmaker. |
+| `NOTE_SEAL_SECRET` | 32 random bytes, unpadded base64url: the AES-256-GCM key of every sealed value is derived from it (HKDF-SHA256). |
+
+```sh
+node -e 'console.log(require("crypto").randomBytes(32).toString("base64url"))'   # a seed or a key
+npm exec --no -- wrangler secret put NOTE_TOKEN_KEY --env staging                # and the others
+```
+
+- **Rotating the signing key** ("Note keys"): add the new kid's seed to `NOTE_SIGNING_KEYS`, add it
+  to `NOTE_ACCEPTED_KIDS` as `null`, and give the old kid the day 181 days later. Remove the old kid
+  from both after that day.
+- **A leaked key**: remove its kid from `NOTE_ACCEPTED_KIDS` at once (and its seed). Its notes get
+  `401 bad_note`. If it is the signing key (the highest accepted kid), add a new kid above it first,
+  as for a rotation, in the same change: the highest kid left must be `null`, or every request that
+  uses a note fails with a 500.
+- `NOTE_TOKEN_KEY` and `NOTE_SEAL_SECRET` are never rotated: a new token key orphans every stored use,
+  hold and result, and a new seal secret makes them unreadable. Losing either one ends every open
+  rated Game's result; the phones start over at 1500.
 
 ### How deploys happen today
 
@@ -731,7 +768,7 @@ A hand deploy, from then on, is for emergencies only and must come from a commit
 ### Changing the Durable Object later
 
 `migrations` in `wrangler.jsonc` is append-only. Never edit or remove a tag: `v4` created
-`AddressKey`; a new, renamed or deleted class needs a new tag (`v5` next), and deleting `CorrespondenceGame` deletes every Game, deleting
+`AddressKey`, `v5` `NoteStore`; a new, renamed or deleted class needs a new tag (`v6` next), and deleting `CorrespondenceGame` deletes every Game, deleting
 `PublicLog` the Public Log. Tags `v1` and `v2` belong to the old scripts' history and are not listed
 (see the next section).
 
