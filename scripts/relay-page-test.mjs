@@ -244,13 +244,19 @@ async function test() {
     // Owner, 2026-12-08 (#39): a few plain sentences for a first-time visitor; the protocol has the rest.
     const opening = about.match(/<h2>What is this\?<\/h2>(.*?)<h3>/)?.[1] ?? "";
     assert.equal((opening.match(/<p>/g) ?? []).length, 3, "three short opening paragraphs");
-    assert.ok(opening.startsWith(" <p>This is the Public Log of ChessFax: every finished online Game of Chess for the Light Phone III"), "the panel opens with what the page is");
-    assert.ok(opening.includes('<a href="https://github.com/yarosz/light-chess">github.com/yarosz/light-chess</a>'), "the opening links the Tool's repository");
-    assert.ok(opening.includes("checks it with the same chess rules the phones use"), "and says the relay checks each Move");
+    assert.ok(opening.startsWith(" <p>This is the ChessFax Public Log. It shows every finished online Game of"), "the panel opens with what the page is");
+    assert.ok(opening.includes('<a href="https://github.com/yarosz/light-chess">Chess for the Light Phone III</a>'), "the opening links the Tool's repository");
+    assert.ok(opening.includes("checks it by the same chess rules the phones use"), "and says the Relay checks each Move");
+    assert.ok(opening.includes("a Log code so either player can find their Game. It never publishes names, times of day or which phones played."), "what the log never shows, in a sentence of its own");
     assert.ok(opening.includes('<b id="protocol">') && opening.includes('<a href="https://github.com/chessfax/protocol">source</a>') && opening.includes('<a href="https://github.com/chessfax/protocol/tags">versions</a>'), "the protocol version, its source and its versions");
     assert.ok(!/<h3>What the Relay checks/.test(about), "no section on what the relay checks and keeps");
     assert.ok(html.includes('<a href="https://github.com/chessfax/relay/tree/log-witness">log-witness branch</a>'), "the Fingerprints link the witness branch in chessfax/relay");
-    assert.ok(html.includes('Source: <a href="https://github.com/chessfax/relay">github.com/chessfax/relay</a>'), "the page's source is chessfax/relay");
+    assert.ok(html.includes('The source is at <a href="https://github.com/chessfax/relay">github.com/chessfax/relay</a>'), "the page's source is chessfax/relay");
+    // Owner, 2026-12-08 (#39): the panel's sentences, chips and hover text use no colons.
+    const prose = [...about.matchAll(/<(p|h3|span)( class="(?:chip|foot)[^"]*"| tabindex="0" data-tip="[^"]*")?[^>]*>(.*?)<\/\1>/g)].filter((m) => !/class="json"/.test(m[0])).map((m) => m[3].replace(/<[^>]+>/g, ""));
+    const tips = [...about.matchAll(/data-tip="([^"]*)"/g)].map((m) => m[1]);
+    assert.ok(prose.length > 10 && tips.length >= 7, "the colon check reads the panel");
+    for (const t of [...prose, ...tips]) assert.ok(!t.includes(":"), `no colon in "${t}"`);
     assert.ok(html.includes("<title>ChessFax: Public Log</title>") && html.includes('<link rel="icon" href="favicon.ico"'));
   });
 
@@ -899,7 +905,7 @@ async function test() {
     assert.match(html, /<body class="open"/);
     assert.ok(!/<aside [^>]*id="about"[^>]*inert/.test(html), "the open panel is not inert");
     assert.match(html, /id="what" aria-expanded="true"/);
-    for (const label of ["The phones and the Relay", "Opponent's name: never sent", "Chess rules: checks every Move", "The Relay's record", "The log entry", "sample values"]) assert.ok(html.includes(label), label);
+    for (const label of ["The phones and the Relay", "Never sends your opponent's name", "Checks every Move by the chess rules", "Keeps the clock", "Seals and publishes the log each day", "The Relay's record", "The log entry", "sample values"]) assert.ok(html.includes(label), label);
     const about = html.match(/<aside [^>]*id="about"[^>]*>([\s\S]*?)<\/aside>/)?.[1] ?? "";
     assert.equal((about.match(/class="chip/g) ?? []).length, 7, "two chips a phone, three for the Relay");
     for (const stale of ["No chess rules", "not checked", "as Seat W sent it", "Rules state", "Contact", "referee"]) assert.ok(!about.includes(stale), stale);

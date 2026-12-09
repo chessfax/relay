@@ -59,26 +59,26 @@
 <aside class="about" id="about" role="dialog" aria-modal="true" aria-label="What is this?" inert>
   <button type="button" class="x" id="close" aria-label="Close">&times;</button>
   <h2>What is this?</h2>
-  <p>This is the Public Log of ChessFax: every finished online Game of Chess for the Light Phone III (<a href="https://github.com/yarosz/light-chess">github.com/yarosz/light-chess</a>) with at least one Move. Puzzles and Games against the computer never appear here.</p>
-  <p>The two phones play through the ChessFax relay. It passes each Move between them and checks it with the same chess rules the phones use. After the Game ends it publishes only the Moves, how the Game ended, the result, the time control, the day of each Move, and a Log code so either player can find their Game: never names, times of day or which phones played.</p>
-  <p>The relay speaks ChessFax protocol <b id="protocol">reading</b>. For anything more, read the protocol's <a href="https://github.com/chessfax/protocol">source</a> and <a href="https://github.com/chessfax/protocol/tags">versions</a>.</p>
+  <p>This is the ChessFax Public Log. It shows every finished online Game of <a href="https://github.com/yarosz/light-chess">Chess for the Light Phone III</a> that has at least one Move. Puzzles and Games against the computer never appear here.</p>
+  <p>The two phones play through the ChessFax Relay. The Relay passes each Move between them and checks it by the same chess rules the phones use. When the Game ends, the Relay publishes only the Moves, how the Game ended, the result, the time control, the day of each Move, and a Log code so either player can find their Game. It never publishes names, times of day or which phones played.</p>
+  <p>The Relay speaks ChessFax protocol <b id="protocol">reading</b>. For anything more, read the protocol's <a href="https://github.com/chessfax/protocol">source</a> and <a href="https://github.com/chessfax/protocol/tags">versions</a>.</p>
 
   <h3>The phones and the Relay</h3>
   <div class="dia">
     <div class="node phone"><b>Phone A <small>White</small></b>
-      <span class="chip" tabindex="0" data-tip="Every Move from either side is checked on the phone.">Chess rules: checks every Move</span>
-      <span class="chip" tabindex="0" data-tip="The phone's own name for the other player.">Opponent's name: never sent</span>
+      <span class="chip" tabindex="0" data-tip="The phone checks every Move from either side.">Checks every Move by the chess rules</span>
+      <span class="chip" tabindex="0" data-tip="The name you give your opponent is saved only on your phone.">Never sends your opponent's name</span>
     </div>
     <div class="node phone"><b>Phone B <small>Black</small></b>
-      <span class="chip" tabindex="0" data-tip="Every Move from either side is checked on the phone.">Chess rules: checks every Move</span>
-      <span class="chip" tabindex="0" data-tip="The phone's own name for the other player.">Opponent's name: never sent</span>
+      <span class="chip" tabindex="0" data-tip="The phone checks every Move from either side.">Checks every Move by the chess rules</span>
+      <span class="chip" tabindex="0" data-tip="The name you give your opponent is saved only on your phone.">Never sends your opponent's name</span>
     </div>
-    <div class="wire"><i></i><span>Move + digest</span></div>
-    <div class="wire"><i></i><span>Move + digest</span></div>
+    <div class="wire"><i></i><span>Move and digest</span></div>
+    <div class="wire"><i></i><span>Move and digest</span></div>
     <div class="node relay"><b>Relay</b>
-      <span class="chip" tabindex="0" data-tip="The same chess rules as the phones and this page.">Chess rules: checks every Move</span>
-      <span class="chip" tabindex="0" data-tip="Every entry is stamped with the Relay's time. Time limits use these stamps, not a phone's clock.">Clock</span>
-      <span class="chip" tabindex="0" data-tip="Just after midnight UTC, the day's entries are hashed and chained to the day before, then published.">Daily seal and the log</span>
+      <span class="chip" tabindex="0" data-tip="The Relay uses the same chess rules as the phones and this page.">Checks every Move by the chess rules</span>
+      <span class="chip" tabindex="0" data-tip="The Relay stamps every entry with its own time. Time limits use these stamps, not a phone's clock.">Keeps the clock</span>
+      <span class="chip" tabindex="0" data-tip="Just after midnight UTC, the Relay hashes the day's entries, chains them to the day before, and publishes them.">Seals and publishes the log each day</span>
     </div>
     <div class="stem"></div>
     <div class="node logn"><b>Public Log</b>after the Game ends</div>
@@ -97,13 +97,13 @@
   <p>Just after midnight UTC the Relay seals the day before. A day's Fingerprint is the SHA-256 of its date, the day before's Fingerprint, the number of its entries and the Merkle root of their Entry Hashes. A workflow copies each Fingerprint to the repository's <a href="https://github.com/chessfax/relay/tree/log-witness">log-witness branch</a>, so a changed past day would no longer match its copy. Check reads every day and recomputes its Fingerprint in your browser.</p>
 
   <h3>Log codes</h3>
-  <p>Chess 0.7.0 and later show a Log code on a finished online Game: three words from the EFF short word list. The words come from the first 40 bits of the entry's game hash, so more than one entry can have the same code; the page lists every match. Each Game's code shows under the board when it is replayed. The word list is served with this page, and finding a Game by its code or its Moves runs in your browser: the Relay does not see what you type.</p>
+  <p>Chess 0.7.0 and later show a Log code on a finished online Game. A Log code is three words from the EFF short word list. The words come from the first 40 bits of the entry's game hash, so more than one entry can have the same code, and the page then lists every match. Each Game's code shows under the board when you replay it. This page serves the word list itself, and it finds a Game by its code or its Moves in your browser, so the Relay does not see what you type.</p>
 
   <h3>Who makes this</h3>
   <p>ChessFax is an independent project, not made or endorsed by Light, the company that makes the Light Phone III. Light Phone is a trademark of Light.</p>
   <p><a href="https://github.com/yarosz/light-chess">LightChess</a> is free. If you enjoy it, you can <a href="https://buymeacoffee.com/yarosz">buy me a coffee</a>.</p>
 
-  <p class="foot">This page loads nothing from other sites: no fonts, no scripts, no analytics. Days are UTC days. Deployed commit <b id="commit">reading</b>. Source: <a href="https://github.com/chessfax/relay">github.com/chessfax/relay</a>. Privacy: <a href="https://github.com/chessfax/relay/blob/main/docs/privacy.md">what ChessFax does with what it receives</a>.</p>
+  <p class="foot">This page loads no fonts, scripts or analytics from other sites. Days are UTC days. Deployed commit <b id="commit">reading</b>. The source is at <a href="https://github.com/chessfax/relay">github.com/chessfax/relay</a>. Read <a href="https://github.com/chessfax/relay/blob/main/docs/privacy.md">what ChessFax does with what it receives</a>.</p>
 </aside>
 <div class="tip" id="tip" role="tooltip" hidden></div>
 </body>
