@@ -10,6 +10,13 @@
 - The Public Log's daily witness: the `log-witness` branch here carries the branch of the same name
   from light-chess (every day witnessed there, unchanged) and continues it.
 
+## The Public Log page: time by scroll, Captured Pieces, names, 2026-12-08
+
+Draft PR #39, not deployed. The slider is gone: a wheel, a trackpad or a finger on the board or the
+Move list steps the Moves, and the board is a focusable `role="slider"`. The Captured Pieces row
+follows the Tool's DESIGN.md. Names wrap in full. Search matches opening and famous Game names. The
+panel describes the referee (PV67) and Contact keys (PV70), so it ships with or after their deploy.
+
 ## The v3 log cache keyed by host, 2026-12-09
 
 The Workers Cache API is shared by every Worker of the account, and `src/log-cache.ts` keyed a v3
