@@ -2559,7 +2559,8 @@ settled, for as long as it would have been kept. A result is kept until 211 days
 
 `v` in every body is `"3.4"` (any 3.x is accepted, as in v3.0). A `token` in an answer is 16 bytes as
 22 unpadded base64url characters. Every `note` in an answer is the phone's note from then on: the phone
-writes it over the one it holds before it does anything else (W9). The note it presented has been
+writes it over the one it holds before it does anything else (W9), once it has checked it ("What
+the phone does with this (v3.4)"). The note it presented has been
 used, and is refused from then on except in a retry of the same request ("Using a note once").
 
 #### Opening a Ticket with a note
@@ -2583,6 +2584,11 @@ POST /v3/match
   answer is the Ticket's state, with no `note` and no `token`.
 - A retry of `"note": "new"` with the same `seatSecret` gets the stored answer, its note and token
   included ("Using a note once").
+- A retry that finishes a held request after its Ticket is gone (cancelled, expired, removed with a
+  retired request major, or forgotten 7 days after pairing) gets `{ "status": "waiting", "note": "<next note>", "token": "<22>" }` with no
+  `ticketExpiresAt`: the note is used and holds the token, and the token's result is written or will
+  be. That answer is stored like any other. The phone reads the Ticket with `GET /v3/match`, gets
+  `404 ticket_not_found`, and settles the token.
 - `POST /v3/match/cancel` is unchanged and takes no note. Cancelling a Ticket opened with a note
   writes its result (`unrated`), and the phone frees the slot with a settle.
 
@@ -2698,17 +2704,29 @@ back to an older note to undo a loss.
   records the request's body, the day it took it and the Ticket's token, made from the moment it took
   it. The Matchmaker then opens the Ticket with that token, unless it
   already opened one with it, or finds a Ticket for the seat secret that this request did not open.
-  It keeps a keyed hash of every token it has opened as long as the hold is kept. Last, the store
+  It keeps a keyed hash of every token it has opened, and of every token it has refused, until the
+  day the hold was taken + 181, which is at least as long as the hold is kept. Its first answer for a token is final: a token it opened stays opened, and a token
+  it refused is refused at every later step. Last, the store
   records the use with the answer, whose note carries the hold's day, not the day it finishes, so a
   late finish never makes a note younger than its results allow ("Overdue"). A try that finds its note
   held for the same seat hash repeats the Matchmaker's step with the recorded body, which does nothing
   the second time, and finishes, also after the held note's expiry; two tries at once get the same
-  answer. A hold never lapses: a phone that never finishes has a note held for good,
-  as if it had thrown it away. If the Matchmaker refuses (`429 matchmaker_full`), or finds the Ticket
-  this request did not open, the store lets the note go and it is not used.
+  answer. Until then a hold does not lapse: it is kept, like a use, through the held note's `day` +
+  181, a day after the note itself expires (for a first note, `"new"`, through the day the hold was
+  taken + 181), and a retry finishes it at any time before that. A phone
+  that never finishes has a note held for good, as if it had thrown it away.
+- **A refusal lets the note go.** If the Matchmaker refuses the token (`429 matchmaker_full`), or
+  finds a Ticket for the seat secret that this request did not open, the store lets the note go and
+  it is not used; it lets it go only for that token, so a later hold of the same note, with a new
+  token, is never let go by an earlier refusal. A later step for a refused token answers the state of
+  that other Ticket, or `429 matchmaker_full` with `Retry-After` once that Ticket is gone. Either
+  way the note was not used and the phone keeps it. On the other Ticket's state (no `note`, no
+  `token`), that Ticket is unrated, as a Ticket opened without a note. On `429`, the phone sends the
+  request again after `Retry-After`, and the store holds the note afresh with a new token.
 - **Settling and renewing** touch only the store of notes and happen at once.
-- A use is kept until the used note's `day` + 181, then deleted. A hold is kept as long. The store is
-  bounded by the notes used in 181 days.
+- A use is kept until the used note's `day` + 181, then deleted. A hold is kept as long, then deleted:
+  by then the note has expired and no request can carry it. The store is bounded by the notes used in
+  181 days.
 
 ### Errors (v3.4)
 
@@ -2741,13 +2759,16 @@ after it, in this order:
 |---|---|---|
 | The store of notes (a Durable Object) | Each use or hold: a keyed hash of the used note's id (of the seat hash for a first note), a keyed hash of the request, and sealed: for a hold the request's body, its day and the Ticket's token, for a use the answer. | Until the used note's `day` + 181. |
 | The store of notes | Each result: a keyed hash of its token, the result, sealed (emptied once settled), and the day it was written. | 211 days after it was written. |
-| The Ticket | The numbers its note showed and its token, sealed. | As the Ticket (7 days waiting, 7 days after pairing). |
-| The Matchmaker | A keyed hash of each token it opened a Ticket with. | Until the token's note would have expired (181 days). |
-| The Game | Both Seats' numbers and tokens, sealed; each Seat's conduct facts (the latest `move` entry sent to it, its latest refused entry). | With the Game (30 days after its latest entry or its close by time). |
+| The Ticket | The numbers its note showed and its token, sealed, and a keyed hash of the token under a label of its own (not the Matchmaker's). | As the Ticket (7 days waiting, 7 days after pairing). |
+| The Matchmaker | A keyed hash of each token it opened a Ticket with, and of each token it refused. | Until the hold's day + 181. |
+| The Game | Both Seats' numbers and tokens, sealed. | With the Game (30 days after its latest entry or its close by time). |
+| The Game, in the clear, when a Seat had a note | Which Seats had a note. Each Seat's conduct facts: the `seq` of the latest Opponent `move` entry sent to it (by a read or on the live socket), and the Game's latest `seq` when the referee last refused an entry of that Seat. Whether the referee left an entry unjudged. Once the Game closes: whether it was rated, and each Seat's score and conduct point. | With the Game. |
 
 A **keyed hash** is HMAC-SHA256 under the token key. **Sealed** means encrypted with AES-256-GCM under
 a key derived from a Worker secret, with a fresh random nonce. No note, no id, no token and no stable
-value of a player is stored in the clear. The tables of the store of notes keep no order of insertion
+value of a player is stored in the clear. The Game's facts in the clear are positions in its own log
+and how it was rated; the score also follows from the Result the Public Log shows. None names a
+player or a note. The tables of the store of notes keep no order of insertion
 (SQLite `WITHOUT ROWID`, keyed by the keyed hash).
 
 ### What the Relay can and cannot learn (v3.4)
@@ -2806,7 +2827,16 @@ note, a Game, a Seat or a rating.
 
 - Keep one note, out of every backup. Send every request that carries it through one queue, one at a
   time: write the request before sending it, and replace the note with every `note` an answer
-  carries. On a lost answer, send the same request again before any other.
+  carries, once it passes the check below. On a lost answer, send the same request again before any other.
+- Check a note in an answer before it replaces the one the phone holds: it is well formed, signed by
+  a key `GET /v3/note/keys` lists (read the list again once for a `kid` it does not know), and holds
+  exactly the tokens the request leaves (the earlier ones and the new `token` after a Ticket, the
+  earlier ones less the settled ones after a settle, the same ones after a renewal). If it fails, keep
+  the old note and the request, and send the request again later: the Relay answers with the stored
+  answer, so a note that fails again means the Relay is wrong, not the phone. When it fails again,
+  tell the player
+  the rating can't be updated for now, and offer to play unrated or to start over with `"new"`. Never
+  keep a note that fails the check.
 - Open a Find an opponent Ticket with its note, or `"new"` if it has none, and keep each `token` with
   its Ticket and then its Game. If the answer to the `POST` is lost, send the same `POST` again: the
   `GET` carries no note.
