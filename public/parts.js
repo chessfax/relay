@@ -3,7 +3,8 @@
 // the log itself; page.js passes each its data, so a layout can use any subset of them.
 
 import { inCheck, startPosition } from "./chess.js";
-import { boardSvg } from "./board.js";
+import { boardSvg, capturedSvg } from "./board.js";
+import { capturedPieces } from "./log.js";
 
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 /** [n] with a thousands separator: 25350 as "25,350". */
@@ -259,7 +260,7 @@ export function pickFirst(el) {
  * Day labels show only for correspondence Games: the log has no timing for any other kind. The
  * caption at the start and at the end carries the time control and the Game's Log code, labelled.
  */
-export function viewer({ board, slider, prev, next, status, moves }) {
+export function viewer({ board, slider, prev, next, status, moves, captured }) {
   let cur = null, curCode = null, ply = 0, idle = "Pick a Game to replay it.";
   const days = () => cur && cur.kind === "correspondence";
   const span = (s) => `<span>${s}</span>`;
@@ -268,6 +269,7 @@ export function viewer({ board, slider, prev, next, status, moves }) {
     const p = plies[ply];
     const check = inCheck(p.pos) ? p.pos.board.indexOf(p.pos.white ? "K" : "k") : -1;
     board.innerHTML = boardSvg({ board: p.pos.board, lastMove: ply ? p : null, check, label: ply ? `Position after ${plural(ply, "Move")}` : "The start Position" });
+    captured.innerHTML = capturedSvg(capturedPieces(plies, ply));
     slider.max = String(plies.length - 1);
     slider.value = String(ply);
     slider.disabled = !cur;

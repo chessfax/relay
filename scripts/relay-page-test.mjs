@@ -33,7 +33,7 @@ const PROTOCOL = join(dirname(fileURLToPath(import.meta.url)), "..", "protocol")
 const entryVector = JSON.parse(await readFile(join(PROTOCOL, "vectors", "log-entry.json"), "utf8"));
 const codeVectors = JSON.parse(await readFile(join(PROTOCOL, "vectors", "log-code.json"), "utf8"));
 const { replay, startPosition, legalMoves, playMove, moveOfSan, squareName } = await import(join(PUBLIC, "chess.js"));
-const { verifyDay, expectedDay, readEntry, dayFigures, ZERO, openingOf, setNames, famousOf, famousLabel, NO_OPENING, OPENING_UNREAD, FOLLOW_PAST, FOLLOW_FLOOR, famousLeaves, famousFollowsFrom, followsOf, famousNamed } = await import(join(PUBLIC, "log.js"));
+const { verifyDay, expectedDay, readEntry, dayFigures, ZERO, openingOf, setNames, famousOf, famousLabel, NO_OPENING, OPENING_UNREAD, FOLLOW_PAST, FOLLOW_FLOOR, famousLeaves, famousFollowsFrom, followsOf, famousNamed, capturedPieces } = await import(join(PUBLIC, "log.js"));
 const OPENINGS = JSON.parse(await readFile(join(PUBLIC, "openings.json"), "utf8"));
 const FAMOUS = JSON.parse(await readFile(join(PUBLIC, "famous.json"), "utf8"));
 setNames({ openings: OPENINGS, famous: FAMOUS });
@@ -48,7 +48,7 @@ const FOLLOWS = [
   // The Opera Game's Philidor, left at 3...Nd7: opening theory only, so it follows nothing.
   { id: "theory", moves: ["e2e4","e7e5","g1f3","d7d6","d2d4","b8d7","f1c4","c7c6","e1g1","g8f6"], ending: "resignation", result: "1-0" },
 ];
-const { boardSvg } = await import(join(PUBLIC, "board.js"));
+const { boardSvg, capturedSvg, capturedLabel } = await import(join(PUBLIC, "board.js"));
 const { num } = await import(join(PUBLIC, "parts.js"));
 const { latestHeading, figureList, searchKind, readHash, logFailure, dayFailure, parseSan, findByMoves, findByFamous, findByCodeStart, moveStart, findByMoveStart, SAMPLES, FILE_SAMPLES, showsSampleSwitch, sampleHref, sampleOf, searchOf, searchHash } = await import(join(PUBLIC, "page.js"));
 const { hugeSample } = await import(join(PUBLIC, "sample.js"));
@@ -460,6 +460,41 @@ async function test() {
     assert.equal(f.moves, 22);
     assert.equal(f.daysPerGame, 4);
     assert.equal(f.mateShare, 50);
+  });
+
+  await check("captured pieces: en passant, a promoted pawn taken as what it became, and the Material Lead", () => {
+    const none = { p: 0, n: 0, b: 0, r: 0, q: 0 };
+    // 1.e4 d5 2.exd5 c6 3.dxc6 Nf6 4.cxb7 Nbd7 5.bxa8=Q Nb6 6.Nf3 Nxa8: the pawn that took three times is a queen when Black takes it.
+    const promo = replay("e2e4 d7d5 e4d5 c7c6 d5c6 g8f6 c6b7 b8d7 b7a8q d7b6 g1f3 b6a8".split(" ")).plies;
+    assert.equal(promo.length, 13, "every Move legal");
+    assert.deepEqual(capturedPieces(promo, 0), { white: none, black: none, lead: 0 }, "nothing at the start");
+    assert.deepEqual(capturedPieces(promo, 9), { white: { ...none, p: 3, r: 1 }, black: none, lead: 3 + 5 + 8 }, "after bxa8=Q: three pawns and a rook, and the new queen counts");
+    const end = capturedPieces(promo, promo.length - 1);
+    assert.deepEqual(end.white, { ...none, p: 3, r: 1 });
+    assert.deepEqual(end.black, { ...none, q: 1 }, "the promoted pawn is taken as a queen");
+    assert.equal(end.lead, 3 + 5 - 1, "three pawns and a rook up, the pawn that became a queen gone");
+    // 1.e4 a6 2.e5 d5 3.exd6 e.p.: the pawn taken en passant was not on the square White moved to.
+    const ep = replay("e2e4 a7a6 e4e5 d7d5 e5d6".split(" ")).plies;
+    assert.deepEqual(capturedPieces(ep, 5), { white: { ...none, p: 1 }, black: none, lead: 1 });
+    assert.deepEqual(capturedPieces(ep, 4).white, none, "one ply earlier, nothing yet");
+    assert.equal(capturedLabel(end), "Captured by White: three pawns, a rook. Captured by Black: a queen. White is ahead by 7.");
+    assert.equal(capturedLabel(capturedPieces(promo, 0)), "Material is even.");
+    assert.equal(capturedLabel({ white: none, black: { ...none, n: 2 }, lead: -6 }), "Captured by Black: two knights. Black is ahead by 6.");
+  });
+
+  await check("the captured row: White's captures at the right end, Black's at the left, the lead inside the leader's end", () => {
+    const none = { p: 0, n: 0, b: 0, r: 0, q: 0 };
+    const svg = capturedSvg({ white: { ...none, p: 2, q: 1 }, black: { ...none, n: 1 }, lead: 7 });
+    const uses = [...svg.matchAll(/<use href="pieces\.svg#([^"]+)" x="([\d.-]+)"/g)].map((m) => [m[1], Number(m[2])]);
+    const at = (id) => uses.filter((u) => u[0] === id).map((u) => u[1]);
+    const unit = 360 / 312;
+    assert.deepEqual(at("geometric-captured-bP").map(Math.round), [Math.round(360 - 15 * unit), Math.round(360 - 20 * unit)], "pawns from the right edge, 5 apart");
+    assert.equal(Math.round(at("geometric-captured-bQ")[0]), Math.round(360 - (20 + 14.5) * unit), "the queen 14.5 further in");
+    assert.deepEqual(at("geometric-wN"), [0], "Black's knight at the left edge, drawn white");
+    assert.match(svg, /text-anchor="end">\+7<\/text>/, "+7 just inside White's end");
+    assert.match(svg, /aria-label="Captured by White: two pawns, a queen\. Captured by Black: a knight\. White is ahead by 7\."/);
+    assert.ok(!/<text/.test(capturedSvg({ white: { ...none, p: 1 }, black: { ...none, p: 1 }, lead: 0 })), "nothing when even");
+    assert.equal(capturedSvg({ white: none, black: none, lead: 0 }).match(/viewBox="([^"]+)"/)[1], svg.match(/viewBox="([^"]+)"/)[1], "the same height, empty or not");
   });
 
   await check("a log of three days verifies, the empty day included", async () => {

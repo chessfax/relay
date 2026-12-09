@@ -139,7 +139,10 @@ body.sample .about { top: 34px; }
 .frame svg { display: block; width: 100%; height: auto; }
 .viewer.none .frame { opacity: 0.45; }
 .frame:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
-.board text { font-family: var(--sans); }
+.board text, .captured text { font-family: var(--sans); }
+/* Captured Pieces: the board's width (the frame's padding and border), a fixed height from the viewBox. */
+.caps { max-width: 520px; padding: 4px calc(3% + 1px) 0; }
+.caps svg { display: block; width: 100%; height: auto; }
 .scrub { display: flex; align-items: center; gap: 8px; margin-top: 10px; max-width: 520px; }
 .scrub button { flex: none; width: 40px; height: 40px; border: 1px solid var(--edge); background: none; font-size: 20px; border-radius: 4px; cursor: pointer; }
 .scrub button:disabled { opacity: 0.3; cursor: default; }
