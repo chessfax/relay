@@ -15,6 +15,9 @@ export const SHADES = {
   CAPTURED_BLACK_BODY: 0x96,
 };
 
+// The Material Lead's text: the Tool draws it in light-sdk's dark theme contentSecondary, not a Shades value.
+export const LEAD_SHADE = 0xbb;
+
 export const MARKS = {
   CHECK_RING_RADIUS: 0.4,
   CHECK_RING_STROKE: 0.11,
@@ -104,7 +107,7 @@ const KINDS = ["p", "n", "b", "r", "q"];
 const KIND_NAMES = { p: ["pawn", "pawns"], n: ["knight", "knights"], b: ["bishop", "bishops"], r: ["rook", "rooks"], q: ["queen", "queens"] };
 const COUNT_WORDS = ["", "a", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 
-/** The row's label: "Captured by White: two pawns, a queen. Captured by Black: a knight. White is ahead by 7." */
+/** The row's label: "Captured by White: two pawns, a queen. Captured by Black: a knight. White is ahead by 8." */
 export function capturedLabel({ white, black, lead }) {
   const side = (name, counts) => {
     const parts = KINDS.filter((k) => counts[k]).map((k) => `${COUNT_WORDS[counts[k]] ?? counts[k]} ${KIND_NAMES[k][counts[k] === 1 ? 0 : 1]}`);
@@ -148,7 +151,7 @@ export function capturedSvg(captured, sprite = "pieces.svg") {
   const left = end(captured.black, false, (k) => `${PIECE_SET}-w${k.toUpperCase()}`);
   const size = DRAWING * 0.72, gap = 3 * ROW_SCALE;
   const lead = captured.lead
-    ? `<text x="${n(captured.lead > 0 ? width - right - gap : left + gap)}" y="${n(DRAWING * 0.74)}" font-size="${n(size)}" fill="${gray(SHADES.DARK_SQUARE)}" text-anchor="${captured.lead > 0 ? "end" : "start"}">+${Math.abs(captured.lead)}</text>`
+    ? `<text x="${n(captured.lead > 0 ? width - right - gap : left + gap)}" y="${n(DRAWING * 0.74)}" font-size="${n(size)}" fill="${gray(LEAD_SHADE)}" text-anchor="${captured.lead > 0 ? "end" : "start"}">+${Math.abs(captured.lead)}</text>`
     : "";
   return `<svg class="captured" viewBox="0 0 ${width} ${n(DRAWING)}" role="img" aria-label="${capturedLabel(captured)}">${uses.join("")}${lead}</svg>`;
 }
