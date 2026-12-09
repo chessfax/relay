@@ -1,0 +1,2330 @@
+{
+ "about": "Protocol v3.5's cancelled Game. Every answer comes from a model of one Game's Durable Object in scripts/cancel-vectors.mjs; protocol.md \"v3.5\" is the rule. Times are the Relay's clock in ms. Every Game was created at createdAt and started at startedAt, unless startedAt is null, with a Correspondence Time Control of `days` days and no Outage Grace. A `game` of null is a Game id no Game ever had. A path's {gameId} is the Game's gameId. A step's `as` names the seat secret it carries (seats.white, seats.black, or seats.other, which is neither Seat's). It is the bearer, or in a /v3/sync batch the Game's seatSecret, which the body leaves out. A replay compares `status`, the error's `code` and every other field shown, never `message`. A live ticket's value is not compared. A Game with `rated` is a rated Game, whose reads carry `rating` because both Tickets had a note. `tokens` are the tokens the Game holds, one for each Ticket that had a note. Black may cancel a rated Game from opensAt = startedAt + min(86,400,000, days × 43,200,000), and White never may. `effects` are what the Relay does besides answering. `liveSockets` closes both live sockets with that code, and `results` writes each token's result to the store of notes. `checks` is the order of a cancel's checks, the first that fails answers. A race's two requests reach the Durable Object at the same time, and it takes them in `order`.",
+ "seats": {
+  "white": "qe1BvnB-dv4-BdKtsh16muDohy_us9SFkaGlNjeQuRA",
+  "black": "q_3auhIPSsxjvxAMdEMQHd2wNNm9tHfPfFUIaCerDKw",
+  "other": "BcXIT3ZSOBUyK4kNP6-EEefQdBE8PL_dK50QC_whKPU"
+ },
+ "tombstoneDays": 30,
+ "checks": [
+  {
+   "status": 404,
+   "code": "game_not_found",
+   "adds": [
+    "cancelled"
+   ]
+  },
+  {
+   "status": 401,
+   "code": "bad_seat_secret",
+   "adds": []
+  },
+  {
+   "status": 409,
+   "code": "game_not_started",
+   "adds": []
+  },
+  {
+   "status": 409,
+   "code": "version_mismatch",
+   "adds": [
+    "gameV"
+   ]
+  },
+  {
+   "status": 409,
+   "code": "game_closed",
+   "adds": []
+  },
+  {
+   "status": 409,
+   "code": "time_up",
+   "adds": [
+    "deadline",
+    "side"
+   ]
+  },
+  {
+   "status": 409,
+   "code": "move_played",
+   "adds": []
+  },
+  {
+   "status": 403,
+   "code": "cancel_not_allowed",
+   "adds": []
+  },
+  {
+   "status": 409,
+   "code": "cancel_too_early",
+   "adds": [
+    "opensAt"
+   ]
+  }
+ ],
+ "scenarios": [
+  {
+   "name": "Black cancels before White's first Move, and every later request gets the tombstone",
+   "gameId": "780ef1c62b2c82c26f99aa893d480a0f3a1bc3a98a7576ce942dcef84f50749c",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000
+   },
+   "steps": [
+    {
+     "at": 1797253200000,
+     "as": "white",
+     "request": "POST /v3/sync",
+     "body": {
+      "v": "3.5",
+      "games": [
+       {
+        "gameId": "780ef1c62b2c82c26f99aa893d480a0f3a1bc3a98a7576ce942dcef84f50749c",
+        "since": 0
+       }
+      ]
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "results": [
+        {
+         "gameId": "780ef1c62b2c82c26f99aa893d480a0f3a1bc3a98a7576ce942dcef84f50749c",
+         "ok": true,
+         "game": {
+          "status": "active",
+          "latestSeq": 0,
+          "latestPly": 0,
+          "deadline": 1797508800000,
+          "ended": null
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "at": 1797256800000,
+     "as": "black",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "780ef1c62b2c82c26f99aa893d480a0f3a1bc3a98a7576ce942dcef84f50749c"
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "cancelled": true,
+       "gameId": "780ef1c62b2c82c26f99aa893d480a0f3a1bc3a98a7576ce942dcef84f50749c"
+      }
+     },
+     "effects": {
+      "liveSockets": 4004
+     }
+    },
+    {
+     "at": 1797260400000,
+     "as": "white",
+     "request": "POST /v3/sync",
+     "body": {
+      "v": "3.5",
+      "games": [
+       {
+        "gameId": "780ef1c62b2c82c26f99aa893d480a0f3a1bc3a98a7576ce942dcef84f50749c",
+        "since": 0
+       }
+      ]
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "results": [
+        {
+         "gameId": "780ef1c62b2c82c26f99aa893d480a0f3a1bc3a98a7576ce942dcef84f50749c",
+         "ok": false,
+         "error": {
+          "code": "game_not_found",
+          "cancelled": true
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "at": 1797264000000,
+     "as": "white",
+     "request": "POST /v3/events",
+     "body": {
+      "v": "2.0",
+      "gameId": "780ef1c62b2c82c26f99aa893d480a0f3a1bc3a98a7576ce942dcef84f50749c",
+      "seq": 1,
+      "ply": 1,
+      "kind": "move",
+      "uci": "e2e4",
+      "hash": "1d280bf6dbcdb7864b15a27d022ddffd9c93d74f003e0b4531a9f5570cdea709"
+     },
+     "expect": {
+      "status": 404,
+      "error": {
+       "code": "game_not_found",
+       "cancelled": true
+      }
+     }
+    },
+    {
+     "at": 1797267600000,
+     "as": "black",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "780ef1c62b2c82c26f99aa893d480a0f3a1bc3a98a7576ce942dcef84f50749c"
+     },
+     "expect": {
+      "status": 404,
+      "error": {
+       "code": "game_not_found",
+       "cancelled": true
+      }
+     }
+    },
+    {
+     "at": 1797271200000,
+     "as": "white",
+     "request": "POST /v3/live/ticket",
+     "body": {
+      "v": "3.5",
+      "gameId": "780ef1c62b2c82c26f99aa893d480a0f3a1bc3a98a7576ce942dcef84f50749c"
+     },
+     "expect": {
+      "status": 404,
+      "error": {
+       "code": "game_not_found",
+       "cancelled": true
+      }
+     }
+    },
+    {
+     "at": 1797274800000,
+     "as": "black",
+     "request": "GET /v2/games/{gameId}/events?since=0",
+     "body": null,
+     "expect": {
+      "status": 404,
+      "error": {
+       "code": "game_not_found",
+       "cancelled": true
+      }
+     }
+    },
+    {
+     "at": 1797278400000,
+     "as": "other",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "780ef1c62b2c82c26f99aa893d480a0f3a1bc3a98a7576ce942dcef84f50749c"
+     },
+     "expect": {
+      "status": 404,
+      "error": {
+       "code": "game_not_found",
+       "cancelled": true
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "White cancels",
+   "gameId": "6805b85d6d5d30de48025774dd83d153c591db98da917a989e6b2f3bbd8f78e0",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000
+   },
+   "steps": [
+    {
+     "at": 1797253200000,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "6805b85d6d5d30de48025774dd83d153c591db98da917a989e6b2f3bbd8f78e0"
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "cancelled": true,
+       "gameId": "6805b85d6d5d30de48025774dd83d153c591db98da917a989e6b2f3bbd8f78e0"
+      }
+     },
+     "effects": {
+      "liveSockets": 4004
+     }
+    },
+    {
+     "at": 1797256800000,
+     "as": "black",
+     "request": "POST /v3/sync",
+     "body": {
+      "v": "3.5",
+      "games": [
+       {
+        "gameId": "6805b85d6d5d30de48025774dd83d153c591db98da917a989e6b2f3bbd8f78e0",
+        "since": 0
+       }
+      ]
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "results": [
+        {
+         "gameId": "6805b85d6d5d30de48025774dd83d153c591db98da917a989e6b2f3bbd8f78e0",
+         "ok": false,
+         "error": {
+          "code": "game_not_found",
+          "cancelled": true
+         }
+        }
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "a contactOffer from each Seat does not end the window",
+   "gameId": "5045eb17720083b76d786d843ef41cd431cbc393fd8f796690f9822c40e0d386",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000
+   },
+   "steps": [
+    {
+     "at": 1797253200000,
+     "as": "black",
+     "request": "POST /v3/events",
+     "body": {
+      "v": "2.0",
+      "gameId": "5045eb17720083b76d786d843ef41cd431cbc393fd8f796690f9822c40e0d386",
+      "seq": 1,
+      "ply": 0,
+      "kind": "contactOffer",
+      "hash": "05bd4852088c5cfdb74e9b435432b63d6699f8e7502ddb7f44235aa0b1953c6c",
+      "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOc"
+     },
+     "expect": {
+      "status": 201,
+      "body": {
+       "entry": {
+        "seq": 1,
+        "ply": 0,
+        "kind": "contactOffer",
+        "side": "black",
+        "serverTime": 1797253200000
+       }
+      }
+     }
+    },
+    {
+     "at": 1797256800000,
+     "as": "white",
+     "request": "POST /v3/events",
+     "body": {
+      "v": "2.0",
+      "gameId": "5045eb17720083b76d786d843ef41cd431cbc393fd8f796690f9822c40e0d386",
+      "seq": 2,
+      "ply": 0,
+      "kind": "contactOffer",
+      "hash": "05bd4852088c5cfdb74e9b435432b63d6699f8e7502ddb7f44235aa0b1953c6c",
+      "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOc"
+     },
+     "expect": {
+      "status": 201,
+      "body": {
+       "entry": {
+        "seq": 2,
+        "ply": 0,
+        "kind": "contactOffer",
+        "side": "white",
+        "serverTime": 1797256800000
+       }
+      }
+     }
+    },
+    {
+     "at": 1797260400000,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "5045eb17720083b76d786d843ef41cd431cbc393fd8f796690f9822c40e0d386"
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "cancelled": true,
+       "gameId": "5045eb17720083b76d786d843ef41cd431cbc393fd8f796690f9822c40e0d386"
+      }
+     },
+     "effects": {
+      "liveSockets": 4004
+     }
+    }
+   ]
+  },
+  {
+   "name": "after White's first Move, either Seat's cancel gets move_played and the Game goes on",
+   "gameId": "bc90e25aa85f59319992bee7459642b683a5599cabe7e7ee3d3fead0f3e5ef03",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000
+   },
+   "steps": [
+    {
+     "at": 1797253200000,
+     "as": "white",
+     "request": "POST /v3/events",
+     "body": {
+      "v": "2.0",
+      "gameId": "bc90e25aa85f59319992bee7459642b683a5599cabe7e7ee3d3fead0f3e5ef03",
+      "seq": 1,
+      "ply": 1,
+      "kind": "move",
+      "uci": "e2e4",
+      "hash": "1d280bf6dbcdb7864b15a27d022ddffd9c93d74f003e0b4531a9f5570cdea709"
+     },
+     "expect": {
+      "status": 201,
+      "body": {
+       "entry": {
+        "seq": 1,
+        "ply": 1,
+        "kind": "move",
+        "side": "white",
+        "serverTime": 1797253200000
+       }
+      }
+     }
+    },
+    {
+     "at": 1797256800000,
+     "as": "black",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "bc90e25aa85f59319992bee7459642b683a5599cabe7e7ee3d3fead0f3e5ef03"
+     },
+     "expect": {
+      "status": 409,
+      "error": {
+       "code": "move_played"
+      }
+     }
+    },
+    {
+     "at": 1797260400000,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "bc90e25aa85f59319992bee7459642b683a5599cabe7e7ee3d3fead0f3e5ef03"
+     },
+     "expect": {
+      "status": 409,
+      "error": {
+       "code": "move_played"
+      }
+     }
+    },
+    {
+     "at": 1797264000000,
+     "as": "black",
+     "request": "POST /v3/sync",
+     "body": {
+      "v": "3.5",
+      "games": [
+       {
+        "gameId": "bc90e25aa85f59319992bee7459642b683a5599cabe7e7ee3d3fead0f3e5ef03",
+        "since": 0
+       }
+      ]
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "results": [
+        {
+         "gameId": "bc90e25aa85f59319992bee7459642b683a5599cabe7e7ee3d3fead0f3e5ef03",
+         "ok": true,
+         "game": {
+          "status": "active",
+          "latestSeq": 1,
+          "latestPly": 1,
+          "deadline": 1797512400000,
+          "ended": null
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "at": 1797267600000,
+     "as": "black",
+     "request": "POST /v3/events",
+     "body": {
+      "v": "2.0",
+      "gameId": "bc90e25aa85f59319992bee7459642b683a5599cabe7e7ee3d3fead0f3e5ef03",
+      "seq": 2,
+      "ply": 2,
+      "kind": "move",
+      "uci": "e7e5",
+      "hash": "d356039df0c365fc2ba0daad0886a95bed391864715d74589519d8cb4d94b5fb"
+     },
+     "expect": {
+      "status": 201,
+      "body": {
+       "entry": {
+        "seq": 2,
+        "ply": 2,
+        "kind": "move",
+        "side": "black",
+        "serverTime": 1797267600000
+       }
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "a log closed by resignation at ply 0 gets game_closed",
+   "gameId": "30ab1f5e802454ce2ebb4865c15840ca29943caa09024047d71e72b424d80ec9",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000
+   },
+   "steps": [
+    {
+     "at": 1797253200000,
+     "as": "black",
+     "request": "POST /v3/events",
+     "body": {
+      "v": "2.0",
+      "gameId": "30ab1f5e802454ce2ebb4865c15840ca29943caa09024047d71e72b424d80ec9",
+      "seq": 1,
+      "ply": 0,
+      "kind": "resign",
+      "hash": "05bd4852088c5cfdb74e9b435432b63d6699f8e7502ddb7f44235aa0b1953c6c"
+     },
+     "expect": {
+      "status": 201,
+      "body": {
+       "entry": {
+        "seq": 1,
+        "ply": 0,
+        "kind": "resign",
+        "side": "black",
+        "serverTime": 1797253200000
+       }
+      }
+     }
+    },
+    {
+     "at": 1797256800000,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "30ab1f5e802454ce2ebb4865c15840ca29943caa09024047d71e72b424d80ec9"
+     },
+     "expect": {
+      "status": 409,
+      "error": {
+       "code": "game_closed"
+      }
+     }
+    },
+    {
+     "at": 1797260400000,
+     "as": "white",
+     "request": "POST /v3/sync",
+     "body": {
+      "v": "3.5",
+      "games": [
+       {
+        "gameId": "30ab1f5e802454ce2ebb4865c15840ca29943caa09024047d71e72b424d80ec9",
+        "since": 0
+       }
+      ]
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "results": [
+        {
+         "gameId": "30ab1f5e802454ce2ebb4865c15840ca29943caa09024047d71e72b424d80ec9",
+         "ok": true,
+         "game": {
+          "status": "closed",
+          "latestSeq": 1,
+          "latestPly": 0,
+          "deadline": null,
+          "ended": {
+           "reason": "resignation",
+           "side": "black"
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "at White's Deadline at ply 0 a cancel gets time_up, and the log closes by time",
+   "gameId": "b907255d139d85a39ccf1bd54b20441edae5bf6f3a9b6125a883be49ad7b5788",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000
+   },
+   "steps": [
+    {
+     "at": 1797508800000,
+     "as": "black",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "b907255d139d85a39ccf1bd54b20441edae5bf6f3a9b6125a883be49ad7b5788"
+     },
+     "expect": {
+      "status": 409,
+      "error": {
+       "code": "time_up",
+       "deadline": 1797508800000,
+       "side": "white"
+      }
+     }
+    },
+    {
+     "at": 1797508800001,
+     "as": "white",
+     "request": "POST /v3/sync",
+     "body": {
+      "v": "3.5",
+      "games": [
+       {
+        "gameId": "b907255d139d85a39ccf1bd54b20441edae5bf6f3a9b6125a883be49ad7b5788",
+        "since": 0
+       }
+      ]
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "results": [
+        {
+         "gameId": "b907255d139d85a39ccf1bd54b20441edae5bf6f3a9b6125a883be49ad7b5788",
+         "ok": true,
+         "game": {
+          "status": "closed",
+          "latestSeq": 0,
+          "latestPly": 0,
+          "deadline": null,
+          "ended": {
+           "reason": "time",
+           "side": "white"
+          }
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "at": 1797595200000,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "b907255d139d85a39ccf1bd54b20441edae5bf6f3a9b6125a883be49ad7b5788"
+     },
+     "expect": {
+      "status": 409,
+      "error": {
+       "code": "time_up",
+       "deadline": 1797508800000,
+       "side": "white"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "a cancel 1 ms before White's Deadline succeeds",
+   "gameId": "2c5b603ec6eae7ee6fdea13b4287fd3fc33407be9ff4c1eb8df3f9b873659cca",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000
+   },
+   "steps": [
+    {
+     "at": 1797508799999,
+     "as": "black",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "2c5b603ec6eae7ee6fdea13b4287fd3fc33407be9ff4c1eb8df3f9b873659cca"
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "cancelled": true,
+       "gameId": "2c5b603ec6eae7ee6fdea13b4287fd3fc33407be9ff4c1eb8df3f9b873659cca"
+      }
+     },
+     "effects": {
+      "liveSockets": 4004
+     }
+    }
+   ]
+  },
+  {
+   "name": "past White's Deadline the alarm closes the log, and a cancel gets time_up",
+   "gameId": "8e6741f5b5a44838e84729f683c295d57f1c6de7a24a6f4e73c0c6b8a357a455",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000
+   },
+   "steps": [
+    {
+     "at": 1797508800000,
+     "alarm": true
+    },
+    {
+     "at": 1797512400000,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "8e6741f5b5a44838e84729f683c295d57f1c6de7a24a6f4e73c0c6b8a357a455"
+     },
+     "expect": {
+      "status": 409,
+      "error": {
+       "code": "time_up",
+       "deadline": 1797508800000,
+       "side": "white"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "after a Move and past Black's Deadline, time_up comes before move_played",
+   "gameId": "00caa482eee9989f9e0d920e6d6edc8ba74fd3b378975ecb5499f85e794c2770",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000
+   },
+   "steps": [
+    {
+     "at": 1797253200000,
+     "as": "white",
+     "request": "POST /v3/events",
+     "body": {
+      "v": "2.0",
+      "gameId": "00caa482eee9989f9e0d920e6d6edc8ba74fd3b378975ecb5499f85e794c2770",
+      "seq": 1,
+      "ply": 1,
+      "kind": "move",
+      "uci": "e2e4",
+      "hash": "1d280bf6dbcdb7864b15a27d022ddffd9c93d74f003e0b4531a9f5570cdea709"
+     },
+     "expect": {
+      "status": 201,
+      "body": {
+       "entry": {
+        "seq": 1,
+        "ply": 1,
+        "kind": "move",
+        "side": "white",
+        "serverTime": 1797253200000
+       }
+      }
+     }
+    },
+    {
+     "at": 1797512400000,
+     "as": "black",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "00caa482eee9989f9e0d920e6d6edc8ba74fd3b378975ecb5499f85e794c2770"
+     },
+     "expect": {
+      "status": 409,
+      "error": {
+       "code": "time_up",
+       "deadline": 1797512400000,
+       "side": "black"
+      }
+     }
+    },
+    {
+     "at": 1797512400001,
+     "as": "white",
+     "request": "POST /v3/sync",
+     "body": {
+      "v": "3.5",
+      "games": [
+       {
+        "gameId": "00caa482eee9989f9e0d920e6d6edc8ba74fd3b378975ecb5499f85e794c2770",
+        "since": 0
+       }
+      ]
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "results": [
+        {
+         "gameId": "00caa482eee9989f9e0d920e6d6edc8ba74fd3b378975ecb5499f85e794c2770",
+         "ok": true,
+         "game": {
+          "status": "closed",
+          "latestSeq": 1,
+          "latestPly": 1,
+          "deadline": null,
+          "ended": {
+           "reason": "time",
+           "side": "black"
+          }
+         }
+        }
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "after a Move and a resignation, game_closed comes before move_played",
+   "gameId": "b41af56555980fa6702e89f1a2b53e4bfd4811ded7a98bcf20c14c82710a39a2",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000
+   },
+   "steps": [
+    {
+     "at": 1797253200000,
+     "as": "white",
+     "request": "POST /v3/events",
+     "body": {
+      "v": "2.0",
+      "gameId": "b41af56555980fa6702e89f1a2b53e4bfd4811ded7a98bcf20c14c82710a39a2",
+      "seq": 1,
+      "ply": 1,
+      "kind": "move",
+      "uci": "e2e4",
+      "hash": "1d280bf6dbcdb7864b15a27d022ddffd9c93d74f003e0b4531a9f5570cdea709"
+     },
+     "expect": {
+      "status": 201,
+      "body": {
+       "entry": {
+        "seq": 1,
+        "ply": 1,
+        "kind": "move",
+        "side": "white",
+        "serverTime": 1797253200000
+       }
+      }
+     }
+    },
+    {
+     "at": 1797256800000,
+     "as": "black",
+     "request": "POST /v3/events",
+     "body": {
+      "v": "2.0",
+      "gameId": "b41af56555980fa6702e89f1a2b53e4bfd4811ded7a98bcf20c14c82710a39a2",
+      "seq": 2,
+      "ply": 1,
+      "kind": "resign",
+      "hash": "1d280bf6dbcdb7864b15a27d022ddffd9c93d74f003e0b4531a9f5570cdea709"
+     },
+     "expect": {
+      "status": 201,
+      "body": {
+       "entry": {
+        "seq": 2,
+        "ply": 1,
+        "kind": "resign",
+        "side": "black",
+        "serverTime": 1797256800000
+       }
+      }
+     }
+    },
+    {
+     "at": 1797260400000,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "b41af56555980fa6702e89f1a2b53e4bfd4811ded7a98bcf20c14c82710a39a2"
+     },
+     "expect": {
+      "status": 409,
+      "error": {
+       "code": "game_closed"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "a bearer that is neither Seat's gets bad_seat_secret, and the Game can still be cancelled",
+   "gameId": "ace7db7ca5792500ded96858fc5b8a79e3760270b46b6e3d59b1522bf7f8bf5c",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000
+   },
+   "steps": [
+    {
+     "at": 1797253200000,
+     "as": "other",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "ace7db7ca5792500ded96858fc5b8a79e3760270b46b6e3d59b1522bf7f8bf5c"
+     },
+     "expect": {
+      "status": 401,
+      "error": {
+       "code": "bad_seat_secret"
+      }
+     }
+    },
+    {
+     "at": 1797256800000,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "ace7db7ca5792500ded96858fc5b8a79e3760270b46b6e3d59b1522bf7f8bf5c"
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "cancelled": true,
+       "gameId": "ace7db7ca5792500ded96858fc5b8a79e3760270b46b6e3d59b1522bf7f8bf5c"
+      }
+     },
+     "effects": {
+      "liveSockets": 4004
+     }
+    }
+   ]
+  },
+  {
+   "name": "a waiting invite gets game_not_started from its creator and bad_seat_secret from anyone else",
+   "gameId": "c4a4be35b5bb40f1ba73298d8a61d06295668196324ba446360dfbd4e05cf4e1",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": null,
+    "creator": "white"
+   },
+   "steps": [
+    {
+     "at": 1797246000001,
+     "as": "other",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "c4a4be35b5bb40f1ba73298d8a61d06295668196324ba446360dfbd4e05cf4e1"
+     },
+     "expect": {
+      "status": 401,
+      "error": {
+       "code": "bad_seat_secret"
+      }
+     }
+    },
+    {
+     "at": 1797246000002,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "c4a4be35b5bb40f1ba73298d8a61d06295668196324ba446360dfbd4e05cf4e1"
+     },
+     "expect": {
+      "status": 409,
+      "error": {
+       "code": "game_not_started"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "a Game pinned 1.0 gets version_mismatch",
+   "gameId": "e437a4fda527809525300020db93efc01f066b62ebbf6325539bae8d18582b6f",
+   "game": {
+    "pin": "1.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000
+   },
+   "steps": [
+    {
+     "at": 1797253200000,
+     "as": "black",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "e437a4fda527809525300020db93efc01f066b62ebbf6325539bae8d18582b6f"
+     },
+     "expect": {
+      "status": 409,
+      "error": {
+       "code": "version_mismatch",
+       "gameV": "1.0"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "a v1 invite nobody redeemed gets game_not_started before version_mismatch",
+   "gameId": "15487af541b8f3da03099b2e92e7d10c918d8b2a71eaf8931052eec998be4869",
+   "game": {
+    "pin": "1.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": null,
+    "creator": "white"
+   },
+   "steps": [
+    {
+     "at": 1797246000001,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "15487af541b8f3da03099b2e92e7d10c918d8b2a71eaf8931052eec998be4869"
+     },
+     "expect": {
+      "status": 409,
+      "error": {
+       "code": "game_not_started"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "a v1 Game resigned at ply 0 gets version_mismatch before game_closed",
+   "gameId": "cd2ca8f59044ff454a0a695a73b6c12222da66dffd7376dc075d78c08dbdf325",
+   "game": {
+    "pin": "1.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000
+   },
+   "steps": [
+    {
+     "at": 1797253200000,
+     "as": "white",
+     "request": "POST /v3/events",
+     "body": {
+      "v": "1.0",
+      "gameId": "cd2ca8f59044ff454a0a695a73b6c12222da66dffd7376dc075d78c08dbdf325",
+      "seq": 1,
+      "ply": 0,
+      "kind": "resign",
+      "hash": "05bd4852088c5cfdb74e9b435432b63d6699f8e7502ddb7f44235aa0b1953c6c"
+     },
+     "expect": {
+      "status": 201,
+      "body": {
+       "entry": {
+        "seq": 1,
+        "ply": 0,
+        "kind": "resign",
+        "side": "white",
+        "serverTime": 1797253200000
+       }
+      }
+     }
+    },
+    {
+     "at": 1797256800000,
+     "as": "black",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "cd2ca8f59044ff454a0a695a73b6c12222da66dffd7376dc075d78c08dbdf325"
+     },
+     "expect": {
+      "status": 409,
+      "error": {
+       "code": "version_mismatch",
+       "gameV": "1.0"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "an unknown gameId gets game_not_found without cancelled",
+   "gameId": "c91ebd949d25052bc0eeeb3cd022fe18d42040af1892ebc3901e3db14bb0d4bf",
+   "game": null,
+   "steps": [
+    {
+     "at": 1797253200000,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "c91ebd949d25052bc0eeeb3cd022fe18d42040af1892ebc3901e3db14bb0d4bf"
+     },
+     "expect": {
+      "status": 404,
+      "error": {
+       "code": "game_not_found"
+      }
+     }
+    },
+    {
+     "at": 1797256800000,
+     "as": "white",
+     "request": "POST /v3/sync",
+     "body": {
+      "v": "3.5",
+      "games": [
+       {
+        "gameId": "c91ebd949d25052bc0eeeb3cd022fe18d42040af1892ebc3901e3db14bb0d4bf",
+        "since": 0
+       }
+      ]
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "results": [
+        {
+         "gameId": "c91ebd949d25052bc0eeeb3cd022fe18d42040af1892ebc3901e3db14bb0d4bf",
+         "ok": false,
+         "error": {
+          "code": "game_not_found"
+         }
+        }
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "the tombstone is deleted 30 days after the cancel",
+   "gameId": "1402e1db1a02d1d2f30f8680be36053b39c7947de5af65150c9f8480d377d46c",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000
+   },
+   "steps": [
+    {
+     "at": 1797253200000,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "1402e1db1a02d1d2f30f8680be36053b39c7947de5af65150c9f8480d377d46c"
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "cancelled": true,
+       "gameId": "1402e1db1a02d1d2f30f8680be36053b39c7947de5af65150c9f8480d377d46c"
+      }
+     },
+     "effects": {
+      "liveSockets": 4004
+     }
+    },
+    {
+     "at": 1799845199999,
+     "as": "black",
+     "request": "POST /v3/sync",
+     "body": {
+      "v": "3.5",
+      "games": [
+       {
+        "gameId": "1402e1db1a02d1d2f30f8680be36053b39c7947de5af65150c9f8480d377d46c",
+        "since": 0
+       }
+      ]
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "results": [
+        {
+         "gameId": "1402e1db1a02d1d2f30f8680be36053b39c7947de5af65150c9f8480d377d46c",
+         "ok": false,
+         "error": {
+          "code": "game_not_found",
+          "cancelled": true
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "at": 1799845200000,
+     "alarm": true
+    },
+    {
+     "at": 1799931600000,
+     "as": "black",
+     "request": "POST /v3/sync",
+     "body": {
+      "v": "3.5",
+      "games": [
+       {
+        "gameId": "1402e1db1a02d1d2f30f8680be36053b39c7947de5af65150c9f8480d377d46c",
+        "since": 0
+       }
+      ]
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "results": [
+        {
+         "gameId": "1402e1db1a02d1d2f30f8680be36053b39c7947de5af65150c9f8480d377d46c",
+         "ok": false,
+         "error": {
+          "code": "game_not_found"
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "at": 1799931600000,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "1402e1db1a02d1d2f30f8680be36053b39c7947de5af65150c9f8480d377d46c"
+     },
+     "expect": {
+      "status": 404,
+      "error": {
+       "code": "game_not_found"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "a rated Game's cancel by Black at exactly opensAt succeeds and writes unrated for both tokens",
+   "gameId": "f49c02cb07e889c6642fde5b43ffb10df7b31a0549104fc934e98527425e3d65",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000,
+    "rated": true,
+    "tokens": {
+     "white": "Q8z4W9cF6jpLT1JGcA2bvA",
+     "black": "3sponb8SWV8TKwGrRbvMyg"
+    }
+   },
+   "steps": [
+    {
+     "at": 1797253200000,
+     "as": "white",
+     "request": "POST /v3/events",
+     "body": {
+      "v": "2.0",
+      "gameId": "f49c02cb07e889c6642fde5b43ffb10df7b31a0549104fc934e98527425e3d65",
+      "seq": 1,
+      "ply": 0,
+      "kind": "contactOffer",
+      "hash": "05bd4852088c5cfdb74e9b435432b63d6699f8e7502ddb7f44235aa0b1953c6c",
+      "contactKey": "BAE5LPAW-iedBQPDMFoGUVj8OpboKekkXB4AUq0WA-QkfsN4hBiJAL1eYlmdepDbivGwgY1TxRXfI2GTr3UNHOc"
+     },
+     "expect": {
+      "status": 201,
+      "body": {
+       "entry": {
+        "seq": 1,
+        "ply": 0,
+        "kind": "contactOffer",
+        "side": "white",
+        "serverTime": 1797253200000
+       }
+      }
+     }
+    },
+    {
+     "at": 1797336000000,
+     "as": "black",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "f49c02cb07e889c6642fde5b43ffb10df7b31a0549104fc934e98527425e3d65"
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "cancelled": true,
+       "gameId": "f49c02cb07e889c6642fde5b43ffb10df7b31a0549104fc934e98527425e3d65"
+      }
+     },
+     "effects": {
+      "liveSockets": 4004,
+      "results": [
+       {
+        "seat": "white",
+        "token": "Q8z4W9cF6jpLT1JGcA2bvA",
+        "outcome": "unrated"
+       },
+       {
+        "seat": "black",
+        "token": "3sponb8SWV8TKwGrRbvMyg",
+        "outcome": "unrated"
+       }
+      ]
+     }
+    },
+    {
+     "at": 1797336000001,
+     "as": "white",
+     "request": "POST /v3/sync",
+     "body": {
+      "v": "3.5",
+      "games": [
+       {
+        "gameId": "f49c02cb07e889c6642fde5b43ffb10df7b31a0549104fc934e98527425e3d65",
+        "since": 0
+       }
+      ]
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "results": [
+        {
+         "gameId": "f49c02cb07e889c6642fde5b43ffb10df7b31a0549104fc934e98527425e3d65",
+         "ok": false,
+         "error": {
+          "code": "game_not_found",
+          "cancelled": true
+         }
+        }
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "in a rated Game White's cancel gets cancel_not_allowed, before opensAt and after it",
+   "gameId": "407d075c3ad9160fe08fd529f3a7f1b313ca16c03e35d6a649c9583c8b93b3eb",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000,
+    "rated": true,
+    "tokens": {
+     "white": "Q8z4W9cF6jpLT1JGcA2bvA",
+     "black": "3sponb8SWV8TKwGrRbvMyg"
+    }
+   },
+   "steps": [
+    {
+     "at": 1797253200000,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "407d075c3ad9160fe08fd529f3a7f1b313ca16c03e35d6a649c9583c8b93b3eb"
+     },
+     "expect": {
+      "status": 403,
+      "error": {
+       "code": "cancel_not_allowed"
+      }
+     }
+    },
+    {
+     "at": 1797256800000,
+     "as": "black",
+     "request": "POST /v3/sync",
+     "body": {
+      "v": "3.5",
+      "games": [
+       {
+        "gameId": "407d075c3ad9160fe08fd529f3a7f1b313ca16c03e35d6a649c9583c8b93b3eb",
+        "since": 0
+       }
+      ]
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "results": [
+        {
+         "gameId": "407d075c3ad9160fe08fd529f3a7f1b313ca16c03e35d6a649c9583c8b93b3eb",
+         "ok": true,
+         "game": {
+          "status": "active",
+          "latestSeq": 0,
+          "latestPly": 0,
+          "deadline": 1797508800000,
+          "ended": null
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "at": 1797339600000,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "407d075c3ad9160fe08fd529f3a7f1b313ca16c03e35d6a649c9583c8b93b3eb"
+     },
+     "expect": {
+      "status": 403,
+      "error": {
+       "code": "cancel_not_allowed"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "in a rated Game Black's cancel before opensAt gets cancel_too_early with opensAt, also 1 ms before",
+   "gameId": "4dce11fc93fe1c4eaf617a98f56c4323d6271df0b1a643e0c5139405f7388f86",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000,
+    "rated": true,
+    "tokens": {
+     "white": "Q8z4W9cF6jpLT1JGcA2bvA",
+     "black": "3sponb8SWV8TKwGrRbvMyg"
+    }
+   },
+   "steps": [
+    {
+     "at": 1797249600000,
+     "as": "black",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "4dce11fc93fe1c4eaf617a98f56c4323d6271df0b1a643e0c5139405f7388f86"
+     },
+     "expect": {
+      "status": 409,
+      "error": {
+       "code": "cancel_too_early",
+       "opensAt": 1797336000000
+      }
+     }
+    },
+    {
+     "at": 1797253200000,
+     "as": "white",
+     "request": "POST /v3/sync",
+     "body": {
+      "v": "3.5",
+      "games": [
+       {
+        "gameId": "4dce11fc93fe1c4eaf617a98f56c4323d6271df0b1a643e0c5139405f7388f86",
+        "since": 0
+       }
+      ]
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "results": [
+        {
+         "gameId": "4dce11fc93fe1c4eaf617a98f56c4323d6271df0b1a643e0c5139405f7388f86",
+         "ok": true,
+         "game": {
+          "status": "active",
+          "latestSeq": 0,
+          "latestPly": 0,
+          "deadline": 1797508800000,
+          "ended": null
+         }
+        }
+       ]
+      }
+     }
+    },
+    {
+     "at": 1797335999999,
+     "as": "black",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "4dce11fc93fe1c4eaf617a98f56c4323d6271df0b1a643e0c5139405f7388f86"
+     },
+     "expect": {
+      "status": 409,
+      "error": {
+       "code": "cancel_too_early",
+       "opensAt": 1797336000000
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "a rated Game at 1 day per Move opens Black's cancel 12 hours after the start",
+   "gameId": "c82deef3275197a23d343e02f056a4d73ab49f9cc9795ddb8e00826a871a702c",
+   "game": {
+    "pin": "2.0",
+    "days": 1,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000,
+    "rated": true,
+    "tokens": {
+     "white": "Q8z4W9cF6jpLT1JGcA2bvA",
+     "black": "3sponb8SWV8TKwGrRbvMyg"
+    }
+   },
+   "steps": [
+    {
+     "at": 1797292799999,
+     "as": "black",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "c82deef3275197a23d343e02f056a4d73ab49f9cc9795ddb8e00826a871a702c"
+     },
+     "expect": {
+      "status": 409,
+      "error": {
+       "code": "cancel_too_early",
+       "opensAt": 1797292800000
+      }
+     }
+    },
+    {
+     "at": 1797292800000,
+     "as": "black",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "c82deef3275197a23d343e02f056a4d73ab49f9cc9795ddb8e00826a871a702c"
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "cancelled": true,
+       "gameId": "c82deef3275197a23d343e02f056a4d73ab49f9cc9795ddb8e00826a871a702c"
+      }
+     },
+     "effects": {
+      "liveSockets": 4004,
+      "results": [
+       {
+        "seat": "white",
+        "token": "Q8z4W9cF6jpLT1JGcA2bvA",
+        "outcome": "unrated"
+       },
+       {
+        "seat": "black",
+        "token": "3sponb8SWV8TKwGrRbvMyg",
+        "outcome": "unrated"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "a rated Game at 7 days per Move opens Black's cancel 24 hours after the start",
+   "gameId": "2fb094faf4154e854e7078561e98448a7f6400dd10f695420d8ae0ca2fdc4935",
+   "game": {
+    "pin": "2.0",
+    "days": 7,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000,
+    "rated": true,
+    "tokens": {
+     "white": "Q8z4W9cF6jpLT1JGcA2bvA",
+     "black": "3sponb8SWV8TKwGrRbvMyg"
+    }
+   },
+   "steps": [
+    {
+     "at": 1797335999999,
+     "as": "black",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "2fb094faf4154e854e7078561e98448a7f6400dd10f695420d8ae0ca2fdc4935"
+     },
+     "expect": {
+      "status": 409,
+      "error": {
+       "code": "cancel_too_early",
+       "opensAt": 1797336000000
+      }
+     }
+    },
+    {
+     "at": 1797336000000,
+     "as": "black",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "2fb094faf4154e854e7078561e98448a7f6400dd10f695420d8ae0ca2fdc4935"
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "cancelled": true,
+       "gameId": "2fb094faf4154e854e7078561e98448a7f6400dd10f695420d8ae0ca2fdc4935"
+      }
+     },
+     "effects": {
+      "liveSockets": 4004,
+      "results": [
+       {
+        "seat": "white",
+        "token": "Q8z4W9cF6jpLT1JGcA2bvA",
+        "outcome": "unrated"
+       },
+       {
+        "seat": "black",
+        "token": "3sponb8SWV8TKwGrRbvMyg",
+        "outcome": "unrated"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "a Game with one note holds its token but no rating, and White cancels at once",
+   "gameId": "be301c6afa774b7894e42e84a3dc4aafe6e08196714cf8ef0eaa43f19a90df5d",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000,
+    "tokens": {
+     "black": "3sponb8SWV8TKwGrRbvMyg"
+    }
+   },
+   "steps": [
+    {
+     "at": 1797249600000,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "be301c6afa774b7894e42e84a3dc4aafe6e08196714cf8ef0eaa43f19a90df5d"
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "cancelled": true,
+       "gameId": "be301c6afa774b7894e42e84a3dc4aafe6e08196714cf8ef0eaa43f19a90df5d"
+      }
+     },
+     "effects": {
+      "liveSockets": 4004,
+      "results": [
+       {
+        "seat": "black",
+        "token": "3sponb8SWV8TKwGrRbvMyg",
+        "outcome": "unrated"
+       }
+      ]
+     }
+    },
+    {
+     "at": 1797253200000,
+     "as": "black",
+     "request": "POST /v3/sync",
+     "body": {
+      "v": "3.5",
+      "games": [
+       {
+        "gameId": "be301c6afa774b7894e42e84a3dc4aafe6e08196714cf8ef0eaa43f19a90df5d",
+        "since": 0
+       }
+      ]
+     },
+     "expect": {
+      "status": 200,
+      "body": {
+       "results": [
+        {
+         "gameId": "be301c6afa774b7894e42e84a3dc4aafe6e08196714cf8ef0eaa43f19a90df5d",
+         "ok": false,
+         "error": {
+          "code": "game_not_found",
+          "cancelled": true
+         }
+        }
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "in a rated Game after a Move, both Seats get move_played before the rated checks",
+   "gameId": "a5b0cedd8a20e91d83c40351b32a4e0915057a1e7d2f2340342c69ef2238d5a2",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000,
+    "rated": true,
+    "tokens": {
+     "white": "Q8z4W9cF6jpLT1JGcA2bvA",
+     "black": "3sponb8SWV8TKwGrRbvMyg"
+    }
+   },
+   "steps": [
+    {
+     "at": 1797253200000,
+     "as": "white",
+     "request": "POST /v3/events",
+     "body": {
+      "v": "2.0",
+      "gameId": "a5b0cedd8a20e91d83c40351b32a4e0915057a1e7d2f2340342c69ef2238d5a2",
+      "seq": 1,
+      "ply": 1,
+      "kind": "move",
+      "uci": "e2e4",
+      "hash": "1d280bf6dbcdb7864b15a27d022ddffd9c93d74f003e0b4531a9f5570cdea709"
+     },
+     "expect": {
+      "status": 201,
+      "body": {
+       "entry": {
+        "seq": 1,
+        "ply": 1,
+        "kind": "move",
+        "side": "white",
+        "serverTime": 1797253200000
+       }
+      }
+     }
+    },
+    {
+     "at": 1797256800000,
+     "as": "black",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "a5b0cedd8a20e91d83c40351b32a4e0915057a1e7d2f2340342c69ef2238d5a2"
+     },
+     "expect": {
+      "status": 409,
+      "error": {
+       "code": "move_played"
+      }
+     }
+    },
+    {
+     "at": 1797260400000,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "a5b0cedd8a20e91d83c40351b32a4e0915057a1e7d2f2340342c69ef2238d5a2"
+     },
+     "expect": {
+      "status": 409,
+      "error": {
+       "code": "move_played"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "name": "in a rated Game at White's Deadline, White's cancel gets time_up before cancel_not_allowed",
+   "gameId": "4fbdf69d02a409da503d88af987e5d0472a26dbea0eacd2f3bf9f93e7b807df2",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000,
+    "rated": true,
+    "tokens": {
+     "white": "Q8z4W9cF6jpLT1JGcA2bvA",
+     "black": "3sponb8SWV8TKwGrRbvMyg"
+    }
+   },
+   "steps": [
+    {
+     "at": 1797508800000,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "4fbdf69d02a409da503d88af987e5d0472a26dbea0eacd2f3bf9f93e7b807df2"
+     },
+     "expect": {
+      "status": 409,
+      "error": {
+       "code": "time_up",
+       "deadline": 1797508800000,
+       "side": "white"
+      }
+     },
+     "effects": {
+      "results": [
+       {
+        "seat": "white",
+        "token": "Q8z4W9cF6jpLT1JGcA2bvA",
+        "outcome": "unrated"
+       },
+       {
+        "seat": "black",
+        "token": "3sponb8SWV8TKwGrRbvMyg",
+        "outcome": "unrated"
+       }
+      ]
+     }
+    },
+    {
+     "at": 1797595200000,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "4fbdf69d02a409da503d88af987e5d0472a26dbea0eacd2f3bf9f93e7b807df2"
+     },
+     "expect": {
+      "status": 409,
+      "error": {
+       "code": "time_up",
+       "deadline": 1797508800000,
+       "side": "white"
+      }
+     }
+    }
+   ]
+  }
+ ],
+ "races": [
+  {
+   "name": "Black's cancel and White's first Move",
+   "gameId": "ce8bd34f0fe8860ff9f56f93892ddf153e24eb79a9fee0ae67ae4c0953412cef",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000
+   },
+   "requests": {
+    "a": {
+     "at": 1797253200000,
+     "as": "black",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "ce8bd34f0fe8860ff9f56f93892ddf153e24eb79a9fee0ae67ae4c0953412cef"
+     }
+    },
+    "b": {
+     "at": 1797253200000,
+     "as": "white",
+     "request": "POST /v3/events",
+     "body": {
+      "v": "2.0",
+      "gameId": "ce8bd34f0fe8860ff9f56f93892ddf153e24eb79a9fee0ae67ae4c0953412cef",
+      "seq": 1,
+      "ply": 1,
+      "kind": "move",
+      "uci": "e2e4",
+      "hash": "1d280bf6dbcdb7864b15a27d022ddffd9c93d74f003e0b4531a9f5570cdea709"
+     }
+    }
+   },
+   "orders": [
+    {
+     "order": [
+      "a",
+      "b"
+     ],
+     "answers": [
+      {
+       "status": 200,
+       "body": {
+        "cancelled": true,
+        "gameId": "ce8bd34f0fe8860ff9f56f93892ddf153e24eb79a9fee0ae67ae4c0953412cef"
+       }
+      },
+      {
+       "status": 404,
+       "error": {
+        "code": "game_not_found",
+        "cancelled": true
+       }
+      }
+     ],
+     "effects": [
+      {
+       "liveSockets": 4004
+      },
+      null
+     ],
+     "after": [
+      {
+       "at": 1797256800000,
+       "as": "white",
+       "request": "POST /v3/sync",
+       "body": {
+        "v": "3.5",
+        "games": [
+         {
+          "gameId": "ce8bd34f0fe8860ff9f56f93892ddf153e24eb79a9fee0ae67ae4c0953412cef",
+          "since": 0
+         }
+        ]
+       },
+       "expect": {
+        "status": 200,
+        "body": {
+         "results": [
+          {
+           "gameId": "ce8bd34f0fe8860ff9f56f93892ddf153e24eb79a9fee0ae67ae4c0953412cef",
+           "ok": false,
+           "error": {
+            "code": "game_not_found",
+            "cancelled": true
+           }
+          }
+         ]
+        }
+       }
+      }
+     ]
+    },
+    {
+     "order": [
+      "b",
+      "a"
+     ],
+     "answers": [
+      {
+       "status": 201,
+       "body": {
+        "entry": {
+         "seq": 1,
+         "ply": 1,
+         "kind": "move",
+         "side": "white",
+         "serverTime": 1797253200000
+        }
+       }
+      },
+      {
+       "status": 409,
+       "error": {
+        "code": "move_played"
+       }
+      }
+     ],
+     "after": [
+      {
+       "at": 1797256800000,
+       "as": "black",
+       "request": "POST /v3/sync",
+       "body": {
+        "v": "3.5",
+        "games": [
+         {
+          "gameId": "ce8bd34f0fe8860ff9f56f93892ddf153e24eb79a9fee0ae67ae4c0953412cef",
+          "since": 0
+         }
+        ]
+       },
+       "expect": {
+        "status": 200,
+        "body": {
+         "results": [
+          {
+           "gameId": "ce8bd34f0fe8860ff9f56f93892ddf153e24eb79a9fee0ae67ae4c0953412cef",
+           "ok": true,
+           "game": {
+            "status": "active",
+            "latestSeq": 1,
+            "latestPly": 1,
+            "deadline": 1797512400000,
+            "ended": null
+           }
+          }
+         ]
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "a cancel from each Seat",
+   "gameId": "53f14995a2cabc609373ce0baba03450e51e6dcc89c8bc97c610af09e2a755ad",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000
+   },
+   "requests": {
+    "a": {
+     "at": 1797253200000,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "53f14995a2cabc609373ce0baba03450e51e6dcc89c8bc97c610af09e2a755ad"
+     }
+    },
+    "b": {
+     "at": 1797253200000,
+     "as": "black",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "53f14995a2cabc609373ce0baba03450e51e6dcc89c8bc97c610af09e2a755ad"
+     }
+    }
+   },
+   "orders": [
+    {
+     "order": [
+      "a",
+      "b"
+     ],
+     "answers": [
+      {
+       "status": 200,
+       "body": {
+        "cancelled": true,
+        "gameId": "53f14995a2cabc609373ce0baba03450e51e6dcc89c8bc97c610af09e2a755ad"
+       }
+      },
+      {
+       "status": 404,
+       "error": {
+        "code": "game_not_found",
+        "cancelled": true
+       }
+      }
+     ],
+     "effects": [
+      {
+       "liveSockets": 4004
+      },
+      null
+     ],
+     "after": [
+      {
+       "at": 1797256800000,
+       "as": "white",
+       "request": "POST /v3/sync",
+       "body": {
+        "v": "3.5",
+        "games": [
+         {
+          "gameId": "53f14995a2cabc609373ce0baba03450e51e6dcc89c8bc97c610af09e2a755ad",
+          "since": 0
+         }
+        ]
+       },
+       "expect": {
+        "status": 200,
+        "body": {
+         "results": [
+          {
+           "gameId": "53f14995a2cabc609373ce0baba03450e51e6dcc89c8bc97c610af09e2a755ad",
+           "ok": false,
+           "error": {
+            "code": "game_not_found",
+            "cancelled": true
+           }
+          }
+         ]
+        }
+       }
+      }
+     ]
+    },
+    {
+     "order": [
+      "b",
+      "a"
+     ],
+     "answers": [
+      {
+       "status": 200,
+       "body": {
+        "cancelled": true,
+        "gameId": "53f14995a2cabc609373ce0baba03450e51e6dcc89c8bc97c610af09e2a755ad"
+       }
+      },
+      {
+       "status": 404,
+       "error": {
+        "code": "game_not_found",
+        "cancelled": true
+       }
+      }
+     ],
+     "effects": [
+      {
+       "liveSockets": 4004
+      },
+      null
+     ],
+     "after": [
+      {
+       "at": 1797256800000,
+       "as": "white",
+       "request": "POST /v3/sync",
+       "body": {
+        "v": "3.5",
+        "games": [
+         {
+          "gameId": "53f14995a2cabc609373ce0baba03450e51e6dcc89c8bc97c610af09e2a755ad",
+          "since": 0
+         }
+        ]
+       },
+       "expect": {
+        "status": 200,
+        "body": {
+         "results": [
+          {
+           "gameId": "53f14995a2cabc609373ce0baba03450e51e6dcc89c8bc97c610af09e2a755ad",
+           "ok": false,
+           "error": {
+            "code": "game_not_found",
+            "cancelled": true
+           }
+          }
+         ]
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "White's cancel and Black's resignation at ply 0",
+   "gameId": "46665c2425551dd6884b3917772f2a3088c252d6faa5278f3479b4ec69dbb935",
+   "game": {
+    "pin": "2.0",
+    "days": 3,
+    "createdAt": 1797246000000,
+    "startedAt": 1797249600000
+   },
+   "requests": {
+    "a": {
+     "at": 1797253200000,
+     "as": "white",
+     "request": "POST /v3/games/cancel",
+     "body": {
+      "v": "3.5",
+      "gameId": "46665c2425551dd6884b3917772f2a3088c252d6faa5278f3479b4ec69dbb935"
+     }
+    },
+    "b": {
+     "at": 1797253200000,
+     "as": "black",
+     "request": "POST /v3/events",
+     "body": {
+      "v": "2.0",
+      "gameId": "46665c2425551dd6884b3917772f2a3088c252d6faa5278f3479b4ec69dbb935",
+      "seq": 1,
+      "ply": 0,
+      "kind": "resign",
+      "hash": "05bd4852088c5cfdb74e9b435432b63d6699f8e7502ddb7f44235aa0b1953c6c"
+     }
+    }
+   },
+   "orders": [
+    {
+     "order": [
+      "a",
+      "b"
+     ],
+     "answers": [
+      {
+       "status": 200,
+       "body": {
+        "cancelled": true,
+        "gameId": "46665c2425551dd6884b3917772f2a3088c252d6faa5278f3479b4ec69dbb935"
+       }
+      },
+      {
+       "status": 404,
+       "error": {
+        "code": "game_not_found",
+        "cancelled": true
+       }
+      }
+     ],
+     "effects": [
+      {
+       "liveSockets": 4004
+      },
+      null
+     ],
+     "after": [
+      {
+       "at": 1797256800000,
+       "as": "white",
+       "request": "POST /v3/sync",
+       "body": {
+        "v": "3.5",
+        "games": [
+         {
+          "gameId": "46665c2425551dd6884b3917772f2a3088c252d6faa5278f3479b4ec69dbb935",
+          "since": 0
+         }
+        ]
+       },
+       "expect": {
+        "status": 200,
+        "body": {
+         "results": [
+          {
+           "gameId": "46665c2425551dd6884b3917772f2a3088c252d6faa5278f3479b4ec69dbb935",
+           "ok": false,
+           "error": {
+            "code": "game_not_found",
+            "cancelled": true
+           }
+          }
+         ]
+        }
+       }
+      }
+     ]
+    },
+    {
+     "order": [
+      "b",
+      "a"
+     ],
+     "answers": [
+      {
+       "status": 201,
+       "body": {
+        "entry": {
+         "seq": 1,
+         "ply": 0,
+         "kind": "resign",
+         "side": "black",
+         "serverTime": 1797253200000
+        }
+       }
+      },
+      {
+       "status": 409,
+       "error": {
+        "code": "game_closed"
+       }
+      }
+     ],
+     "after": [
+      {
+       "at": 1797256800000,
+       "as": "white",
+       "request": "POST /v3/sync",
+       "body": {
+        "v": "3.5",
+        "games": [
+         {
+          "gameId": "46665c2425551dd6884b3917772f2a3088c252d6faa5278f3479b4ec69dbb935",
+          "since": 0
+         }
+        ]
+       },
+       "expect": {
+        "status": 200,
+        "body": {
+         "results": [
+          {
+           "gameId": "46665c2425551dd6884b3917772f2a3088c252d6faa5278f3479b4ec69dbb935",
+           "ok": true,
+           "game": {
+            "status": "closed",
+            "latestSeq": 1,
+            "latestPly": 0,
+            "deadline": null,
+            "ended": {
+             "reason": "resignation",
+             "side": "black"
+            }
+           }
+          }
+         ]
+        }
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

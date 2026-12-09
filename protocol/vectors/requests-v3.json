@@ -143,6 +143,29 @@
       }
     },
     {
+      "name": "game_cancel",
+      "method": "POST",
+      "path": "/v3/games/cancel",
+      "auth": "bearer",
+      "replaces": "none (new, v3.5)",
+      "example": {
+        "headers": {
+          "Authorization": "Bearer qIuqkDpruVbdeM9aOAsNixoqjlsqQ1ahBfSkma7EOMg"
+        },
+        "body": {
+          "v": "3.5",
+          "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e"
+        }
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "cancelled": true,
+          "gameId": "5f0c1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e"
+        }
+      }
+    },
+    {
       "name": "sync",
       "method": "POST",
       "path": "/v3/sync",
