@@ -2,7 +2,8 @@
 
 What ChessFax, the relay at https://chessfax.com, does with what it receives. It covers every
 client. Approved by the maintainer. Last revised on 2026-12-08, to say what another player looking
-for an opponent can see of your wait.
+for an opponent can see of your wait. Revised again on 2026-12-09 for Beta feedback (approved by the
+maintainer on 2026-12-09).
 What Chess for the Light Phone III does on the phone (Puzzles, Games against the computer, what it
 stores) is in yarosz/light-chess `docs/privacy.md`.
 
@@ -73,6 +74,14 @@ receives your phone's IP address with every request.
 - With each request, Cloudflare also passes the relay an approximate location worked out from your
   address, such as the country and city. The relay does not read it or store it.
 - The relay uses your address for nothing else and stores it nowhere.
+
+**Beta feedback.**
+
+- A Chess player who has turned on beta features, which are off unless they do, can send the developer a message. The relay keeps the message,
+  the Chess version, the beta features turned on, and the day it arrived, for 90 days, then deletes it.
+- About the sender, the relay keeps nothing else: no address, no Game, no fax number. Like every
+  request, the message is rate-limited with the scrambled address described above, kept for a day.
+- Only the developer reads the messages.
 
 **What Cloudflare keeps.** The relay runs on Cloudflare, which carries every request to it.
 
