@@ -237,13 +237,15 @@ export const followsLabel = ({ f, at, whole }, plies) =>
 /** "Leaves the Opera Game here": the caption on the first ply that is not the famous score's. */
 export const leavesLabel = ({ f }) => `Leaves ${famousName(f)} here`;
 
+/** A name as a search reads it: no case, no accents, and any dash a hyphen ("Lasker-Bauer" finds Lasker–Bauer). */
+export const foldName = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2010-\u2015]/g, "-").toLowerCase();
+
 /**
  * The famous Games a search names ("Immortal", "opera", "Fischer"): those whose name or players
  * contain [text], read without case or accents, for three letters or more. An empty Set otherwise.
  */
 export function famousNamed(text) {
-  // Accents off, and any dash is a hyphen: "Lasker-Bauer" finds Lasker–Bauer.
-  const fold = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2010-\u2015]/g, "-").toLowerCase();
+  const fold = foldName;
   const q = fold(text.trim());
   if (q.replace(/[^a-z]/g, "").length < 3) return new Set();
   return new Set([...(names?.scores.values() ?? [])].filter((f) => [f.name ?? "", f.players, f.white, f.black].some((t) => fold(t).includes(q))).map((f) => f.id));

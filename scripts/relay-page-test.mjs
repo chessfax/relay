@@ -50,7 +50,7 @@ const FOLLOWS = [
 ];
 const { boardSvg, capturedSvg, capturedLabel } = await import(join(PUBLIC, "board.js"));
 const { num } = await import(join(PUBLIC, "parts.js"));
-const { latestHeading, figureList, searchKind, readHash, logFailure, dayFailure, parseSan, findByMoves, findByFamous, findByCodeStart, moveStart, findByMoveStart, SAMPLES, FILE_SAMPLES, showsSampleSwitch, sampleHref, sampleOf, searchOf, searchHash } = await import(join(PUBLIC, "page.js"));
+const { latestHeading, figureList, searchKind, readHash, logFailure, dayFailure, parseSan, findByMoves, findByName, searchesNames, findByCodeStart, moveStart, findByMoveStart, SAMPLES, FILE_SAMPLES, showsSampleSwitch, sampleHref, sampleOf, searchOf, searchHash } = await import(join(PUBLIC, "page.js"));
 const { hugeSample } = await import(join(PUBLIC, "sample.js"));
 const { WORDLIST_FILE, WORDLIST_SHA256, parseWordList, logCode, codeNumber, digits, readCode, readCodeStart, suggest, SPACE } = await import(join(PUBLIC, "logcode.js"));
 
@@ -180,6 +180,15 @@ const FIXTURES = {
         return entry({ id: `${day}-${j}`, days: [1, 3, 7][j % 3], moves, dayOf, endDay: dayOf[dayOf.length - 1] + (ending === "final-move" ? 0 : 1), ending, result });
       });
       days.push({ day, entries });
+    }
+    // Two Games with long opening names, for the search by name and the list's wrapping.
+    const named = [
+      ["e2e4 e7e6 d2d4 d7d5 b1c3 g8f6 c1g5 d5e4 c3e4 f8e7 g5f6 e7f6 g1f3 e8g8", "1-0"],
+      ["e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6 c1e3 e7e5 d4b3 c8e6 f2f3", "0-1"],
+    ];
+    for (const [i, [line, result]] of named.entries()) {
+      const moves = line.split(" "), dayOf = moves.map((_, k) => 1 + Math.floor(k / 3));
+      days[68].entries.push(entry({ id: `named-${i}`, moves, dayOf, endDay: dayOf.at(-1) + 1, ending: "resignation", result }));
     }
     return seal("2026-09-25", days);
   },
@@ -435,8 +444,22 @@ async function test() {
     assert.deepEqual([...famousNamed("Ka")], [], "three letters at least");
     assert.deepEqual([...famousNamed("acid")], []);
     const items = [...FOLLOWS.map(({ id, moves, ending, result }) => entry({ id: `s ${id}`, moves, dayOf: [1], endDay: 1, ending, result })), famousEntry(FAMOUS.find((f) => f.id === "opera"))].map((e) => ({ entry: readEntry(e) }));
-    assert.deepEqual(findByFamous(items, famousNamed("opera")).map((it) => it.entry.moves.length), [30, 33], "the follow and the whole replay");
-    assert.equal(findByFamous(items, famousNamed("Bauer")).length, 1);
+    assert.deepEqual(findByName(items, "opera").map((it) => it.entry.moves.length), [30, 33], "the follow and the whole replay");
+    assert.equal(findByName(items, "Bauer").length, 1);
+  });
+
+  await check("search: an opening or famous Game by name, every word in it, without case or accents", () => {
+    const busy = Object.values(FIXTURES.busy().records).flatMap((r) => r.entries).filter((e) => !e.redacted).map((e) => ({ entry: readEntry(e) }));
+    const names = (text) => [...new Set(findByName(busy, text).map((it) => it.entry.opening))].sort();
+    assert.deepEqual(names("French"), ["French Defense: Classical Variation, Burn Variation, Main Line"]);
+    assert.deepEqual(names("sicilian najdorf"), ["Sicilian Defense: Najdorf Variation, English Attack"]);
+    assert.deepEqual(names("Sicilian"), ["Sicilian Defense", "Sicilian Defense: Najdorf Variation, English Attack"]);
+    assert.deepEqual(names("najdorf sicilian"), names("sicilian najdorf"), "the words in any order");
+    assert.deepEqual(names("Sicilian French"), [], "every word, not any");
+    const famous = Object.values(FIXTURES["famous-all"]().records).flatMap((r) => r.entries).map((e) => ({ entry: readEntry(e) }));
+    assert.deepEqual(findByName(famous, "Opera").map((it) => it.entry.famous), ["The Opera Game: Morphy–Duke of Brunswick and Count Isouard, Paris 1858"]);
+    assert.deepEqual(findByName(famous, "grunfeld").map((it) => it.entry.famousId), ["byrne-fischer"], "by its opening, read without accents");
+    assert.ok(searchesNames("Ope") && !searchesNames("Op") && !searchesNames("e4"), "three letters at least");
   });
 
   await check("SAN disambiguation, en passant, promotion with check", () => {
@@ -812,10 +835,10 @@ async function test() {
   await check("find by first Moves, in the page's own reading of SAN", () => {
     assert.deepEqual(parseSan("1. e4 e5 2. Nf3+ Nc6!?"), ["e4", "e5", "Nf3", "Nc6"]);
     assert.deepEqual(parseSan("1...e5"), ["e5"]);
-    // One search box: Moves have a digit or castling; Log code words have neither.
+    // One search box: Moves have a digit or castling; names and Log code words have neither.
     for (const t of ["e4", "1. f3 e5", "Nf3", "O-O", "o-o-o"]) assert.equal(searchKind(t), "moves", t);
     assert.deepEqual([0, 999, 1000, 25350, 1234567].map(num), ["0", "999", "1,000", "25,350", "1,234,567"]);
-    for (const t of ["scale ritzy wasp", "SCALE, RITZY", "yo-yo", "e"]) assert.equal(searchKind(t), "code", t);
+    for (const t of ["scale ritzy wasp", "SCALE, RITZY", "yo-yo", "e", "French", "Sicilian Najdorf"]) assert.equal(searchKind(t), "words", t);
     assert.equal(searchKind("  "), null);
     const { records } = FIXTURES["three-days"]();
     const all = Object.values(records).flatMap((r) => r.entries.map((e) => ({ entry: readEntry(e), day: r.day })));
@@ -919,7 +942,7 @@ async function test() {
     assert.match(html, /<div class="samplebar" id="samplebar" role="status">Sample data, not real Games\. <a id="sampleLeave" href="\/\?check=1">Leave the sample<\/a><\/div>/);
     assert.match(html, /<body class="sample/);
     assert.match(html, /70\/70 days match/, "Check runs on the sample's own Fingerprints");
-    assert.match(html, /<b>107<\/b><span>Games, all time<\/span>/);
+    assert.match(html, /<b>109<\/b><span>Games, all time<\/span>/);
     assert.ok(seen.includes("/sample/full.json"), "the sample file was read");
     assert.deepEqual(seen.filter((p) => p === "/health" || p.startsWith("/v")), [], "no Relay request");
     const lone = await page("unpublished", "?sample=lone-king");
@@ -1025,6 +1048,26 @@ async function test() {
     assert.ok(count(frag, /Barnes Opening/g) > 1, "#q= searches as ?q= did");
     const asked = seen.filter((u) => u === "/health" || u.startsWith("/v"));
     assert.ok(asked.length > 1 && asked.every((u) => ["/health", "/v3/log", "/v3/log/day"].includes(u)), `the Relay is asked only GET /v3/log and POST /v3/log/day, with no query: ${asked.join(", ")}`);
+  });
+
+  await check("(browser) find Games by an opening or famous Game's name, beside the Log codes", async () => {
+    const french = await page("busy", "#q=French");
+    assert.match(french, /<span class="op">French Defense: Classical Variation, Burn Variation, Main Line<\/span>/, "French finds the French Defense");
+    assert.match(french, /<b id="dayName">1 Game<\/b>/);
+    const najdorf = await page("busy", "#q=Sicilian%20Najdorf");
+    assert.match(najdorf, /<b id="dayName">1 Game<\/b>/);
+    assert.ok(najdorf.includes("Sicilian Defense: Najdorf Variation, English Attack"));
+    const opera = await page("famous-all", "#q=Opera");
+    assert.match(opera, /<span class="op">The Opera Game: Morphy–Duke of Brunswick and Count Isouard, Paris 1858<\/span>/);
+    // A start of three letters that is both in a name and a Log code's start lists both groups.
+    const busy = Object.values(FIXTURES.busy().records).flatMap((r) => r.entries).filter((e) => !e.redacted).map((e) => ({ entry: readEntry(e) }));
+    const start = ["gam", "que", "ita", "kin", "fre", "sic", "sca", "def", "ope", "bar", "pa", "mat", "fool"].find((t) => t.length >= 3 && findByName(busy, t).length && busy.some((it) => logCode(it.entry.gameHash, words).startsWith(t)));
+    assert.ok(start, "the busy fixture has a start in both a name and a Log code");
+    const both = await page("busy", `?q=${start}`);
+    assert.ok(both.indexOf(">Opening or famous Game \u00b7") > 0 && both.indexOf(">Opening or famous Game \u00b7") < both.indexOf(">Log code \u00b7"), `"${start}": the name group, then the Log code group`);
+    const html = await page("busy");
+    assert.match(html, /placeholder="Moves, opening, famous Game or Log code"/);
+    assert.match(html, /aria-label="Find Games by their first Moves \(e4 e5\), their opening \(French, Sicilian Najdorf\), a famous Game \(Opera\) or their Log code \(three words\)"/);
   });
 
   await check("(browser) the replay's caption shows the Game's Log code", async () => {
