@@ -584,14 +584,15 @@ async function main() {
     $("samplebar").hidden = false;
     $("sampleLeave").href = sampleHref(location.href, null);
     document.body.classList.add("sample");
-    $("commit").textContent = "not read (sample data)";
+    $("commit").textContent = $("protocol").textContent = "not read (sample data)";
   }
   if (!sampleData) relayJson("/health")
     .then((h) => {
       const sha = typeof h.commit === "string" && /^[0-9a-f]{7,40}$/.test(h.commit) ? h.commit : null;
       $("commit").innerHTML = sha ? `<a href="${REPO}/commit/${sha}">${sha.slice(0, 7)}</a>` : esc(h.commit ?? "unknown");
+      $("protocol").textContent = typeof h.protocol === "string" && /^\d+\.\d+$/.test(h.protocol) ? h.protocol : "unknown";
     })
-    .catch(() => ($("commit").textContent = "unavailable"));
+    .catch(() => ($("commit").textContent = $("protocol").textContent = "unavailable"));
   state.words = await loadWords();
   if (!state.words) $("wlnote").hidden = false;
   sample();

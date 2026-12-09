@@ -241,12 +241,14 @@ async function test() {
     assert.equal(html.split(INDEPENDENT).length - 1, 1, "the sentence is in the panel only");
     assert.ok(!/approved/i.test(html), "the page never says approved");
     const about = html.match(/<aside [^>]*id="about"[^>]*>(.*?)<\/aside>/)?.[1] ?? "";
-    // The owner's opening (three paragraphs, verbatim): what ChessFax is, and where the Tool's source is.
+    // Owner, 2026-12-08 (#39): a few plain sentences for a first-time visitor; the protocol has the rest.
     const opening = about.match(/<h2>What is this\?<\/h2>(.*?)<h3>/)?.[1] ?? "";
-    assert.equal((opening.match(/<p>/g) ?? []).length, 3, "three opening paragraphs");
-    assert.ok(opening.startsWith(" <p>ChessFax is a relay and public archive for correspondence chess played on the Light Phone III."), "the panel opens with what ChessFax is");
-    assert.ok(opening.includes('<a href="https://github.com/yarosz/light-chess">github.com/yarosz/light-chess</a>'), "the opening links the repository");
-    assert.ok(opening.includes("the Game ID is replaced with its SHA-256 hash"), "and says how the Game ID is published");
+    assert.equal((opening.match(/<p>/g) ?? []).length, 3, "three short opening paragraphs");
+    assert.ok(opening.startsWith(" <p>This is the Public Log of ChessFax: every finished online Game of Chess for the Light Phone III"), "the panel opens with what the page is");
+    assert.ok(opening.includes('<a href="https://github.com/yarosz/light-chess">github.com/yarosz/light-chess</a>'), "the opening links the Tool's repository");
+    assert.ok(opening.includes("checks it with the same chess rules the phones use"), "and says the relay checks each Move");
+    assert.ok(opening.includes('<b id="protocol">') && opening.includes('<a href="https://github.com/chessfax/protocol">source</a>') && opening.includes('<a href="https://github.com/chessfax/protocol/tags">versions</a>'), "the protocol version, its source and its versions");
+    assert.ok(!/<h3>What the Relay checks/.test(about), "no section on what the relay checks and keeps");
     assert.ok(html.includes('<a href="https://github.com/chessfax/relay/tree/log-witness">log-witness branch</a>'), "the Fingerprints link the witness branch in chessfax/relay");
     assert.ok(html.includes('Source: <a href="https://github.com/chessfax/relay">github.com/chessfax/relay</a>'), "the page's source is chessfax/relay");
     assert.ok(html.includes("<title>ChessFax: Public Log</title>") && html.includes('<link rel="icon" href="favicon.ico"'));
@@ -897,15 +899,16 @@ async function test() {
     assert.match(html, /<body class="open"/);
     assert.ok(!/<aside [^>]*id="about"[^>]*inert/.test(html), "the open panel is not inert");
     assert.match(html, /id="what" aria-expanded="true"/);
-    for (const label of ["The phones and the Relay", "Opponent's name: never sent", "Seat secret: the Relay stores only a hash", "Referee: checks every Move, Result and digest", "Rules state: kept with each Game", "Contact keys: until both phones hold them", "What the Relay checks and keeps", "The Relay's record", "The log entry", "sample values"]) assert.ok(html.includes(label), label);
-    // Since protocol 3.1 the Relay referees every entry (PV67): nothing may say it has no rules or takes the Result unchecked.
+    for (const label of ["The phones and the Relay", "Opponent's name: never sent", "Chess rules: checks every Move", "The Relay's record", "The log entry", "sample values"]) assert.ok(html.includes(label), label);
     const about = html.match(/<aside [^>]*id="about"[^>]*>([\s\S]*?)<\/aside>/)?.[1] ?? "";
-    for (const stale of ["No chess rules", "not checked", "as Seat W sent it"]) assert.ok(!about.includes(stale), stale);
+    assert.equal((about.match(/class="chip/g) ?? []).length, 7, "two chips a phone, three for the Relay");
+    for (const stale of ["No chess rules", "not checked", "as Seat W sent it", "Rules state", "Contact", "referee"]) assert.ok(!about.includes(stale), stale);
+    assert.match(about, /<b id="protocol">3\.2<\/b>/, "the protocol version, as /health says it");
     assert.match(html, /<dd id="sCode">ebay paper spout<\/dd>/, "the sample's Log code, from the word list");
   });
 
   await check("(browser) no banned words in the page's copy", async () => {
-    const banned = /\b(permanent\w*|forever|remov\w*|delet\w*|request\w*|the day after|redact\w*|stays|who holds)\b/i;
+    const banned = /\b(permanent\w*|forever|remov\w*|delet\w*|request\w*|the day after|contact\w*|redact\w*|stays|who holds)\b/i;
     const states = [["busy", "?about=1"], ["three-days", "?about=1#2026-12-03"], ["unpublished", ""], ["empty", ""], ["quiet", ""], ["before-heartbeat", ""], ["busy", "?code=ebay%20paper%20spout"], ["busy", "?q=e4"]];
     for (const [fixture, query] of states) {
       const html = await page(fixture, query);
@@ -1340,7 +1343,7 @@ async function serve(name, port, quiet = false) {
   const server = createServer(async (req, res) => {
     const path = new URL(req.url, "http://x").pathname;
     seen.push(req.url);
-    if (path === "/health") return json(res, 200, { status: "ok", protocol: "3.0", majors: [1, 2, 3], commit: "fda93c1e0c2d4b6a8e0f1a2b3c4d5e6f7a8b9c0d" });
+    if (path === "/health") return json(res, 200, { status: "ok", protocol: "3.2", majors: [1, 2, 3], commit: "fda93c1e0c2d4b6a8e0f1a2b3c4d5e6f7a8b9c0d" });
     if (req.method === "GET" && path === "/v3/log") return log ? json(res, 200, log) : json(res, 404, { error: "not_found" });
     if (req.method === "POST" && path === "/v3/log/day") {
       let day = null;
