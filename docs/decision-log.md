@@ -885,15 +885,18 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   `chessfax-feedback` (staging `chessfax-feedback-staging`); the daily cron deletes a row once its
   day is more than 90 days old. It is not a protocol route: outside chessfax/protocol and the route
   table in src/wire.ts, documented only in docs/feedback.md, which tells other clients not to build
-  on it. Limits: the per-minute limiters of every limited route (2 per address, 20 per /48), then
-  budgets of 3 an hour and 10 a day per address, 30 a day per /48 and 200 a day for the Relay,
-  counted under client keys (the Matchmaker's pattern, src/address-key.ts) and deleted the next
-  day. The owner reads it with `scripts/read-feedback.mjs` (`wrangler d1 execute`).
+  on it. It takes only `Content-Type: application/json`, so a web page cannot post through its
+  visitors' browsers. Limits: the per-minute limiters of every limited route (2 per address, 20 per
+  /48), then day budgets of 6 per address, 30 per /48 and 500 for the Relay, counted under client
+  keys (the Matchmaker's pattern, src/address-key.ts) and deleted the next day; no hourly budget,
+  whose row would name the hour a message arrived. The owner reads it with `scripts/read-feedback.mjs` (`wrangler d1 execute`).
   Why D1 and not a Durable Object or KV: the owner reads D1 with wrangler under their own Cloudflare
   login, so the public Worker serves no read route and holds no reader secret; a Durable Object's
   storage can be read only through the Worker. KV is eventually consistent, so it can't count a
   budget, and lists every key's expiry to the second. D1 is in Workers Free (5 GB, 100,000 rows
-  written a day), and `relay-day` keeps a flood under 300 MB. wrangler.jsonc names the database, not
+  written a day), and `relay-day` keeps a flood under 300 MB. That cap is also a lever: a few dozen
+  addresses can spend it and stop all feedback until the day ends; the event `feedback_relay_full`
+  counts it, and the owner can raise it. wrangler.jsonc names the database, not
   its id, and the daily check compares the binding by name. Limits of this choice: D1's Time Travel
   keeps 7 days of history on Workers Free, in which a deleted row and a row's arrival within its day
   can be restored by the account's owner; a client's budgets start again early when the AddressKey

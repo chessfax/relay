@@ -23,17 +23,19 @@ Content-Type: application/json
 | `version`  | The app's version: 1 to 24 letters, digits, `.`, `+` or `-`, starting with a letter or digit, such as `0.7.7` or `0.7.7-debug`. |
 | `features` | The beta features that are on: a list of at most 8 names, each kebab case (`fax-numbers`), at most 32 characters, each named once. May be empty. |
 
-There is no `v` and no other field. The body is at most 16,384 bytes.
+There is no `v` and no other field. The body is at most 16,384 bytes, sent as
+`Content-Type: application/json`: a browser must ask before it sends that type to another origin,
+and the Relay never says yes, so no web page can send feedback through its visitors.
 
 ## The answers
 
 | Status | When                                                                                 |
 | ------ | ------------------------------------------------------------------------------------ |
 | 204    | Stored. No body.                                                                     |
-| 400 `bad_request` | The body is not a JSON object, a field is missing, of the wrong type or out of range, a field is unknown, or the URL has a query string. |
+| 400 `bad_request` | The body is not JSON sent as `application/json`, not an object, a field is missing, of the wrong type or out of range (a message with a lone surrogate included), a field is unknown, or the URL has a query string. |
 | 405 `method_not_allowed` | Not a POST.                                                                |
 | 413 `body_too_large` | The body is over 16,384 bytes.                                           |
-| 429 `rate_limited` | A limit below is spent. `Retry-After` says how many seconds until it resets. |
+| 429 `rate_limited` | A limit below is spent. `Retry-After` says how many seconds until it resets: 60 for a per-minute limiter, the end of the UTC day for a budget. |
 
 Errors use the protocol's error JSON: `{"error": {"code": "...", "message": "..."}}`.
 
@@ -42,16 +44,20 @@ Errors use the protocol's error JSON: `{"error": {"code": "...", "message": "...
 Each request first passes two per-minute limiters, like every other limited route, counted before
 the body is read: 2 a minute per address (an IPv4 address, or an IPv6 /64) and 20 a minute per IPv6
 /48 (`FEEDBACK_LIMITER`, `FEEDBACK_WIDE_LIMITER`). A message that is then stored also counts against
-these budgets, kept in the database by UTC hour and day:
+these budgets, kept in the database by UTC day:
 
-| Budget        | Who                    | How many         |
-| ------------- | ---------------------- | ---------------- |
-| `client-hour` | an address             | 3 in a UTC hour  |
-| `client-day`  | an address             | 10 in a UTC day  |
-| `wide-day`    | an IPv6 /48            | 30 in a UTC day  |
-| `relay-day`   | everyone               | 200 in a UTC day |
+| Budget       | Who          | How many in a UTC day |
+| ------------ | ------------ | --------------------- |
+| `client-day` | an address   | 6                     |
+| `wide-day`   | an IPv6 /48  | 30                    |
+| `relay-day`  | everyone     | 500                   |
 
-`relay-day` bounds what a flood can store: 200 a day for 90 days at the body cap is under 300 MB.
+There is no hourly budget: its row would name the hour a message arrived. `relay-day` bounds what a
+flood can store: a row is at most about 6 KB, so 500 a day for 90 days is under 300 MB. It is also a
+lever: about 84 IPv4 addresses, or 17 IPv6 /48s, can spend it and stop everyone's feedback until the
+day ends. Each refusal it causes writes the Analytics Engine event `feedback_relay_full`, so the
+owner can see it happen. Requests checked at the same moment can all pass, so a budget can be
+overshot by as many as were in flight together.
 
 The address is never stored. The limiters and the budgets count under client keys, HMACs of the
 grouped address under a key the AddressKey Durable Object holds only in memory and replaces each UTC
@@ -102,7 +108,9 @@ way to read feedback.
 
 ## Deploying it
 
-Once per environment, before the first deploy that carries this route:
+Once per environment, before the first deploy that carries this route (`create` fails harmlessly if
+a deploy has already made the database: wrangler creates a missing one of the bound name; the
+migration is the step that matters):
 
 ```sh
 npx wrangler d1 create chessfax-feedback
@@ -115,4 +123,7 @@ npx wrangler d1 migrations apply FEEDBACK --env staging --remote
 wrangler.jsonc names the database, not its id: wrangler looks the id up by name in the account it is
 logged in to. Until the migration is applied, the route answers 500. A later migration in `migrations/feedback` is applied the
 same way, before the deploy that needs it. The daily check (`scripts/running-check.mjs`) compares the
-`FEEDBACK` binding by name.
+`FEEDBACK` binding by name only, so it would not notice the binding pointed at another database.
+
+The reader's output is text anyone could have written: it escapes control, bidi and zero-width
+characters, but treat it as untrusted when handing it to another tool or an agent.

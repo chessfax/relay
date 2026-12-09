@@ -16,8 +16,11 @@ import { fileURLToPath } from "node:url";
 const relay = join(dirname(fileURLToPath(import.meta.url)), "..");
 const QUERY = "SELECT day, version, features, message FROM feedback ORDER BY day DESC, id";
 
-/** [text] with every control character but a newline shown as an escape, so a message can't drive the terminal. */
-export const visible = (text) => text.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+/**
+ * [text] with every control character but a newline, and every bidi or zero-width mark, shown as an
+ * escape, so a message can't drive the terminal or reorder what the owner reads. Anyone can write one.
+ */
+export const visible = (text) => text.replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
 /** One row as the owner reads it: a heading line, then the message indented. */
 export function formatRow({ day, version, features, message }) {
@@ -55,6 +58,11 @@ function selfTest() {
       { day: "2026-12-07", version: "0.7.6", features: "[]", message: "\u001b[2Jgone\r" },
       "2026-12-07  0.7.6  (no beta features)\n    \\u001b[2Jgone\\u000d",
     ],
+    [
+      "a message that reorders text",
+      { day: "2026-12-07", version: "0.7.6", features: "[]", message: "a\u202eb\u2066c" },
+      "2026-12-07  0.7.6  (no beta features)\n    a\\u202eb\\u2066c",
+    ],
   ];
   let failed = 0;
   for (const [name, row, want] of cases) {
@@ -75,7 +83,7 @@ if (argv.includes("--self-test")) selfTest();
 else {
   const target = argv.includes("--local") ? "local" : argv.includes("--staging") ? "staging" : "production";
   const rows = read(target);
-  if (argv.includes("--json")) console.log(JSON.stringify(rows, null, 2));
+  if (argv.includes("--json")) console.log(visible(JSON.stringify(rows, null, 2)));
   else if (!rows.length) console.log("No feedback.");
   else console.log(rows.map(formatRow).join("\n\n"));
 }

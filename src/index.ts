@@ -45,7 +45,7 @@ import { SURVIVES_RETIREMENT, resolve, type NamesOf, type RouteName } from "./wi
 export { AddressKey, CorrespondenceGame, Heartbeat, Matchmaker, PublicLog };
 
 // The main module exports only handlers and Durable Object classes: workerd refuses anything else.
-/** The Public Log's sealing and the Matchmaker summary; every other trigger is the 5-minute Heartbeat. */
+/** The Public Log's sealing, the Matchmaker summary and the feedback purge; every other trigger is the 5-minute Heartbeat. */
 const DAILY_CRON = "5 0 * * *";
 
 /** A v1 or v2 handler: the request, its Dialect, and its path parameters, decoded. */

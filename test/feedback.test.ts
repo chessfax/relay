@@ -62,6 +62,7 @@ describe("POST /v3/feedback", () => {
     ["a message of only spaces", { ...good(), message: " \n " }],
     ["a message of 2,001 characters", { ...good(), message: "x".repeat(2_001) }],
     ["a message that is not text", { ...good(), message: 7 }],
+    ["a message with a lone surrogate", { ...good(), message: "ok \ud800" }],
     ["a missing version", { message: "hi", features: [] }],
     ["a long version", { ...good(), version: "1".repeat(25) }],
     ["a version with spaces", { ...good(), version: "0.7 7" }],
@@ -80,7 +81,7 @@ describe("POST /v3/feedback", () => {
 
   it("refuses a body that is not JSON, a body over the cap, another method and a query string", async () => {
     const send = (init: RequestInit, path = "/v3/feedback") =>
-      SELF.fetch(ORIGIN + path, { ...init, headers: { "CF-Connecting-IP": freshV6(), ...init.headers } });
+      SELF.fetch(ORIGIN + path, { ...init, headers: { "CF-Connecting-IP": freshV6(), "Content-Type": "application/json", ...init.headers } });
     const notJson = await send({ method: "POST", body: "{" });
     expect([notJson.status, ((await notJson.json()) as any).error.code]).toEqual([400, "bad_request"]);
     const huge = await send({ method: "POST", body: JSON.stringify({ ...good(), message: "x".repeat(MAX_FEEDBACK_BYTES) }) });
@@ -89,7 +90,12 @@ describe("POST /v3/feedback", () => {
     expect([get.status, ((await get.json()) as any).error.code]).toEqual([405, "method_not_allowed"]);
     const query = await send({ method: "POST", body: JSON.stringify(good()) }, "/v3/feedback?x=1");
     expect([query.status, ((await query.json()) as any).error.code]).toEqual([400, "bad_request"]);
-    expect(await rows()).toEqual([]);
+    for (const type of ["text/plain", "application/x-www-form-urlencoded", ""]) {
+      const simple = await send({ method: "POST", body: JSON.stringify(good()), headers: { "Content-Type": type } });
+      expect([type, simple.status, ((await simple.json()) as any).error.code]).toEqual([type, 400, "bad_request"]);
+    }
+    expect((await send({ method: "POST", body: JSON.stringify(good()), headers: { "Content-Type": "application/json; charset=utf-8" } })).status).toBe(204);
+    expect(await rows()).toHaveLength(1);
   });
 });
 
@@ -104,38 +110,41 @@ describe("the rate limits", () => {
     expect(await rows()).toHaveLength(2);
   });
 
-  it("refuses an address past its hourly budget until the hour ends, and stores nothing", async () => {
+  const spend = async (ip: string, budget: (typeof BUDGETS)[number], day: string) => {
+    const [client, wide] = await env.ADDRESS_KEY.getByName("today").scramble([clientKey(ip), wideClientKey(ip)]);
+    const sender = budget.sender({ client: client!, wide: wide! });
+    await env.FEEDBACK.prepare("INSERT INTO feedback_counts (day, budget, sender, n) VALUES (?, ?, ?, ?)").bind(day, budget.name, sender, budget.limit).run();
+  };
+
+  it.each(BUDGETS.map((b) => [b.name, b] as const))("refuses a sender past %s until the UTC day ends, and stores nothing", async (_name, budget) => {
     const ip = freshV6();
-    const [client] = await env.ADDRESS_KEY.getByName("today").scramble([clientKey(ip)]);
-    const hourly = BUDGETS.find((b) => b.name === "client-hour")!;
-    await env.FEEDBACK.prepare("INSERT INTO feedback_counts (day, budget, sender, n) VALUES (?, ?, ?, ?)")
-      .bind(utcDay(Date.now()), `client-hour:${new Date().getUTCHours()}`, client, hourly.limit)
-      .run();
+    await spend(ip, budget, utcDay(Date.now()));
     const res = await post(good(), ip);
     expect([res.status, res.json.error.code]).toEqual([429, "rate_limited"]);
-    expect(Number(res.headers.get("Retry-After"))).toBeGreaterThan(0);
-    expect(Number(res.headers.get("Retry-After"))).toBeLessThanOrEqual(3_600);
+    const wait = Number(res.headers.get("Retry-After"));
+    expect(Math.abs(Date.now() + wait * 1000 - (Math.floor(Date.now() / DAY) + 1) * DAY)).toBeLessThan(5_000);
     expect(await rows()).toEqual([]);
-    expect((await post(good())).status).toBe(204);
   });
 
-  it("refuses everyone once the Relay's daily budget is spent", async () => {
-    const daily = BUDGETS.find((b) => b.name === "relay-day")!;
-    await env.FEEDBACK.prepare("INSERT INTO feedback_counts (day, budget, sender, n) VALUES (?, 'relay-day', 'relay', ?)")
-      .bind(utcDay(Date.now()), daily.limit)
-      .run();
-    const res = await post(good());
-    expect([res.status, res.json.error.code]).toEqual([429, "rate_limited"]);
-    expect(Number(res.headers.get("Retry-After"))).toBeLessThanOrEqual(86_400);
-    expect(await rows()).toEqual([]);
+  it("starts each budget again on a new UTC day", async () => {
+    const ip = freshV6();
+    for (const budget of BUDGETS) await spend(ip, budget, utcDay(Date.now() - DAY));
+    expect((await post(good(), ip)).status).toBe(204);
+  });
+
+  it("counts the Relay's daily budget running out, never who ran it out", async () => {
+    await spend(freshV6(), BUDGETS.find((b) => b.name === "relay-day")!, utcDay(Date.now()));
+    const spy = vi.spyOn(env.ANALYTICS!, "writeDataPoint");
+    await post(good());
+    expect(spy.mock.calls.map(([p]) => p)).toContainEqual({ blobs: ["feedback_relay_full"], doubles: [1], indexes: ["feedback_relay_full"] });
   });
 
   it("counts each stored message once against every budget", async () => {
     const ip = freshV6();
     await post(good(), ip);
     await post(good(), ip);
-    const n = Object.fromEntries((await counts()).map((c) => [String(c.budget).split(":")[0], c.n]));
-    expect(n).toEqual({ "client-hour": 2, "client-day": 2, "wide-day": 2, "relay-day": 2 });
+    const n = Object.fromEntries((await counts()).map((c) => [c.budget, c.n]));
+    expect(n).toEqual({ "client-day": 2, "wide-day": 2, "relay-day": 2 });
   });
 });
 

@@ -6,6 +6,7 @@
 
 import { clientKeys } from "./address-key";
 import { respond } from "./game";
+import { recordEvent } from "./analytics";
 import { body, limited } from "./http";
 import { utcDay } from "./log";
 import { DAY_MS, bad, fail } from "./protocol";
@@ -19,6 +20,7 @@ export const KEPT_DAYS = 90;
 const VERSION = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,23}$/;
 const FEATURE = /^(?=.{1,32}$)[a-z0-9]+(-[a-z0-9]+)*$/;
 const FIELDS: ReadonlySet<string> = new Set(["message", "version", "features"]);
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 export interface Feedback {
   message: string;
@@ -32,7 +34,7 @@ export function parseFeedback(raw: unknown): Feedback {
   const unknown = Object.keys(o).filter((k) => !FIELDS.has(k));
   if (unknown.length) bad(`Unknown field "${unknown[0]}"; send only "message", "version" and "features"`);
   const { message, version, features } = o;
-  if (typeof message !== "string" || !message.trim() || message.length > MAX_MESSAGE) {
+  if (typeof message !== "string" || !message.trim() || message.length > MAX_MESSAGE || LONE_SURROGATE.test(message)) {
     bad(`"message" is text of 1 to ${MAX_MESSAGE} characters, not only spaces`);
   }
   if (typeof version !== "string" || !VERSION.test(version)) bad('"version" is the app\'s version, such as "0.7.7"');
@@ -45,54 +47,48 @@ export function parseFeedback(raw: unknown): Feedback {
   return { message: message as string, version: version as string, features: names as string[] };
 }
 
-type Window = "hour" | "day";
-
 interface Budget {
   name: string;
-  window: Window;
   sender: (keys: { client: string; wide: string }) => string;
   limit: number;
 }
 
 /**
- * What one sender may send, past the per-minute limiters: an address (L1) a few an hour and a few a
- * day, its IPv6 /48 (L5) more, and the whole Relay at most `relay-day` a day, which bounds what a
- * flood can store: 200 a day for 90 days at 16 KiB is under 300 MB.
+ * What one sender may store in a UTC day, past the per-minute limiters: an address (L1) a few, its
+ * IPv6 /48 (L5) more, and the whole Relay at most `relay-day`, which bounds what a flood can store
+ * (a row is at most about 6 KB: 500 a day for 90 days is under 300 MB). Day budgets only: an hourly
+ * one would store the hour a message arrived in its row's name.
  */
 export const BUDGETS: readonly Budget[] = [
-  { name: "client-hour", window: "hour", sender: (k) => k.client, limit: 3 },
-  { name: "client-day", window: "day", sender: (k) => k.client, limit: 10 },
-  { name: "wide-day", window: "day", sender: (k) => k.wide, limit: 30 },
-  { name: "relay-day", window: "day", sender: () => "relay", limit: 200 },
+  { name: "client-day", sender: (k) => k.client, limit: 6 },
+  { name: "wide-day", sender: (k) => k.wide, limit: 30 },
+  { name: "relay-day", sender: () => "relay", limit: 500 },
 ];
-
-/** A budget's row name: an hourly budget's carries the UTC hour, so each hour starts at zero. */
-const rowName = (b: Budget, now: number) => (b.window === "hour" ? `${b.name}:${new Date(now).getUTCHours()}` : b.name);
-
-/** Seconds until [window] ends, for Retry-After. */
-function secondsLeft(window: Window, now: number): number {
-  const length = window === "hour" ? DAY_MS / 24 : DAY_MS;
-  return Math.ceil((length - (now % length)) / 1000);
-}
 
 /** POST /v3/feedback: 204 once stored. Counted before the body is read, like every limited route. */
 export async function postFeedback(request: Request, env: Env, now: number = Date.now()): Promise<Response> {
   const keys = await clientKeys(request, env);
   const refused = await limited(keys, env.FEEDBACK_LIMITER, env.FEEDBACK_WIDE_LIMITER, "feedback messages");
   if (refused) return refused;
+  // A browser sends a cross-origin POST of another type without asking first; this one it must ask
+  // about, and the Relay never says yes, so no web page can spend these budgets for its visitors.
+  if (request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
+    bad("Send the body as Content-Type: application/json");
+  }
   const feedback = parseFeedback(await body(request, MAX_FEEDBACK_BYTES));
   const day = utcDay(now);
-  const rows = BUDGETS.map((b) => ({ budget: b, name: rowName(b, now), sender: b.sender(keys) }));
+  const rows = BUDGETS.map((b) => ({ budget: b, name: b.name, sender: b.sender(keys) }));
   const counts = await env.FEEDBACK.batch<{ n: number }>(
     rows.map((r) => env.FEEDBACK.prepare("SELECT n FROM feedback_counts WHERE day = ? AND budget = ? AND sender = ?").bind(day, r.name, r.sender)),
   );
   const spent = rows.filter((r, i) => (counts[i]?.results[0]?.n ?? 0) >= r.budget.limit);
   if (spent.length) {
-    const wait = Math.max(...spent.map((r) => secondsLeft(r.budget.window, now)));
-    return respond(fail("rate_limited", "Too much feedback for now; try again later"), { "Retry-After": String(wait) });
+    if (spent.some((r) => r.name === "relay-day")) recordEvent(env, "feedback_relay_full");
+    const wait = Math.ceil((DAY_MS - (now % DAY_MS)) / 1000);
+    return respond(fail("rate_limited", "Too much feedback for now; try again tomorrow"), { "Retry-After": String(wait) });
   }
-  // One transaction: the message and its counts are stored together or not at all. Two requests
-  // checked at once can both pass, which overshoots a budget by one at most per racing request.
+  // One transaction: the message and its counts are stored together or not at all. Requests checked
+  // at once can all pass, so a budget can be overshot by as many as were in flight together.
   await env.FEEDBACK.batch([
     env.FEEDBACK.prepare("INSERT INTO feedback (id, day, version, features, message) VALUES (?, ?, ?, ?, ?)").bind(
       crypto.randomUUID(),
