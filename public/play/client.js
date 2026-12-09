@@ -25,6 +25,8 @@ export const ROUTES = {
   cancel: { method: "POST", path: "/v3/invites/cancel" },
   sync: { method: "POST", path: "/v3/sync" },
   append: { method: "POST", path: "/v3/events" },
+  liveTicket: { method: "POST", path: "/v3/live/ticket" },
+  live: { method: "GET", path: "/v3/live" },
 };
 /**
  * The page's routes, all in the fragment, which a browser never sends ("The page's own URLs"): a Game
@@ -574,6 +576,23 @@ export class Client {
   async answerRematch(gameId, kind) {
     if (!this.views.get(gameId)?.log) await this.refresh(gameId);
     return this.send(gameId, kind);
+  }
+
+  // ---- The live socket (live.js) ------------------------------------------------------------------
+
+  /** A one-use ticket for the live socket of [gameId]: { ticket }, or { refused }. */
+  async liveTicket(gameId) {
+    const g = this.game(gameId);
+    if (!g) return { refused: "not_allowed" };
+    const res = await this.api("liveTicket", { body: { gameId }, secret: g.secret });
+    if (res.offline) return { refused: "offline" };
+    if (res.status !== 200 || typeof res.json?.ticket !== "string") return { refused: res.json?.error?.code ?? "error" };
+    return { ticket: res.json.ticket };
+  }
+
+  /** The live socket's URL: the Relay's origin, ws: or wss:. */
+  liveUrl() {
+    return (this.base || globalThis.location.origin).replace(/^http/, "ws") + ROUTES.live.path;
   }
 
   // ---- The Log code -----------------------------------------------------------------------------

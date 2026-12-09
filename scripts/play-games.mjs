@@ -20,16 +20,18 @@
 // and this script plays the other with raw v2 requests, as a phone on Chess 0.7.0 would; the web
 // client checks every entry the script sends with its rules. The Games add a rematch offered by the
 // web client and accepted by the script, a declined draw offer, a Game the web client resigns, a
-// rematch offered by the script and accepted by the web client, and an entry of the web client's that
-// the referee refuses (422), which it must roll back.
+// rematch offered by the script and accepted by the web client, an entry of the web client's that
+// the referee refuses (422), which it must roll back, and its live socket (Node 22's WebSocket), which
+// must open with a ticket and push the script's Move.
 //
 // It refuses the production Relay, whose Public Log is permanent and holds only real players' Games
 // (PV58): chessfax.com, any <name>.chessfax.com but staging's, and chess-relay.yarosz.com.
 
 import { randomBytes } from "node:crypto";
 import { Board } from "./board.mjs";
-import { stagingFetch } from "./staging-access.mjs";
+import { accessHeaders, stagingFetch } from "./staging-access.mjs";
 import { Client } from "../public/play/client.js";
+import { LiveSocket } from "../public/play/live.js";
 
 // Staging, the default target of every test (PV58): the chessfax-staging Worker's custom domain.
 const STAGING = "https://staging.chessfax.com";
@@ -335,6 +337,34 @@ async function playWeb() {
     view = await moves(game, "white", ["e2e4", "e7e5"]);
     check(view.log.ply === 2 && !view.halt, `the Game did not go on: ${JSON.stringify(view.halt)}`);
     report("An entry the referee refuses is rolled back, and the Game goes on", game, view);
+    expectStatus(await scriptAppend(game.gameId, game.secret, "resign"), [201], "resign");
+  }
+  // 7. The live socket: a ticket opens it, the script's Move is pushed on it, and the web client reads it.
+  {
+    const game = await webCreates("white");
+    await moves(game, "white", ["e2e4"]);
+    const messages = [];
+    class TracedSocket extends WebSocket {
+      constructor(url, protocols) {
+        const headers = accessHeaders(url.replace(/^ws/, "http"));
+        super(url, Object.keys(headers).length ? { protocols, headers } : protocols);
+        sent.add("GET /v3/live");
+        this.addEventListener("message", (event) => messages.push(JSON.parse(event.data)));
+      }
+    }
+    const live = new LiveSocket({ client, gameId: game.gameId, WebSocket: TracedSocket }).start();
+    const until = async (what, done) => {
+      for (let i = 0; i < 100 && !done(); i++) await sleep(100);
+      check(done(), what);
+    };
+    await until(`the live socket did not open: ${live.state}`, () => live.state === "open");
+    expectStatus(await scriptAppend(game.gameId, game.secret, "move", { uci: "e7e5" }), [201], "move e7e5");
+    await until("no entry was pushed", () => messages.some((m) => m.type === "entry" && m.entry.uci === "e7e5"));
+    await until("the pushed Move was not read", () => client.view(game.gameId).log?.ply === 2);
+    const view = client.view(game.gameId);
+    live.stop();
+    console.log(`  live socket: opened with a ticket; messages ${[...new Set(messages.map((m) => m.type))].join(", ")}; the pushed e7e5 read, ply ${view.log.ply}`);
+    report("The live socket opens and pushes the other side's Move", game, view);
     expectStatus(await scriptAppend(game.gameId, game.secret, "resign"), [201], "resign");
   }
   console.log(`web client: ${results.length} Games passed, sending only ${[...sent].sort().join(", ")}`);

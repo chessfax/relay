@@ -10,6 +10,7 @@
 // - the Client against a fake Relay that speaks v3: every request is one of requests-v3.json's with
 //   no query string and the right `v`, and what a real Relay rarely does on cue: no answer, a
 //   seq_conflict, time_up, a close by time and the timeResult it needs, a referee's 422, the cap;
+// - the live socket's ticket, subprotocols and close rules, with a fake WebSocket;
 // - the page's own URLs against requests-v3.json's `page`;
 // - that the page stays hidden: noindex in the page and in _headers, no link from the Log page, no
 //   robots.txt, nothing loaded from another host;
@@ -33,6 +34,7 @@ const { positionKey, startPosition } = await import(join(PUBLIC, "chess.js"));
 const { digest, endAfter, endResult, playUci } = await import(join(PUBLIC, "play", "rules.js"));
 const { readFen } = await import(join(PROTOCOL, "rules", "check-games.mjs"));
 const { GameLog } = await import(join(PUBLIC, "play", "game-log.js"));
+const { LiveSocket } = await import(join(PUBLIC, "play", "live.js"));
 const { Client, MAX_GAMES, freshSecret, sha256hex, gameHash, inviteHash, route } = await import(join(PUBLIC, "play", "client.js"));
 const { parseWordList, logCode } = await import(join(PUBLIC, "logcode.js"));
 
@@ -239,6 +241,8 @@ function fakeRelay() {
   const relay = {
     down: false,
     refuse: null,
+    ticketsDown: false,
+    tickets: 0,
     games,
     requests: [],
     now: 1_790_000_000_000,
@@ -311,6 +315,12 @@ function fakeRelay() {
       if (!g) return error(404, "game_not_found");
       const seat = seatOf(g, secret);
       if (!seat) return error(401, "bad_seat_secret");
+      if (path === "/v3/live/ticket") {
+        if (relay.ticketsDown) return error(503, "unavailable");
+        if (g.status === "waiting") return error(409, "game_not_started");
+        relay.tickets++;
+        return answer(200, { ticket: `t${relay.tickets}`, expiresAt: relay.now + 60_000 });
+      }
       if (path === "/v3/invites/cancel") {
         if (g.joiner) return error(409, "invite_redeemed");
         games.delete(g.gameId);
@@ -559,10 +569,160 @@ await check("Client: a rematch keeps the Game's pin (gameV) and the other Seat j
   assert.equal((await black.move(taken.game.gameId, "e2e4")).log.ply, 1);
 });
 
+// ---- The live socket ----------------------------------------------------------------------------------
+
+/** WebSocket and timers the test drives by hand: a socket opens, gets a message or closes when told. */
+function fakeLive() {
+  const sockets = [];
+  const timeouts = [];
+  const intervals = [];
+  class FakeSocket {
+    constructor(url, protocols) {
+      Object.assign(this, { url, protocols, sent: [], closed: null });
+      sockets.push(this);
+    }
+    send(text) {
+      this.sent.push(text);
+    }
+    close(code) {
+      this.closed = code;
+    }
+  }
+  const timers = {
+    setTimeout: (f, ms) => timeouts.push({ f, ms }),
+    clearTimeout: () => {},
+    setInterval: (f, ms) => intervals.push({ f, ms }),
+    clearInterval: () => {},
+  };
+  return { FakeSocket, timers, sockets, timeouts, intervals };
+}
+
+const settle = async () => {
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+};
+
+async function liveGame() {
+  const players = await twoPlayers();
+  const fake = fakeLive();
+  let changes = 0;
+  const live = new LiveSocket({ client: players.white, gameId: players.id, WebSocket: fake.FakeSocket, timers: fake.timers, onChange: () => changes++ });
+  live.start();
+  await settle();
+  const paths = () => players.relay.requests.map((r) => r.path);
+  return { ...players, ...fake, live, paths, changes: () => changes };
+}
+
+await check("live: a ticket, then the socket offering chessfax.v3 and the ticket; a read on open and after each pushed entry", async () => {
+  const { relay, white, black, id, live, sockets, intervals, paths, changes } = await liveGame();
+  assert.equal(sockets.length, 1);
+  assert.equal(sockets[0].url, "wss://chessfax.test/v3/live");
+  assert.deepEqual(sockets[0].protocols, ["chessfax.v3", "ticket.t1"]);
+  assert.deepEqual(relay.requests.at(-1).body, { v: "3.0", gameId: id });
+  const before = paths().length;
+  sockets[0].onopen();
+  await settle();
+  assert.equal(live.state, "open");
+  assert.deepEqual(paths().slice(before), ["/v3/sync"], "a read on open");
+  assert.equal(intervals[0].ms, 5000);
+  intervals[0].f();
+  assert.deepEqual(JSON.parse(sockets[0].sent[0]), { type: "ping" });
+  await white.move(id, "e2e4");
+  await black.refresh(id);
+  assert.equal((await black.move(id, "e7e5")).pending.length, 0);
+  const pushed = relay.games.get(id).entries.at(-1);
+  sockets[0].onmessage({ data: JSON.stringify({ type: "entry", entry: pushed }) });
+  await settle();
+  assert.equal(white.view(id).log.ply, 2, "the pushed entry is read through /v3/sync");
+  const seen = changes();
+  sockets[0].onmessage({ data: JSON.stringify({ type: "presence", live: true, opponent: "here", serverTime: 1 }) });
+  assert.equal(live.live, true);
+  assert.equal(changes(), seen + 1);
+  live.stop();
+  assert.equal(sockets[0].closed, 1000);
+  sockets[0].onclose({ code: 1000 });
+  await settle();
+  assert.equal(sockets.length, 1, "no reconnect after stop");
+});
+
+await check("live: 4001 (the Seat's socket taken) does not reconnect until the player acts", async () => {
+  const { live, sockets, timeouts, paths } = await liveGame();
+  sockets[0].onopen();
+  await settle();
+  const before = paths().length;
+  sockets[0].onclose({ code: 4001 });
+  await settle();
+  assert.equal(live.state, "taken");
+  assert.deepEqual(paths().slice(before), [], "no read, no ticket");
+  assert.equal(sockets.length, 1);
+  assert.equal(timeouts.length, 0);
+});
+
+await check("live: a failed open gets one new ticket at once, then a read and tries after 5, 10, 20... up to 60 s; an open resets it", async () => {
+  const { relay, live, sockets, timeouts, paths } = await liveGame();
+  sockets[0].onclose({ code: 1006 });
+  await settle();
+  assert.equal(sockets.length, 2, "one new ticket at once");
+  assert.deepEqual(sockets[1].protocols, ["chessfax.v3", "ticket.t2"]);
+  const waits = [];
+  relay.ticketsDown = true;
+  let before = paths().length;
+  sockets[1].onclose({ code: 1006 });
+  await settle();
+  assert.deepEqual(paths().slice(before), ["/v3/sync"], "a read before waiting");
+  assert.equal(live.state, "waiting");
+  for (let i = 0; i < 6; i++) {
+    const next = timeouts.at(-1);
+    waits.push(next.ms);
+    next.f();
+    await settle();
+  }
+  assert.deepEqual(waits, [5000, 10000, 20000, 40000, 60000, 60000]);
+  relay.ticketsDown = false;
+  timeouts.at(-1).f();
+  await settle();
+  const socket = sockets.at(-1);
+  socket.onopen();
+  await settle();
+  assert.equal(live.state, "open");
+  socket.onclose({ code: 1006 });
+  await settle();
+  before = timeouts.length;
+  sockets.at(-1).onclose({ code: 1006 });
+  await settle();
+  sockets.at(-1).onclose({ code: 1006 });
+  await settle();
+  assert.equal(timeouts.at(-1).ms, 5000, "the wait starts again at 5 s");
+  assert.equal(timeouts.length, before + 1);
+});
+
+await check("live: any other close reads the Game, then asks for a new ticket", async () => {
+  const { live, sockets, paths } = await liveGame();
+  sockets[0].onopen();
+  await settle();
+  const before = paths().length;
+  sockets[0].onclose({ code: 1011 });
+  await settle();
+  assert.deepEqual(paths().slice(before), ["/v3/sync", "/v3/live/ticket"]);
+  assert.equal(sockets.length, 2);
+  assert.equal(live.state, "connecting");
+});
+
+await check("live: a Game the Relay no longer has (4004) is read, stops as gone, and gets no new socket", async () => {
+  const { relay, white, id, live, sockets } = await liveGame();
+  sockets[0].onopen();
+  await settle();
+  relay.games.delete(id);
+  sockets[0].onclose({ code: 4004 });
+  await settle();
+  assert.equal(white.game(id).halt.reason, "gone");
+  assert.equal(live.state, "stopped");
+  assert.equal(sockets.length, 1);
+});
+
 await check("Client: every request sent was a /v3/ request of requests-v3.json, each route at least once", () => {
   const kinds = new Set(SENT);
   for (const sent of kinds) assert.match(sent, /^POST \/v3\//, sent);
-  for (const r of ["games", "invites/redeem", "games/join", "invites/cancel", "sync", "events"]) assert.ok(kinds.has(`POST /v3/${r}`), `POST /v3/${r} was tested`);
+  for (const r of ["games", "invites/redeem", "games/join", "invites/cancel", "sync", "events", "live/ticket"]) assert.ok(kinds.has(`POST /v3/${r}`), `POST /v3/${r} was tested`);
 });
 
 // ---- The page's own URLs ---------------------------------------------------------------------------

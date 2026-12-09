@@ -1,16 +1,19 @@
 // The web client's page (decision log PV60): Share or enter a code, then play the Game on a board.
 // Everything about the protocol is in client.js and every rule in ../chess.js and rules.js; this file
-// draws and listens. The page reads the Relay every 10 seconds while it is visible and every 2 minutes
-// while hidden, and never in the background.
+// draws and listens. The Game on screen has a live socket while the page is visible (live.js), and the
+// page also reads the Relay every 10 seconds while it is visible (every minute while the socket is
+// open) and every 2 minutes while hidden, and never in the background.
 
 import { Client, DAYS, gameHash, inviteHash, route } from "./client.js";
 import { legalMoves, inCheck, playMove } from "../chess.js";
+import { LiveSocket } from "./live.js";
 import { uciOf } from "./rules.js";
 import { boardSvg } from "../board.js";
 import { WORDLIST_FILE, WORDLIST_SHA256, parseWordList, logCode } from "../logcode.js";
 
 const VISIBLE_MS = 10_000;
 const HIDDEN_MS = 120_000;
+const LIVE_MS = 60_000;
 const $ = (id) => document.getElementById(id);
 
 // The API refuses plain HTTP (426) and Web Crypto needs a secure context, so a plain-HTTP visit
@@ -26,6 +29,7 @@ let promoFor = null; // { from, to } waiting for a promotion piece
 let resignArmed = false;
 let busy = false;
 let words = null;
+let live = null; // the LiveSocket of the Game on screen
 
 // ---- Words --------------------------------------------------------------------------------------
 
@@ -78,7 +82,8 @@ function line(view) {
   if (!view.log) return view.offline ? "ChessFax can't be reached." : "Reading the Game.";
   if (view.log.closed) return resultLine(view);
   if (view.pending.length) return view.offline ? "Saved · sends when online" : "Sending";
-  return view.yourMove ? "Your move" : "Their move";
+  const turn = view.yourMove ? "Your move" : "Their move";
+  return live?.live && live.gameId === g.gameId ? `Live · ${turn}` : turn;
 }
 
 // ---- Home ---------------------------------------------------------------------------------------
@@ -432,6 +437,21 @@ function render() {
   current = id && client.game(id) ? id : null;
   if (current) renderGame();
   else renderHome();
+  keepLive();
+}
+
+/**
+ * One live socket, for the started Game on screen while the page is visible. A socket another took
+ * (4001) stays down until the player opens the Game again or comes back to the page.
+ */
+function keepLive() {
+  const g = current && client.game(current);
+  const wanted = Boolean(g && g.status !== "waiting" && !g.halt && !document.hidden);
+  if (live && (!wanted || live.gameId !== current || live.state === "stopped")) {
+    live.stop();
+    live = null;
+  }
+  if (wanted && !live) live = new LiveSocket({ client, gameId: current, onChange: () => !busy && render() }).start();
 }
 
 let timer = null;
@@ -448,7 +468,7 @@ async function tick() {
       if (!busy) render();
     }
   }
-  timer = setTimeout(tick, document.hidden ? HIDDEN_MS : VISIBLE_MS);
+  timer = setTimeout(tick, document.hidden ? HIDDEN_MS : live?.state === "open" ? LIVE_MS : VISIBLE_MS);
 }
 
 window.addEventListener("hashchange", () => {
@@ -457,6 +477,7 @@ window.addEventListener("hashchange", () => {
   tick();
 });
 document.addEventListener("visibilitychange", () => {
+  keepLive();
   if (!document.hidden) tick();
 });
 // Another tab of this browser changed the saved Games.
