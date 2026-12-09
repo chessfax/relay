@@ -259,6 +259,34 @@ ORDER BY count DESC
 `index1 = 'refusal'` keeps only the refusals inside a sync answer or a live socket; `index1 !=
 'refusal'` keeps only refused requests.
 
+### Installs per version
+
+`scripts/installs.mjs` prints requests per client version per day from the dataset, one line per
+UTC day and one column per client word, newest version first:
+
+```sh
+CLOUDFLARE_ACCOUNT_ID=<account> CLOUDFLARE_ANALYTICS_TOKEN=<token> \
+  node scripts/installs.mjs [--env production|staging] [--days N]
+```
+
+`--env` picks `chessfax` (the default) or `chessfax_staging`; `--days` is 7 by default and at most
+90, the dataset's retention. `CLOUDFLARE_ANALYTICS_TOKEN` is a token with **Account | Account
+Analytics | Read** on this account and nothing else; keep it in a password manager and pass it in
+the environment, never on the command line. `--answer <file>` prints a saved SQL API answer instead
+of calling the API, and `--self-test` checks the query and the table against a recorded answer.
+
+It counts request points only (`index1 != 'refusal'`, `blob5` set), so each request is counted
+once. What it cannot tell:
+
+- **Phones.** No point carries anything that tells one phone from another, by design (PV64). One
+  phone that syncs often and many that sync rarely give the same count, so the table shows which
+  versions are in use and roughly how busy, not how many phones run each one.
+- **Exact counts.** Analytics Engine samples at high volume; each point is weighted by its
+  `_sample_interval`, so the numbers are estimates.
+- **Which client `other` is.** Browsers, scripts and any client without `Chess/<x.y.z>` or `okhttp/`
+  in its User-Agent all count as `other`. `chess-unversioned` is the Tool at 0.7.6 and earlier.
+- **Days before PV64.** Request points from before PV64 have no client word and are left out.
+
 ## Staging
 
 `wrangler deploy --env staging` deploys a second Worker, `chessfax-staging`, with its own Durable

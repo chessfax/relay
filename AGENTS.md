@@ -31,7 +31,8 @@ serves.
   list), `play-games.mjs`,
   `relay-v3-check.mjs` (checks a v3 Relay on staging), `board.mjs`, `dev-config.mjs`, `protocol-check.sh`, `public-files-check.sh`,
   `bundle.mjs` (builds the bundle and prints its SHA-256), `deploy.mjs` (`npm run deploy`, the only
-  way to deploy), `running-check.mjs` (the daily check of what runs; the `running-check` workflow; its self-test
+  way to deploy), `installs.mjs` (requests per client version per day from Analytics Engine),
+  `running-check.mjs` (the daily check of what runs; the `running-check` workflow; its self-test
   replays the recorded API answers in `running-check-fixture.json`).
 
 ## Checks
@@ -40,7 +41,7 @@ serves.
 `scripts/public-files-check.sh`, `node scripts/verify-log.mjs --self-test`, `node scripts/staging-access.mjs --self-test`, `node scripts/relay-page-test.mjs`,
 `node scripts/relay-page-test.mjs --samples --check`, `node scripts/openings.mjs --check`, `python3 scripts/relay-favicon.py --check`,
 `node scripts/bundle.mjs --self-test`, `node scripts/deploy.mjs --self-test`,
-`node scripts/running-check.mjs --self-test`.
+`node scripts/running-check.mjs --self-test`, `node scripts/installs.mjs --self-test`.
 The `relay` workflow runs all of them on every pull request. Node 22 (`.node-version`).
 
 ## How changes land
