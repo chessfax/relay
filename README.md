@@ -385,7 +385,7 @@ migration. Do it by "Renaming the Worker" below, not by the plain commands, and 
   - `CLOUDFLARE_API_TOKEN` (a token from the "Edit Cloudflare Workers" template, scoped to that one
     account) plus `CLOUDFLARE_ACCOUNT_ID`.
 - The four note secrets of protocol v3.4, set on each Worker before the first deploy that serves
-  3.4 ("The note secrets" below). Every other secret the Relay uses is made per Game or held only in
+  3.4 ("The note secrets" below). `npm run deploy` checks for them and refuses without them. Every other secret the Relay uses is made per Game or held only in
   memory: seat secrets are generated per Game and stored only as SHA-256 digests. `RELAY_COMMIT` is
   a plain variable passed with `--var` at deploy time; `/health` answers `"unknown"` without it.
 - The rate limiters' `namespace_id`s (`"1001"` to `"1012"`, and `"2001"` to `"2012"` for staging):
@@ -413,7 +413,11 @@ curl https://chess-relay.yarosz.com/health   # the same commit
 
 `npm run deploy` (scripts/deploy.mjs) refuses to deploy unless the installed wrangler, and the
 esbuild it uses, are the versions in `package-lock.json`, the working tree has no changes, and the
-commit is pushed: on `origin/main` for production, on any branch of `origin` for staging. It sets
+commit is pushed: on `origin/main` for production, on any branch of `origin` for staging. It also
+refuses, for every target and in a `--dry-run` too, unless `wrangler secret list` for that Worker
+names all four note secrets ("The note secrets" below; the owner mints them with
+`mint-note-secrets.sh`): the owner's rule is that ratings deploy nowhere before their secrets are
+installed. The list prints names only. A list that fails or can't be read refuses as well. It sets
 `RELAY_COMMIT` to the commit. Run any other wrangler command as `npm exec --no -- wrangler ...`,
 never as `npx wrangler` (which downloads the newest wrangler when `node_modules` is missing) or as a
 `wrangler` found on PATH (see "The same bytes everywhere" below).
@@ -709,8 +713,10 @@ It narrows the ways production is deployed; it does not close the others. A hand
 documentation says the default build variables, `WORKERS_CI_COMMIT_SHA` among them, "can be
 overridden" in the Worker's settings
 (https://developers.cloudflare.com/workers/ci-cd/builds/configuration/). `npm run deploy:workers-builds` refuses to deploy unless the
-checkout is the commit `WORKERS_CI_COMMIT_SHA` names and that commit is on `origin/main`, and it sets
-`RELAY_COMMIT` from the checkout. The daily check (step 12) is what shows a deploy made another way.
+checkout is the commit `WORKERS_CI_COMMIT_SHA` names and that commit is on `origin/main`, and the
+Worker has the four note secrets, and it sets `RELAY_COMMIT` from the checkout. Workers Builds'
+deploy command must be `npm run deploy:workers-builds` (scripts/deploy.mjs in its `workers-builds`
+mode), never a raw `wrangler deploy`: only deploy.mjs checks the note secrets and the commit. The daily check (step 12) is what shows a deploy made another way.
 
 Connecting it changes how production is deployed: from then on, every push to `main` that touches a
 watched path deploys production at once, with its Durable Object migrations. Production serves
@@ -734,7 +740,8 @@ watch paths below.
 4. Choose GitHub. Install Cloudflare's GitHub app on the organisation `chessfax`, for the repository
    `relay` only. Select `chessfax/relay`, production branch `main`.
 5. Build command: leave empty. Root directory: `/`.
-6. Deploy command: `npm run deploy:workers-builds`.
+6. Deploy command: `npm run deploy:workers-builds`, never `wrangler deploy` or `npx wrangler deploy`
+   (Cloudflare's default), which skip the note-secret and commit checks.
 7. Build watch paths: include `src/*`, `public/*`, `protocol/*`, `wrangler.jsonc`, `package.json`,
    `package-lock.json`, `.node-version`. A push that changes only documents or workflows then does
    not redeploy (and does not replace the AddressKey's key). Cloudflare builds anyway when a push
