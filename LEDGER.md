@@ -12,9 +12,8 @@
 
 ## The rating note, protocol 3.4, 2026-12-09 (decision log PV74)
 
-Draft PR, not deployed. `protocol/` is chessfax/protocol v3.4.0-rc.1 (7af753b, the head of
-chessfax/protocol#14; the tag is the coordinator's, so `scripts/protocol-check.sh` fails until it
-exists). A Find an opponent Ticket may be opened with `"note"` (a note or `"new"`); the store of notes
+Draft PR, not deployed. `protocol/` is chessfax/protocol v3.4.0-rc.2 (c0f4cf4, tagged;
+`scripts/protocol-check.sh` passes). A Find an opponent Ticket may be opened with `"note"` (a note or `"new"`); the store of notes
 (`src/notes/store.ts`, the Durable Object `NoteStore`, migration v5) holds it, the Matchmaker opens
 the Ticket with its token, and the store records the use; `POST /v3/note/settle`, `POST
 /v3/note/renew` and `GET /v3/note/keys` are new; `/health` says 3.4. The Matchmaker keeps a noted
@@ -26,7 +25,7 @@ vectors' days injected), `test/v3/notes.test.ts` plays rated Games end to end. `
 scripts/note-play.mjs` plays one against `npm run dev`.
 Before production: the four note secrets on each Worker (README.md "The note secrets"), the
 privacy statement's text on ratings (chessfax/relay#33: what a note reveals, the 30-day settle window
-and the 211 days results are kept), the tag v3.4.0-rc.1, and a staging run with the sample client.
+and the 211 days results are kept), a final v3.4 tag, and a staging run with the sample client.
 
 ## The Public Log page: time by scroll, Captured Pieces, names, 2026-12-08
 
