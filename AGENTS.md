@@ -27,12 +27,15 @@ serves.
   reimplemented here. `test/`: tests in workerd (`npm test`).
 - `public/`: the public page at `/`, served as static assets. `public/chess.js` is a copy of
   `protocol/rules/chess.js` for the page; `scripts/protocol-check.sh` fails when they differ.
+  `public/play/`: the web client at `/play`, hidden (PV60), on protocol v3; its rules beyond
+  `chess.js` are in `public/play/rules.js`. `src/` never imports `public/`'s code.
 - `protocol/`: a copy of chessfax/protocol at the tag in `PROTOCOL_VERSION`. Never edit it here:
   change chessfax/protocol, tag it, and copy the tag in. `scripts/protocol-check.sh` guards it.
 - `scripts/`: `verify-log.mjs` (verifies the Public Log; the daily `log-witness` workflow runs it),
   `relay-smoke.mjs` (checks a deployed Relay), `read-feedback.mjs` (the owner's reader of Beta feedback, docs/feedback.md), `staging-access.mjs` (staging's Access headers), `relay-page-test.mjs` (the page's tests),
   `relay-favicon.py`, `openings.mjs` (builds `public/openings.json` from the pinned Lichess opening
-  list), `play-games.mjs`, `note-play.mjs` (one rated Game against `npm run dev`),
+  list), `play-games.mjs` (`--web`: the web client plays one Seat), `relay-play-test.mjs` (the web
+  client's tests), `note-play.mjs` (one rated Game against `npm run dev`),
   `relay-v3-check.mjs` (checks a v3 Relay on staging), `board.mjs`, `dev-config.mjs`, `protocol-check.sh`, `public-files-check.sh`,
   `bundle.mjs` (builds the bundle and prints its SHA-256), `deploy.mjs` (`npm run deploy`, the only
   way to deploy), `installs.mjs` (requests per client version per day from Analytics Engine),
@@ -46,7 +49,9 @@ serves.
 `node scripts/relay-page-test.mjs --samples --check`, `node scripts/openings.mjs --check`, `python3 scripts/relay-favicon.py --check`,
 `node scripts/bundle.mjs --self-test`, `node scripts/deploy.mjs --self-test`,
 `node scripts/running-check.mjs --self-test`, `node scripts/installs.mjs --self-test`,
-`node scripts/read-feedback.mjs --self-test`.
+`node scripts/read-feedback.mjs --self-test`,
+`node scripts/relay-play-test.mjs`, and `node scripts/play-games.mjs --web http://127.0.0.1:8787`
+against `npm run dev -- --port 8787 --ip 127.0.0.1`.
 The `relay` workflow runs all of them on every pull request. Node 22 (`.node-version`).
 
 ## How changes land

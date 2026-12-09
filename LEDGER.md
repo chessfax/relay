@@ -118,6 +118,18 @@ nearest days, then shorter, per the owner's ruling of 2026-12-08; absent when no
 joins the oldest older Ticket at the named Time Control, or answers `409 no_ticket_waiting`.
 `/health` says `"protocol": "2.1"`. The v3 stack carries it (below).
 
+## The web client at /play, hidden, on protocol v3, 2026-12-09 (decision log PV60; draft PR)
+
+Carried over from yarosz/light-chess draft PR #81 on protocol v2, then ported to v3 as main's Worker
+speaks it (protocol/migration-v3.md "The web client"). `public/play/`: every request through `/v3/`
+from one route table, ids in the body, appends with the Game's pin; the referee's `422` rolled back;
+a `contactOffer` with `contactKey` or `contactForgotten` accepted; routes in the fragment; the live
+socket for the Game on screen, with polling as the fallback. Its rules
+are `public/chess.js` (protocol/'s copy) and `public/play/rules.js`. README.md "The web client". Not
+deployed anywhere: checked against a local `wrangler dev` only (`scripts/play-games.mjs --web`).
+Waiting on the owner: the choices in PV60 (the live socket with polling, `localStorage`, one rules
+module, Find an opponent left out, the notice, how it stays hidden) and the privacy paragraph to add before any announcement.
+
 ## IP addresses, phase 1, 2026-12-06 (decision log PV59)
 
 Carried over from yarosz/light-chess draft PR #83. The Relay keys its limits by an HMAC of the

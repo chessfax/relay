@@ -53,18 +53,18 @@ function corners(x0, y0) {
 }
 
 /**
- * The board for [board] (64 pieces, a1 first) with White at the bottom. [lastMove] ({from, to}) gets
+ * The board for [board] (64 pieces, a1 first) with White at the bottom, or Black with [flip]. [lastMove] ({from, to}) gets
  * the last-move shade and corner marks, [selected] the selection border, [check] the check ring. No
  * coordinate is drawn on a square carrying one of those marks (K1). [sprite] is the URL of pieces.svg.
  */
-export function boardSvg({ board, lastMove = null, selected = -1, check = -1, sprite = "pieces.svg", label = "" }) {
+export function boardSvg({ board, lastMove = null, selected = -1, check = -1, sprite = "pieces.svg", label = "", flip = false }) {
   const marked = new Set(lastMove && lastMove.from >= 0 ? [lastMove.from, lastMove.to] : []);
   const quiet = new Set([...marked, selected, check]);
   const squares = [], coords = [], pieces = [], marks = [];
   const size = CELL * MARKS.COORDINATE_SIZE, inset = CELL * MARKS.COORDINATE_INSET;
   for (let row = 0; row < 8; row++) {
     for (let col = 0; col < 8; col++) {
-      const sq = (7 - row) * 8 + col;
+      const sq = flip ? row * 8 + (7 - col) : (7 - row) * 8 + col;
       const x = col * CELL, y = row * CELL;
       const light = (col + row) % 2 === 0;
       const shade = marked.has(sq) ? SHADES.LAST_MOVE : light ? SHADES.LIGHT_SQUARE : SHADES.DARK_SQUARE;
@@ -78,7 +78,7 @@ export function boardSvg({ board, lastMove = null, selected = -1, check = -1, sp
       if (board[sq]) pieces.push(pieceUse(board[sq], x, y, CELL, sprite));
     }
   }
-  const topLeft = (sq) => [(sq % 8) * CELL, (7 - Math.floor(sq / 8)) * CELL];
+  const topLeft = (sq) => (flip ? [(7 - (sq % 8)) * CELL, Math.floor(sq / 8) * CELL] : [(sq % 8) * CELL, (7 - Math.floor(sq / 8)) * CELL]);
   if (check >= 0) {
     const [x, y] = topLeft(check);
     marks.push(`<circle cx="${n(x + CELL / 2)}" cy="${n(y + CELL / 2)}" r="${n(CELL * MARKS.CHECK_RING_RADIUS)}" fill="none" stroke="${gray(SHADES.MARKER)}" stroke-width="${n(CELL * MARKS.CHECK_RING_STROKE)}"/>`);
