@@ -151,9 +151,9 @@ _Avoid_: bug report, crash report, telemetry
 
 **Web client**:
 The browser client at https://chessfax.com/play, hidden (no link, `noindex`): a client of the Relay
-beside the Tool and the Playdate client, checking every Game Event with its own rules
-(`public/chess.js`, held to the Tool's by the rules conformance vectors) and keeping its Seats in the
-browser (PV60). On the page it is "Play", and its user is a player like any other.
+beside the Tool and the Playdate client, on protocol v3. It checks every Game Event with its own copy
+of the rules the Referee runs (`public/chess.js`, with `public/play/rules.js`) and keeps its Seats in
+the browser (PV60). On the page it is "Play", and its user is a player like any other.
 _Avoid_: web app, website (for it), web version
 
 **Commons**:

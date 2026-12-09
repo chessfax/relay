@@ -1,18 +1,47 @@
-// The web client's side of ChessFax protocol v2 (docs/protocol.md): creating and joining Games by
-// Invite Code, reading and checking their logs, and sending its own Game Events. It does what the
+// The web client's side of ChessFax protocol v3 (protocol.md "v3.0" to "v3.2"): creating and joining
+// Games by Invite Code, reading and checking their logs, and sending its own Game Events. Every request
+// goes through /v3/ (ROUTES), with its ids in the JSON body and never a query string. It does what the
 // protocol asks of a phone ("What the phone does with this"): every Seat secret it chooses is saved
 // before the request that uses it (W9), each Game has one queue of pending entries saved before they
 // are sent and resent until stored (C8), every entry is checked by the browser's rules (GameLog) and
-// any disagreement stops the Game as "Out of sync" (C5), and the Result of a Game lost on time is
-// derived here and sent as a `timeResult` (PV36).
+// any disagreement stops the Game as "Out of sync" (C5), an entry the referee refuses is rolled back
+// and never resent (v3.1), and the Result of a Game lost on time is derived here and sent as a
+// `timeResult` (PV36).
 //
 // No DOM: fetch, storage (a localStorage-like object) and the clock are passed in, so Node tests it
 // against a fake Relay and a real local one (scripts/relay-play-test.mjs, scripts/play-games.mjs
 // --web). The page's UI is play.js.
 
-import { GameLog, opponent } from "./game-log.js";
+import { GameLog, PINS, opponent } from "./game-log.js";
 
-export const V = "2.0";
+/** The `v` of every body but an append's, which carries the Game's pin. */
+export const V = "3.0";
+
+/** Every request the web client sends ("Request shapes (v3)"). */
+export const ROUTES = {
+  create: { method: "POST", path: "/v3/games" },
+  redeem: { method: "POST", path: "/v3/invites/redeem" },
+  join: { method: "POST", path: "/v3/games/join" },
+  cancel: { method: "POST", path: "/v3/invites/cancel" },
+  sync: { method: "POST", path: "/v3/sync" },
+  append: { method: "POST", path: "/v3/events" },
+};
+/**
+ * The page's routes, all in the fragment, which a browser never sends ("The page's own URLs"): a Game
+ * of this browser, or an Invite Code to enter. A Game's id and Seat secret stay in storage.
+ */
+export const gameHash = (gameId) => `#g/${gameId}`;
+export const inviteHash = (code) => `#invite=${encodeURIComponent(code)}`;
+export function route(hash) {
+  const game = hash.match(/^#g\/([0-9a-f]{64})$/);
+  if (game) return { gameId: game[1] };
+  const invite = hash.match(/^#invite=([A-Za-z0-9%-]{1,40})$/);
+  if (invite) return { invite: decodeURIComponent(invite[1]) };
+  return {};
+}
+
+/** The most Games one `/v3/sync` reads. */
+const SYNC_BATCH = 5;
 export const DAYS = [1, 3, 7];
 /** The most Games one browser holds at once, open invites included, as a phone (E7, F9). */
 export const MAX_GAMES = 5;
@@ -30,6 +59,9 @@ export async function sha256hex(text) {
   const bytes = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
+
+/** Whether this page plays the Game a Relay answer [g] hands it: a pin it reads, by days per Move. */
+const playable = (g) => PINS.includes(g.v) && g.timeControl?.kind === "correspondence";
 
 /** The saved state: { games: {gameId: record}, seats: [pending Seat] }. */
 class Store {
@@ -90,14 +122,17 @@ export class Client {
 
   // ---- The Relay --------------------------------------------------------------------------------
 
-  /** One request. Resolves to { status, json }, or { offline: true } when the Relay can't be reached. */
-  async api(method, path, { body, secret } = {}) {
-    const headers = {};
-    if (body !== undefined) headers["Content-Type"] = "application/json";
+  /**
+   * One POST of ROUTES[route], with `v` of V unless [body] names one. Resolves to { status, json }, or
+   * { offline: true } when the Relay can't be reached.
+   */
+  async api(route, { body, secret } = {}) {
+    const { method, path } = ROUTES[route];
+    const headers = { "Content-Type": "application/json" };
     if (secret) headers.Authorization = `Bearer ${secret}`;
     let res;
     try {
-      res = await this.fetch(this.base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+      res = await this.fetch(this.base + path, { method, headers, body: JSON.stringify({ v: V, ...body }) });
     } catch {
       return { offline: true };
     }
@@ -138,13 +173,13 @@ export class Client {
   /** Share a code: creates a Game where this browser plays [side] at [days] per Move. */
   async create(side, days) {
     if (this.slotsUsed() >= MAX_GAMES) return { refused: "cap" };
-    const res = await this.api("POST", "/v2/games", { body: { v: V, side, timeControl: { kind: "correspondence", days }, invite: "code" } });
+    const res = await this.api("create", { body: { side, timeControl: { kind: "correspondence", days }, invite: "code" } });
     if (res.offline) return { refused: "offline" };
     if (res.status !== 201) return { refused: res.json?.error?.code ?? "error" };
     const g = res.json;
-    if (g.v?.split(".")[0] !== "2" || g.timeControl?.kind !== "correspondence") return { refused: "update" };
+    if (!playable(g)) return { refused: "update" };
     const record = {
-      gameId: g.gameId, secret: g.seatSecret, side: g.side, timeControl: g.timeControl, createdAt: this.now(),
+      gameId: g.gameId, pin: g.v, secret: g.seatSecret, side: g.side, timeControl: g.timeControl, createdAt: this.now(),
       inviteCode: g.inviteCode, inviteExpiresAt: g.inviteExpiresAt, status: "waiting", pending: [], halt: null,
     };
     this.data.games[g.gameId] = record;
@@ -171,9 +206,9 @@ export class Client {
 
   /** Sends a pending Seat's redeem or join again; every one is retried by [syncSeats]. */
   async takeSeat(seat) {
-    const path = seat.code ? `/v2/invites/${encodeURIComponent(seat.code)}/redeem` : `/v2/games/${seat.gameId}/join`;
-    const body = seat.code ? { v: V, seatSecret: seat.secret } : { v: V, seatSecret: seat.secret, joinToken: seat.joinToken };
-    const res = await this.api("POST", path, { body });
+    const res = seat.code
+      ? await this.api("redeem", { body: { inviteCode: seat.code, seatSecret: seat.secret } })
+      : await this.api("join", { body: { gameId: seat.gameId, joinToken: seat.joinToken, seatSecret: seat.secret } });
     if (res.offline) return { refused: "offline" };
     const drop = () => {
       this.data.seats = this.data.seats.filter((s) => s.secret !== seat.secret);
@@ -185,12 +220,12 @@ export class Client {
       return { refused: res.json?.error?.code ?? "error" };
     }
     const g = res.json;
-    if (g.v?.split(".")[0] !== "2" || g.timeControl?.kind !== "correspondence") {
+    if (!playable(g)) {
       drop();
       return { refused: "update" };
     }
     const record = this.data.games[g.gameId] ?? {
-      gameId: g.gameId, secret: seat.secret, side: g.side, timeControl: g.timeControl, createdAt: this.now(),
+      gameId: g.gameId, pin: g.v, secret: seat.secret, side: g.side, timeControl: g.timeControl, createdAt: this.now(),
       startedAt: g.startedAt, status: "active", pending: [], halt: null, rematchOf: seat.rematchOf ?? null,
     };
     this.data.games[g.gameId] = record;
@@ -208,7 +243,7 @@ export class Client {
   async cancelInvite(gameId) {
     const g = this.game(gameId);
     if (!g || g.status !== "waiting") return { refused: "not_allowed" };
-    const res = await this.api("DELETE", `/v2/games/${gameId}/invite`, { secret: g.secret });
+    const res = await this.api("cancel", { body: { gameId }, secret: g.secret });
     if (res.offline) return { refused: "offline" };
     if (res.status === 200 || res.json?.error?.code === "game_not_found") {
       this.forget(gameId);
@@ -223,66 +258,96 @@ export class Client {
 
   // ---- Reading a Game -----------------------------------------------------------------------------
 
-  /**
-   * Reads [gameId] from the Relay, checks the new entries, closes it on time where the Relay says so,
-   * sends a `timeResult` when this page owes one, then sends any pending entry. Resolves to the view
-   * (see view()).
-   */
+  /** Reads [gameId] (see sync()) and resolves to its view. */
   async refresh(gameId) {
-    const g = this.game(gameId);
-    if (!g) return null;
-    if (g.halt) return this.view(gameId);
-    const known = this.views.get(gameId);
-    const since = known?.log?.latestSeq ?? 0;
-    const res = await this.api("GET", `/v2/games/${gameId}/events?since=${since}`, { secret: g.secret });
-    if (res.offline) {
-      this.views.set(gameId, { ...(known ?? {}), offline: true });
-      return this.view(gameId);
+    await this.sync([gameId]);
+    return this.view(gameId);
+  }
+
+  /**
+   * Reads [gameIds] from the Relay through `/v3/sync`, up to 5 a request. For each Game: checks the new
+   * entries, closes it on time where the Relay says so, drafts a `timeResult` when this page owes one,
+   * then sends any pending entry.
+   */
+  async sync(gameIds) {
+    const games = gameIds.map((id) => this.game(id)).filter((g) => g && !g.halt);
+    for (let i = 0; i < games.length; i += SYNC_BATCH) {
+      const batch = games.slice(i, i + SYNC_BATCH);
+      const res = await this.api("sync", {
+        body: { games: batch.map((g) => ({ gameId: g.gameId, seatSecret: g.secret, since: this.views.get(g.gameId)?.log?.latestSeq ?? 0 })) },
+      });
+      if (res.offline) {
+        for (const g of batch) this.views.set(g.gameId, { ...(this.views.get(g.gameId) ?? {}), offline: true });
+        continue;
+      }
+      // A batch refused whole is a page bug (more than 5 Games, a malformed secret): nothing per Game to learn.
+      if (res.status !== 200) continue;
+      for (const [j, result] of res.json.results.entries()) await this.read(batch[j], result);
     }
-    if (res.status !== 200) {
-      const code = res.json?.error?.code;
+  }
+
+  /** One Game's `/v3/sync` result. */
+  async read(g, result) {
+    const gameId = g.gameId;
+    const known = this.views.get(gameId);
+    if (!result.ok) {
+      const code = result.error?.code;
       if (code === "game_not_found" || code === "bad_seat_secret") this.halt(g, "gone", code);
       else if (code === "version_mismatch" || code === "unsupported_version") this.halt(g, "update", code);
-      return this.view(gameId);
+      return;
     }
-    const read = res.json;
+    const read = result.game;
     const offset = read.serverTime - this.now();
-    if (read.v?.split(".")[0] !== "2" || read.timeControl?.kind !== "correspondence") {
-      this.halt(g, "update", `protocol ${read.v}, Time Control ${read.timeControl?.kind}`);
-      return this.view(gameId);
+    if (read.v !== g.pin || read.timeControl?.kind !== "correspondence") {
+      this.halt(g, "update", `pin ${read.v}, Time Control ${read.timeControl?.kind}`);
+      return;
     }
     g.status = read.status;
     if (read.startedAt && !g.startedAt) g.startedAt = read.startedAt;
     if (read.status === "waiting") {
       this.save();
       this.views.set(gameId, { log: null, read, offset });
-      return this.view(gameId);
+      return;
     }
     const ranOut = read.ended?.reason === "time" ? read.ended.side : null;
-    const base = known?.log ?? GameLog.start(gameId);
+    const base = known?.log ?? GameLog.start(gameId, g.pin);
     const verdict = await base.extend(read.entries, ranOut);
     if (verdict.unknownKind) this.halt(g, "update", `kind ${verdict.unknownKind}`);
     else if (verdict.why) this.halt(g, "out-of-sync", verdict.why);
     const log = verdict.log;
-    // The stored timeResult (the other side's, or this page's) must be the Result this page derives.
+    // The stored timeResult (the other side's, this page's, or the Relay's own since v3.1) must be the Result this page derives.
     if (!g.halt && read.ended?.reason === "time" && read.ended.result && log.result && read.ended.result !== log.result.text) {
       this.halt(g, "out-of-sync", `the stored Result on time is ${read.ended.result}, this page derives ${log.result.text}`);
     }
     if (!g.halt && read.ended && !log.closed) this.halt(g, "out-of-sync", `the Relay closed the Game (${read.ended.reason}) but it goes on here`);
-    this.views.set(gameId, { log, read, offset, offline: false });
+    this.views.set(gameId, { ...(known ?? {}), log, read, offset, offline: false });
     this.save();
-    if (g.halt) return this.view(gameId);
+    if (g.halt) return;
     // Pending entries the log has overtaken are re-drafted or dropped (C8).
     await this.settlePending(g, log);
-    if (log.result?.reason === "time" && log.storedTimeResult === null && !read.ended?.result && !g.pending.some((p) => p.kind === "timeResult")) {
+    const owed = log.result?.reason === "time" && log.storedTimeResult === null && !read.ended?.result;
+    if (owed && !g.noTimeResult && !g.pending.some((p) => p.kind === "timeResult")) {
       const body = await log.draft(g.side, "timeResult");
       if (body) {
         g.pending.push({ kind: "timeResult", body });
         this.save();
       }
     }
-    if (g.pending.length) return this.flush(gameId);
-    return this.view(gameId);
+    if (g.pending.length) await this.flush(gameId);
+  }
+
+  /**
+   * What became of this page's last entries, once: { why: "overtaken" (the other side acted first) or
+   * "refused" (ChessFax's referee refused them), kinds }, or null.
+   */
+  takeNotice(gameId) {
+    const g = this.game(gameId);
+    const notice = g?.notice ?? null;
+    if (notice) {
+      g.notice = null;
+      this.save();
+    }
+    return notice;
   }
 
   halt(g, reason, why) {
@@ -403,7 +468,7 @@ export class Client {
       kept.push({ ...p, body });
       at = verdict.log;
     }
-    g.rolledBack = kept.length < g.pending.length ? g.pending.slice(kept.length).map((p) => p.kind) : null;
+    if (kept.length < g.pending.length) g.notice = { why: "overtaken", kinds: g.pending.slice(kept.length).map((p) => p.kind) };
     g.pending = kept;
     this.save();
   }
@@ -414,7 +479,7 @@ export class Client {
     let stored = false;
     while (g && g.pending.length && !g.halt) {
       const p = g.pending[0];
-      const res = await this.api("POST", `/v2/games/${gameId}/events`, { body: p.body, secret: g.secret });
+      const res = await this.api("append", { body: { ...p.body, gameId }, secret: g.secret });
       if (res.offline) {
         this.views.set(gameId, { ...(this.views.get(gameId) ?? {}), offline: true });
         return this.view(gameId);
@@ -433,6 +498,15 @@ export class Client {
         continue;
       }
       const code = res.json?.error?.code;
+      if (res.status === 422) {
+        // The referee refused it (v3.1): this page's rules and ChessFax's disagree, so a resend or a
+        // re-draft would be refused again. Roll back at once, without a read.
+        if (p.kind === "timeResult") g.noTimeResult = true;
+        g.notice = { why: "refused", kinds: g.pending.map((q) => q.kind) };
+        g.pending = [];
+        this.save();
+        return this.view(gameId);
+      }
       if (code === "seq_conflict") {
         // Read what came first, re-draft or drop, then go on sending.
         return this.refresh(gameId);
@@ -444,7 +518,7 @@ export class Client {
       if (code === "rate_limited") return this.view(gameId);
       // time_up, game_closed and every other refusal: the entry can't be stored. Drop it and read
       // the Game, which shows why (a Game lost on time, resigned, or answered first).
-      g.rolledBack = g.pending.map((q) => q.kind);
+      g.notice = { why: "overtaken", kinds: g.pending.map((q) => q.kind) };
       g.pending = [];
       this.save();
       return this.refresh(gameId);
@@ -463,17 +537,18 @@ export class Client {
     if (!g || !log || !log.closed || log.rematch || g.pending.length || g.halt) return { refused: "not_allowed" };
     if (this.slotsUsed() >= MAX_GAMES) return { refused: "cap" };
     const side = opponent(g.side);
-    const res = await this.api("POST", "/v2/games", { body: { v: V, side, timeControl: g.timeControl, invite: "token" } });
+    // A rematch keeps the old Game's pin [PV32]. This page never holds a v1 Game, whose rematch would omit gameV.
+    const res = await this.api("create", { body: { gameV: g.pin, side, timeControl: g.timeControl, invite: "token" } });
     if (res.offline) return { refused: "offline" };
     if (res.status !== 201) return { refused: res.json?.error?.code ?? "error" };
     const c = res.json;
     this.data.games[c.gameId] = {
-      gameId: c.gameId, secret: c.seatSecret, side: c.side, timeControl: c.timeControl, createdAt: this.now(),
+      gameId: c.gameId, pin: c.v, secret: c.seatSecret, side: c.side, timeControl: c.timeControl, createdAt: this.now(),
       inviteExpiresAt: c.inviteExpiresAt, status: "waiting", pending: [], halt: null, rematchOf: gameId,
     };
     this.save();
     const sent = await this.send(gameId, "rematchOffer", { rematch: { gameId: c.gameId, joinToken: c.joinToken } });
-    if (this.game(gameId)?.rolledBack?.includes("rematchOffer")) await this.cancelInvite(c.gameId);
+    if (this.game(gameId)?.notice?.kinds.includes("rematchOffer")) await this.cancelInvite(c.gameId);
     return sent;
   }
 

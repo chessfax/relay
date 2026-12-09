@@ -45,6 +45,7 @@ main.play { max-width: 1080px; }
 .promo { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
 .invite, .logcode { background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 14px 16px; margin: 14px 0; }
 .invite p, .logcode p { margin: 0 0 6px; }
+.invitelink { font-family: var(--mono); overflow-wrap: anywhere; user-select: all; }
 .bigcode { font-family: var(--mono); font-size: 24px; letter-spacing: 0.06em; }
 .gmoves { margin: 8px 0 18px; padding-left: 2.2em; font-variant-numeric: tabular-nums; columns: 2; column-gap: 24px; }
 .gmoves li { white-space: pre; }

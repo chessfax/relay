@@ -1,17 +1,22 @@
-// A started Correspondence Game's log, every entry checked by the browser's rules (../chess.js) and
-// the protocol, as the Tool's GameLog does (ADR 0002, C5; docs/protocol.md "What the phone does with
-// this"). The Relay knows no chess, so this is where a Move is found legal, a `hash` is compared with
-// the digest, and an `end` flag and its `result` with the Result these rules derive. Any entry they
-// refuse freezes the Game as "Out of sync": the page never lets one side decide alone.
+// A started Correspondence Game's log, every entry checked by the browser's rules (../chess.js and
+// rules.js) and the protocol, as the Tool's GameLog does (C5; protocol.md "What the phone does with
+// this"). The Relay's referee checks each entry too (v3.1), but the page trusts no one else's check:
+// a Move is found legal here, a `hash` is compared with the digest, and an `end` flag and its
+// `result` with the Result these rules derive. Any entry they refuse freezes the Game as "Out of
+// sync": the page never lets one side decide alone.
 //
-// Protocol v2 only: the web client creates and joins v2 Games, and refuses anything else. A Game
-// lost on time is closed by the Relay (`ended.reason` "time"); the Result is derived here (the
-// lone-king rule, V4) and sent as a `timeResult`.
+// Games pinned "2.0" or "3.0" only (their entries are the same): the web client refuses a v1 Game.
+// A Game lost on time is closed by the Relay (`ended.reason` "time"); the Result is derived here (the
+// lone-king rule) and sent as a `timeResult`. A `contactOffer` changes nothing here, whichever of
+// `contact`, `contactKey` or `contactForgotten` it carries (v3.2).
 //
 // Pure: no DOM, no network, no storage. Node runs it in scripts/relay-play-test.mjs.
 
-import { startPosition, moveFromUci, playMove, repetitionKey, digest, automaticEnd, endResult, timeResult, sanOf } from "../chess.js";
+import { positionKey, startPosition, timeResult } from "../chess.js";
+import { digest, endAfter, endResult, playUci } from "./rules.js";
 
+/** The pins whose entries this log reads. */
+export const PINS = ["2.0", "3.0"];
 export const KINDS = ["move", "resign", "drawOffer", "drawAccept", "drawDecline", "rematchOffer", "rematchAccept", "rematchDecline", "contactOffer", "timeResult"];
 const REMATCH_KINDS = ["rematchOffer", "rematchAccept", "rematchDecline"];
 const DIGEST = /^[0-9a-f]{64}$/;
@@ -39,10 +44,10 @@ export class GameLog {
     Object.freeze(this);
   }
 
-  /** The log of a v2 Game [gameId], before any entry. */
-  static start(gameId) {
+  /** The log of Game [gameId], pinned [pin] (one of PINS), before any entry. */
+  static start(gameId, pin) {
     const pos = startPosition();
-    return new GameLog({ gameId, entries: [], pos, keys: [repetitionKey(pos)], ply: 0, moves: [], openDraw: null, result: null, rematch: null, lostOnTime: null });
+    return new GameLog({ gameId, pin, entries: [], pos, keys: [positionKey(pos)], ply: 0, moves: [], openDraw: null, result: null, rematch: null });
   }
 
   get latestSeq() {
@@ -77,7 +82,7 @@ export class GameLog {
     const kind = entry.kind;
     if (kind === "claim") return invalid("a v2 Game has no claim");
     if (!KINDS.includes(kind)) return { unknownKind: kind };
-    if (typeof entry.v !== "string" || entry.v.split(".")[0] !== "2") return invalid(`protocol ${entry.v} in a v2 Game`);
+    if (entry.v !== this.pin) return invalid(`protocol ${entry.v} in a Game pinned ${this.pin}`);
     if (!DIGEST.test(entry.hash ?? "")) return invalid("the hash isn't a digest");
     if (kind !== "move" && (entry.uci != null || entry.end != null)) return invalid("only a move carries uci or end");
     if (kind !== "move" && kind !== "timeResult" && entry.result != null) return invalid("only a move or a timeResult carries result");
@@ -101,17 +106,16 @@ export class GameLog {
     let next;
     if (kind === "move") {
       if (side !== toMove) return invalid(`${side} moved on ${toMove}'s turn`);
-      const move = typeof entry.uci === "string" ? moveFromUci(this.pos, entry.uci) : undefined;
-      if (!move) return invalid(`${entry.uci} is not a legal Move`);
-      const san = sanOf(this.pos, move);
-      const pos = playMove(this.pos, move).pos;
-      const keys = [...this.keys, repetitionKey(pos)];
-      const end = automaticEnd(pos, keys);
+      const step = typeof entry.uci === "string" ? playUci(this.pos, entry.uci) : null;
+      if (!step) return invalid(`${entry.uci} is not a legal Move`);
+      const pos = step.pos;
+      const keys = [...this.keys, positionKey(pos)];
+      const end = endAfter(pos, keys);
       next = this.with({
         pos,
         keys,
         ply: this.ply + 1,
-        moves: [...this.moves, { uci: entry.uci, san, from: move.from, to: move.to, serverTime: entry.serverTime }],
+        moves: [...this.moves, { uci: entry.uci, san: step.san, from: step.from, to: step.to, serverTime: entry.serverTime }],
         // A Move answers the other side's open offer with a refusal (FIDE style), as the Tool's Game.
         openDraw: this.openDraw === toMove ? toMove : null,
         result: end ? { text: endResult(end, pos), reason: end } : null,
@@ -141,7 +145,7 @@ export class GameLog {
   timeUp(side) {
     if (this.closed) return { why: `the Relay ended on time a Game that is over here (${this.result.text})` };
     if (side !== this.toMove) return { why: `the Relay says ${side} ran out, but ${this.toMove} is to move` };
-    return { log: this.with({ openDraw: null, result: { text: timeResult(this.pos, side), reason: "time", side } }) };
+    return { log: this.with({ openDraw: null, result: { text: timeResult(this.pos), reason: "time", side } }) };
   }
 
   /**
@@ -185,21 +189,21 @@ export class GameLog {
    * checked exactly as an arriving entry would be, so the page never sends what the phone refuses.
    */
   async draft(side, kind, { uci, rematch } = {}) {
-    let after = this;
-    let end = false;
+    let pos = this.pos;
+    let ply = this.ply;
+    let end = null;
     if (kind === "move") {
-      const move = uci && !this.closed ? moveFromUci(this.pos, uci) : undefined;
-      if (!move) return null;
-      const pos = playMove(this.pos, move).pos;
-      end = automaticEnd(pos, [...this.keys, repetitionKey(pos)]);
-      after = this.with({ pos, ply: this.ply + 1 });
-      after = { ...after, endText: end ? endResult(end, pos) : null };
+      const step = uci && !this.closed ? playUci(this.pos, uci) : null;
+      if (!step) return null;
+      pos = step.pos;
+      ply++;
+      end = endAfter(pos, [...this.keys, positionKey(pos)]);
     }
-    const body = { v: "2.0", seq: this.latestSeq + 1, ply: after.ply, kind, hash: await digest(after.pos) };
+    const body = { v: this.pin, seq: this.latestSeq + 1, ply, kind, hash: await digest(pos) };
     if (kind === "move") body.uci = uci;
     if (end) {
       body.end = true;
-      body.result = after.endText;
+      body.result = endResult(end, pos);
     }
     if (kind === "timeResult") body.result = this.result?.text;
     if (rematch) body.rematch = rematch;
@@ -211,9 +215,8 @@ export class GameLog {
    * [entries] checked one by one from the start, with the time loss of [ranOut] where it falls; the
    * first refusal stops it. Resolves to { log } or { why } / { unknownKind } (with the log so far).
    */
-  static async replay(gameId, entries, ranOut = null) {
-    let log = GameLog.start(gameId);
-    return log.extend(entries, ranOut);
+  static replay(gameId, pin, entries, ranOut = null) {
+    return GameLog.start(gameId, pin).extend(entries, ranOut);
   }
 
   /** This log with [entries] (those after latestSeq) checked and added, then the time loss of [ranOut]. */

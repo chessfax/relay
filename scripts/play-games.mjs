@@ -16,10 +16,12 @@
 // `hash` is 64 hex characters.
 //
 // With --web, the web client at /play (public/play/client.js, the page's own module, with an
-// in-memory store in place of localStorage) plays one Seat of each Game by Invite Code, and this
-// script plays the other with raw requests; the web client checks every entry the script sends
-// with its rules, as it would a phone's. The Games add a declined draw offer, a Game the web client
-// resigns, and a rematch offered by the script and accepted by the web client.
+// in-memory store in place of localStorage) plays one Seat of each Game by Invite Code through /v3/,
+// and this script plays the other with raw v2 requests, as a phone on Chess 0.7.0 would; the web
+// client checks every entry the script sends with its rules. The Games add a rematch offered by the
+// web client and accepted by the script, a declined draw offer, a Game the web client resigns, a
+// rematch offered by the script and accepted by the web client, and an entry of the web client's that
+// the referee refuses (422), which it must roll back.
 //
 // It refuses the production Relay, whose Public Log is permanent and holds only real players' Games
 // (PV58): chessfax.com, any <name>.chessfax.com but staging's, and chess-relay.yarosz.com.
@@ -141,7 +143,7 @@ async function play(game, script) {
 }
 
 const health = expectStatus(await api("GET", "/health"), [200], "health");
-if (!health.majors?.includes(2)) throw new Error(`${origin} does not serve protocol v2: ${JSON.stringify(health)}`);
+if (!health.majors?.includes(2) || (web && !health.majors.includes(3))) throw new Error(`${origin} does not serve protocol v2${web ? " and v3" : ""}: ${JSON.stringify(health)}`);
 console.log(`${origin}: protocol ${health.protocol}, commit ${health.commit}`);
 
 if (web) {
@@ -183,7 +185,15 @@ function check(condition, what) {
 }
 
 async function playWeb() {
-  const client = new Client({ base: origin, storage: memoryStorage() });
+  const sent = new Set();
+  /** The web client's fetch: through staging's Access, and only to the v3 paths, with no query string. */
+  const webFetch = (url, init) => {
+    const { pathname, search } = new URL(url);
+    check(pathname.startsWith("/v3/") && search === "" && !url.includes("?"), `sent ${init.method} ${url}`);
+    sent.add(`${init.method} ${pathname}`);
+    return stagingFetch(url, init);
+  };
+  const client = new Client({ base: origin, fetch: webFetch, storage: memoryStorage() });
   const days = TIME_CONTROL.days;
 
   /** The web client creates a Game as [side]; the script redeems the code. */
@@ -234,12 +244,24 @@ async function playWeb() {
     results.push(name);
   };
 
-  // 1. Scholar's mate, the web client White: its own last Move carries end and result.
+  // 1. Scholar's mate, the web client White: its own last Move carries end and result. It then offers
+  // a rematch, which keeps the Game's pin, and the script accepts it.
   {
     const game = await webCreates("white");
-    const view = await moves(game, "white", GAMES[1].moves);
+    let view = await moves(game, "white", GAMES[1].moves);
     check(view.ended?.reason === "final-move" && view.ended.result === "1-0" && view.log.result.reason === "checkmate", JSON.stringify(view.ended));
-    report("Scholar's mate, mated by the web client", game, view);
+    view = await client.offerRematch(game.gameId);
+    check(view.rematch?.offeredBy === "white", `the rematch offer: ${JSON.stringify(view.refused ?? view.rematch)}`);
+    const next = client.game(view.rematch.gameId);
+    check(next?.pin === client.game(game.gameId).pin && next.side === "black", `the rematch's pin and Side: ${JSON.stringify(next)}`);
+    const secret = token();
+    expectStatus(await api("POST", `/v2/games/${next.gameId}/join`, { body: { v: "2.0", joinToken: view.rematch.joinToken, seatSecret: secret } }), [200], "rematch join");
+    expectStatus(await scriptAppend(game.gameId, game.secret, "rematchAccept"), [201], "rematchAccept");
+    view = await client.refresh(game.gameId);
+    check(view.rematch.answer === "accept", "the rematch was not accepted");
+    check((await client.refresh(next.gameId)).status === "active", "the rematch Game did not start");
+    report("Scholar's mate, mated by the web client, then its rematch accepted", game, view);
+    expectStatus(await scriptAppend(next.gameId, secret, "resign"), [201], "resign");
   }
 
   // 2. Fool's mate, the web client Black.
@@ -299,15 +321,21 @@ async function playWeb() {
     expectStatus(await scriptAppend(next.gameId, next.seatSecret, "resign"), [201], "resign");
   }
 
-  // 6. A Move whose hash disagrees with the web client's digest stops the Game as Out of sync.
+  // 6. An entry of the web client's that the referee refuses (its digest made wrong here, as a rules
+  // core that disagreed would make it): rolled back at once, never resent, and the Game goes on.
   {
     const game = await webCreates("white");
-    await moves(game, "white", ["e2e4"]);
-    expectStatus(await scriptAppend(game.gameId, game.secret, "move", { uci: "e7e5", hash: "0".repeat(64) }), [201], "move e7e5");
-    const view = await client.refresh(game.gameId);
-    check(view.halt?.reason === "out-of-sync", `not stopped: ${JSON.stringify(view.halt)}`);
-    report("A wrong hash stops the Game as Out of sync", game, view);
+    await client.refresh(game.gameId);
+    const queued = await client.queue(game.gameId, "move", { uci: "e2e4" });
+    check(queued.queued, JSON.stringify(queued));
+    client.game(game.gameId).pending[0].body.hash = "0".repeat(64);
+    let view = await client.flush(game.gameId);
+    const notice = client.takeNotice(game.gameId);
+    check(notice?.why === "refused" && view.pending.length === 0 && view.yourMove && !view.halt, JSON.stringify({ notice, pending: view.pending, halt: view.halt }));
+    view = await moves(game, "white", ["e2e4", "e7e5"]);
+    check(view.log.ply === 2 && !view.halt, `the Game did not go on: ${JSON.stringify(view.halt)}`);
+    report("An entry the referee refuses is rolled back, and the Game goes on", game, view);
     expectStatus(await scriptAppend(game.gameId, game.secret, "resign"), [201], "resign");
   }
-  console.log(`web client: ${results.length} Games passed`);
+  console.log(`web client: ${results.length} Games passed, sending only ${[...sent].sort().join(", ")}`);
 }
