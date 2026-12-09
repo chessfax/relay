@@ -1301,11 +1301,15 @@ async function drive(url, { width = 1440, height = 1000 } = {}) {
       await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 600 });
     },
     async close() {
-      sock.close();
       const gone = new Promise((resolve) => proc.once("exit", resolve));
-      proc.kill();
+      // Browser.close lets Chrome stop its helper processes, which otherwise keep writing to the
+      // profile after the main process exits (ENOTEMPTY on Linux runners).
+      await Promise.race([send("Browser.close").catch(() => {}), gone]);
+      const late = setTimeout(() => proc.kill(), 5000);
       await gone;
-      rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+      clearTimeout(late);
+      sock.close();
+      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     },
   };
 }
