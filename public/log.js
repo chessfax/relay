@@ -237,13 +237,15 @@ export const followsLabel = ({ f, at, whole }, plies) =>
 /** "Leaves the Opera Game here": the caption on the first ply that is not the famous score's. */
 export const leavesLabel = ({ f }) => `Leaves ${famousName(f)} here`;
 
+/** A name as a search reads it: no case, no accents, and any dash a hyphen ("Lasker-Bauer" finds Lasker–Bauer). */
+export const foldName = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2010-\u2015]/g, "-").toLowerCase();
+
 /**
  * The famous Games a search names ("Immortal", "opera", "Fischer"): those whose name or players
  * contain [text], read without case or accents, for three letters or more. An empty Set otherwise.
  */
 export function famousNamed(text) {
-  // Accents off, and any dash is a hyphen: "Lasker-Bauer" finds Lasker–Bauer.
-  const fold = (t) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2010-\u2015]/g, "-").toLowerCase();
+  const fold = foldName;
   const q = fold(text.trim());
   if (q.replace(/[^a-z]/g, "").length < 3) return new Set();
   return new Set([...(names?.scores.values() ?? [])].filter((f) => [f.name ?? "", f.players, f.white, f.black].some((t) => fold(t).includes(q))).map((f) => f.id));
@@ -348,6 +350,28 @@ function tally(values) {
   const counts = new Map();
   for (const v of values) counts.set(v, (counts.get(v) ?? 0) + 1);
   return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+}
+
+/* ---------- Captured Pieces (the Tool's P3, J1): what each Side has taken, and who leads. ---------- */
+
+const VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+const none = () => ({ p: 0, n: 0, b: 0, r: 0, q: 0 });
+
+/**
+ * The pieces each Side has captured in [plies] (chess.js replay, the start Position first) up to ply
+ * [ply]: `white` counts the black pieces White took, `black` the white ones Black took, by kind. A
+ * pawn taken en passant counts, and a promoted pawn taken later counts as the piece it became.
+ * `lead` is the Material Lead from the pieces on the board at [ply] (pawn 1, knight and bishop 3,
+ * rook 5, queen 9), so a promotion counts: above 0 White leads, below 0 Black.
+ */
+export function capturedPieces(plies, ply) {
+  const out = { white: none(), black: none(), lead: 0 };
+  for (let k = 1; k <= ply; k++) {
+    const c = plies[k].captured;
+    if (c) out[c === c.toUpperCase() ? "black" : "white"][c.toLowerCase()]++;
+  }
+  for (const piece of plies[ply].pos.board) if (piece) out.lead += (piece === piece.toUpperCase() ? 1 : -1) * VALUES[piece.toLowerCase()];
+  return out;
 }
 
 const CAPTURE_ORDER = "PNBRQ";

@@ -22,7 +22,7 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, extname, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,7 +33,7 @@ const PROTOCOL = join(dirname(fileURLToPath(import.meta.url)), "..", "protocol")
 const entryVector = JSON.parse(await readFile(join(PROTOCOL, "vectors", "log-entry.json"), "utf8"));
 const codeVectors = JSON.parse(await readFile(join(PROTOCOL, "vectors", "log-code.json"), "utf8"));
 const { replay, startPosition, legalMoves, playMove, moveOfSan, squareName } = await import(join(PUBLIC, "chess.js"));
-const { verifyDay, expectedDay, readEntry, dayFigures, ZERO, openingOf, setNames, famousOf, famousLabel, NO_OPENING, OPENING_UNREAD, FOLLOW_PAST, FOLLOW_FLOOR, famousLeaves, famousFollowsFrom, followsOf, famousNamed } = await import(join(PUBLIC, "log.js"));
+const { verifyDay, expectedDay, readEntry, dayFigures, ZERO, openingOf, setNames, famousOf, famousLabel, NO_OPENING, OPENING_UNREAD, FOLLOW_PAST, FOLLOW_FLOOR, famousLeaves, famousFollowsFrom, followsOf, famousNamed, capturedPieces } = await import(join(PUBLIC, "log.js"));
 const OPENINGS = JSON.parse(await readFile(join(PUBLIC, "openings.json"), "utf8"));
 const FAMOUS = JSON.parse(await readFile(join(PUBLIC, "famous.json"), "utf8"));
 setNames({ openings: OPENINGS, famous: FAMOUS });
@@ -48,9 +48,9 @@ const FOLLOWS = [
   // The Opera Game's Philidor, left at 3...Nd7: opening theory only, so it follows nothing.
   { id: "theory", moves: ["e2e4","e7e5","g1f3","d7d6","d2d4","b8d7","f1c4","c7c6","e1g1","g8f6"], ending: "resignation", result: "1-0" },
 ];
-const { boardSvg } = await import(join(PUBLIC, "board.js"));
+const { boardSvg, capturedSvg, capturedLabel } = await import(join(PUBLIC, "board.js"));
 const { num } = await import(join(PUBLIC, "parts.js"));
-const { latestHeading, figureList, searchKind, readHash, logFailure, dayFailure, parseSan, findByMoves, findByFamous, findByCodeStart, moveStart, findByMoveStart, SAMPLES, FILE_SAMPLES, showsSampleSwitch, sampleHref, sampleOf, searchOf, searchHash } = await import(join(PUBLIC, "page.js"));
+const { latestHeading, figureList, searchKind, readHash, logFailure, dayFailure, parseSan, findByMoves, findByName, searchesNames, findByCodeStart, moveStart, findByMoveStart, SAMPLES, FILE_SAMPLES, showsSampleSwitch, sampleHref, sampleOf, searchOf, searchHash } = await import(join(PUBLIC, "page.js"));
 const { hugeSample } = await import(join(PUBLIC, "sample.js"));
 const { WORDLIST_FILE, WORDLIST_SHA256, parseWordList, logCode, codeNumber, digits, readCode, readCodeStart, suggest, SPACE } = await import(join(PUBLIC, "logcode.js"));
 
@@ -181,6 +181,15 @@ const FIXTURES = {
       });
       days.push({ day, entries });
     }
+    // Two Games with long opening names, for the search by name and the list's wrapping.
+    const named = [
+      ["e2e4 e7e6 d2d4 d7d5 b1c3 g8f6 c1g5 d5e4 c3e4 f8e7 g5f6 e7f6 g1f3 e8g8", "1-0"],
+      ["e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6 c1e3 e7e5 d4b3 c8e6 f2f3", "0-1"],
+    ];
+    for (const [i, [line, result]] of named.entries()) {
+      const moves = line.split(" "), dayOf = moves.map((_, k) => 1 + Math.floor(k / 3));
+      days[68].entries.push(entry({ id: `named-${i}`, moves, dayOf, endDay: dayOf.at(-1) + 1, ending: "resignation", result }));
+    }
     return seal("2026-09-25", days);
   },
 };
@@ -232,14 +241,22 @@ async function test() {
     assert.equal(html.split(INDEPENDENT).length - 1, 1, "the sentence is in the panel only");
     assert.ok(!/approved/i.test(html), "the page never says approved");
     const about = html.match(/<aside [^>]*id="about"[^>]*>(.*?)<\/aside>/)?.[1] ?? "";
-    // The owner's opening (three paragraphs, verbatim): what ChessFax is, and where the Tool's source is.
+    // Owner, 2026-12-08 (#39): a few plain sentences for a first-time visitor; the protocol has the rest.
     const opening = about.match(/<h2>What is this\?<\/h2>(.*?)<h3>/)?.[1] ?? "";
-    assert.equal((opening.match(/<p>/g) ?? []).length, 3, "three opening paragraphs");
-    assert.ok(opening.startsWith(" <p>ChessFax is a relay and public archive for correspondence chess played on the Light Phone III."), "the panel opens with what ChessFax is");
-    assert.ok(opening.includes('<a href="https://github.com/yarosz/light-chess">github.com/yarosz/light-chess</a>'), "the opening links the repository");
-    assert.ok(opening.includes("the Game ID is replaced with its SHA-256 hash"), "and says how the Game ID is published");
+    assert.equal((opening.match(/<p>/g) ?? []).length, 3, "three short opening paragraphs");
+    assert.ok(opening.startsWith(" <p>This is the ChessFax Public Log. It shows every finished online Game of"), "the panel opens with what the page is");
+    assert.ok(opening.includes('<a href="https://github.com/yarosz/light-chess">Chess for the Light Phone III</a>'), "the opening links the Tool's repository");
+    assert.ok(opening.includes("checks it by the same chess rules the phones use"), "and says the Relay checks each Move");
+    assert.ok(opening.includes("a Log code so either player can find their Game. It never publishes names, times of day or which phones played."), "what the log never shows, in a sentence of its own");
+    assert.ok(opening.includes('<b id="protocol">') && opening.includes('<a href="https://github.com/chessfax/protocol">source</a>') && opening.includes('<a href="https://github.com/chessfax/protocol/tags">versions</a>'), "the protocol version, its source and its versions");
+    assert.ok(!/<h3>What the Relay checks/.test(about), "no section on what the relay checks and keeps");
     assert.ok(html.includes('<a href="https://github.com/chessfax/relay/tree/log-witness">log-witness branch</a>'), "the Fingerprints link the witness branch in chessfax/relay");
-    assert.ok(html.includes('Source: <a href="https://github.com/chessfax/relay">github.com/chessfax/relay</a>'), "the page's source is chessfax/relay");
+    assert.ok(html.includes('The source is at <a href="https://github.com/chessfax/relay">github.com/chessfax/relay</a>'), "the page's source is chessfax/relay");
+    // Owner, 2026-12-08 (#39): the panel's sentences, chips and hover text use no colons.
+    const prose = [...about.matchAll(/<(p|h3|span)( class="(?:chip|foot)[^"]*"| tabindex="0" data-tip="[^"]*")?[^>]*>(.*?)<\/\1>/g)].filter((m) => !/class="json"/.test(m[0])).map((m) => m[3].replace(/<[^>]+>/g, ""));
+    const tips = [...about.matchAll(/data-tip="([^"]*)"/g)].map((m) => m[1]);
+    assert.ok(prose.length > 10 && tips.length >= 7, "the colon check reads the panel");
+    for (const t of [...prose, ...tips]) assert.ok(!t.includes(":"), `no colon in "${t}"`);
     assert.ok(html.includes("<title>ChessFax: Public Log</title>") && html.includes('<link rel="icon" href="favicon.ico"'));
   });
 
@@ -435,8 +452,22 @@ async function test() {
     assert.deepEqual([...famousNamed("Ka")], [], "three letters at least");
     assert.deepEqual([...famousNamed("acid")], []);
     const items = [...FOLLOWS.map(({ id, moves, ending, result }) => entry({ id: `s ${id}`, moves, dayOf: [1], endDay: 1, ending, result })), famousEntry(FAMOUS.find((f) => f.id === "opera"))].map((e) => ({ entry: readEntry(e) }));
-    assert.deepEqual(findByFamous(items, famousNamed("opera")).map((it) => it.entry.moves.length), [30, 33], "the follow and the whole replay");
-    assert.equal(findByFamous(items, famousNamed("Bauer")).length, 1);
+    assert.deepEqual(findByName(items, "opera").map((it) => it.entry.moves.length), [30, 33], "the follow and the whole replay");
+    assert.equal(findByName(items, "Bauer").length, 1);
+  });
+
+  await check("search: an opening or famous Game by name, every word in it, without case or accents", () => {
+    const busy = Object.values(FIXTURES.busy().records).flatMap((r) => r.entries).filter((e) => !e.redacted).map((e) => ({ entry: readEntry(e) }));
+    const names = (text) => [...new Set(findByName(busy, text).map((it) => it.entry.opening))].sort();
+    assert.deepEqual(names("French"), ["French Defense: Classical Variation, Burn Variation, Main Line"]);
+    assert.deepEqual(names("sicilian najdorf"), ["Sicilian Defense: Najdorf Variation, English Attack"]);
+    assert.deepEqual(names("Sicilian"), ["Sicilian Defense", "Sicilian Defense: Najdorf Variation, English Attack"]);
+    assert.deepEqual(names("najdorf sicilian"), names("sicilian najdorf"), "the words in any order");
+    assert.deepEqual(names("Sicilian French"), [], "every word, not any");
+    const famous = Object.values(FIXTURES["famous-all"]().records).flatMap((r) => r.entries).map((e) => ({ entry: readEntry(e) }));
+    assert.deepEqual(findByName(famous, "Opera").map((it) => it.entry.famous), ["The Opera Game: Morphy–Duke of Brunswick and Count Isouard, Paris 1858"]);
+    assert.deepEqual(findByName(famous, "grunfeld").map((it) => it.entry.famousId), ["byrne-fischer"], "by its opening, read without accents");
+    assert.ok(searchesNames("Ope") && !searchesNames("Op") && !searchesNames("e4"), "three letters at least");
   });
 
   await check("SAN disambiguation, en passant, promotion with check", () => {
@@ -460,6 +491,41 @@ async function test() {
     assert.equal(f.moves, 22);
     assert.equal(f.daysPerGame, 4);
     assert.equal(f.mateShare, 50);
+  });
+
+  await check("captured pieces: en passant, a promoted pawn taken as what it became, and the Material Lead", () => {
+    const none = { p: 0, n: 0, b: 0, r: 0, q: 0 };
+    // 1.e4 d5 2.exd5 c6 3.dxc6 Nf6 4.cxb7 Nbd7 5.bxa8=Q Nb6 6.Nf3 Nxa8: the pawn that took three times is a queen when Black takes it.
+    const promo = replay("e2e4 d7d5 e4d5 c7c6 d5c6 g8f6 c6b7 b8d7 b7a8q d7b6 g1f3 b6a8".split(" ")).plies;
+    assert.equal(promo.length, 13, "every Move legal");
+    assert.deepEqual(capturedPieces(promo, 0), { white: none, black: none, lead: 0 }, "nothing at the start");
+    assert.deepEqual(capturedPieces(promo, 9), { white: { ...none, p: 3, r: 1 }, black: none, lead: 3 + 5 + 8 }, "after bxa8=Q: three pawns and a rook, and the new queen counts");
+    const end = capturedPieces(promo, promo.length - 1);
+    assert.deepEqual(end.white, { ...none, p: 3, r: 1 });
+    assert.deepEqual(end.black, { ...none, q: 1 }, "the promoted pawn is taken as a queen");
+    assert.equal(end.lead, 3 + 5 - 1, "three pawns and a rook up, the pawn that became a queen gone");
+    // 1.e4 a6 2.e5 d5 3.exd6 e.p.: the pawn taken en passant was not on the square White moved to.
+    const ep = replay("e2e4 a7a6 e4e5 d7d5 e5d6".split(" ")).plies;
+    assert.deepEqual(capturedPieces(ep, 5), { white: { ...none, p: 1 }, black: none, lead: 1 });
+    assert.deepEqual(capturedPieces(ep, 4).white, none, "one ply earlier, nothing yet");
+    assert.equal(capturedLabel(end), "Captured by White: three pawns, a rook. Captured by Black: a queen. White is ahead by 7.");
+    assert.equal(capturedLabel(capturedPieces(promo, 0)), "Material is even.");
+    assert.equal(capturedLabel({ white: none, black: { ...none, n: 2 }, lead: -6 }), "Captured by Black: two knights. Black is ahead by 6.");
+  });
+
+  await check("the captured row: White's captures at the right end, Black's at the left, the lead inside the leader's end", () => {
+    const none = { p: 0, n: 0, b: 0, r: 0, q: 0 };
+    const svg = capturedSvg({ white: { ...none, p: 2, q: 1 }, black: { ...none, n: 1 }, lead: 7 });
+    const uses = [...svg.matchAll(/<use href="pieces\.svg#([^"]+)" x="([\d.-]+)"/g)].map((m) => [m[1], Number(m[2])]);
+    const at = (id) => uses.filter((u) => u[0] === id).map((u) => u[1]);
+    const unit = 360 / 312;
+    assert.deepEqual(at("geometric-captured-bP").map(Math.round), [Math.round(360 - 15 * unit), Math.round(360 - 20 * unit)], "pawns from the right edge, 5 apart");
+    assert.equal(Math.round(at("geometric-captured-bQ")[0]), Math.round(360 - (20 + 14.5) * unit), "the queen 14.5 further in");
+    assert.deepEqual(at("geometric-wN"), [0], "Black's knight at the left edge, drawn white");
+    assert.match(svg, /text-anchor="end">\+7<\/text>/, "+7 just inside White's end");
+    assert.match(svg, /aria-label="Captured by White: two pawns, a queen\. Captured by Black: a knight\. White is ahead by 7\."/);
+    assert.ok(!/<text/.test(capturedSvg({ white: { ...none, p: 1 }, black: { ...none, p: 1 }, lead: 0 })), "nothing when even");
+    assert.equal(capturedSvg({ white: none, black: none, lead: 0 }).match(/viewBox="([^"]+)"/)[1], svg.match(/viewBox="([^"]+)"/)[1], "the same height, empty or not");
   });
 
   await check("a log of three days verifies, the empty day included", async () => {
@@ -777,10 +843,10 @@ async function test() {
   await check("find by first Moves, in the page's own reading of SAN", () => {
     assert.deepEqual(parseSan("1. e4 e5 2. Nf3+ Nc6!?"), ["e4", "e5", "Nf3", "Nc6"]);
     assert.deepEqual(parseSan("1...e5"), ["e5"]);
-    // One search box: Moves have a digit or castling; Log code words have neither.
+    // One search box: Moves have a digit or castling; names and Log code words have neither.
     for (const t of ["e4", "1. f3 e5", "Nf3", "O-O", "o-o-o"]) assert.equal(searchKind(t), "moves", t);
     assert.deepEqual([0, 999, 1000, 25350, 1234567].map(num), ["0", "999", "1,000", "25,350", "1,234,567"]);
-    for (const t of ["scale ritzy wasp", "SCALE, RITZY", "yo-yo", "e"]) assert.equal(searchKind(t), "code", t);
+    for (const t of ["scale ritzy wasp", "SCALE, RITZY", "yo-yo", "e", "French", "Sicilian Najdorf"]) assert.equal(searchKind(t), "words", t);
     assert.equal(searchKind("  "), null);
     const { records } = FIXTURES["three-days"]();
     const all = Object.values(records).flatMap((r) => r.entries.map((e) => ({ entry: readEntry(e), day: r.day })));
@@ -839,7 +905,11 @@ async function test() {
     assert.match(html, /<body class="open"/);
     assert.ok(!/<aside [^>]*id="about"[^>]*inert/.test(html), "the open panel is not inert");
     assert.match(html, /id="what" aria-expanded="true"/);
-    for (const label of ["The phones and the Relay", "Opponent's name: never sent", "Seat secret: the Relay stores only a hash", "No chess rules", "The Relay's record", "The log entry", "sample values"]) assert.ok(html.includes(label), label);
+    for (const label of ["The phones and the Relay", "Never sends your opponent's name", "Checks every Move by the chess rules", "Keeps the clock", "Seals and publishes the log each day", "The Relay's record", "The log entry", "sample values"]) assert.ok(html.includes(label), label);
+    const about = html.match(/<aside [^>]*id="about"[^>]*>([\s\S]*?)<\/aside>/)?.[1] ?? "";
+    assert.equal((about.match(/class="chip/g) ?? []).length, 7, "two chips a phone, three for the Relay");
+    for (const stale of ["No chess rules", "not checked", "as Seat W sent it", "Rules state", "Contact", "referee"]) assert.ok(!about.includes(stale), stale);
+    assert.match(about, /<b id="protocol">3\.2<\/b>/, "the protocol version, as /health says it");
     assert.match(html, /<dd id="sCode">ebay paper spout<\/dd>/, "the sample's Log code, from the word list");
   });
 
@@ -881,7 +951,7 @@ async function test() {
     assert.match(html, /<div class="samplebar" id="samplebar" role="status">Sample data, not real Games\. <a id="sampleLeave" href="\/\?check=1">Leave the sample<\/a><\/div>/);
     assert.match(html, /<body class="sample/);
     assert.match(html, /70\/70 days match/, "Check runs on the sample's own Fingerprints");
-    assert.match(html, /<b>107<\/b><span>Games, all time<\/span>/);
+    assert.match(html, /<b>109<\/b><span>Games, all time<\/span>/);
     assert.ok(seen.includes("/sample/full.json"), "the sample file was read");
     assert.deepEqual(seen.filter((p) => p === "/health" || p.startsWith("/v")), [], "no Relay request");
     const lone = await page("unpublished", "?sample=lone-king");
@@ -989,6 +1059,26 @@ async function test() {
     assert.ok(asked.length > 1 && asked.every((u) => ["/health", "/v3/log", "/v3/log/day"].includes(u)), `the Relay is asked only GET /v3/log and POST /v3/log/day, with no query: ${asked.join(", ")}`);
   });
 
+  await check("(browser) find Games by an opening or famous Game's name, beside the Log codes", async () => {
+    const french = await page("busy", "#q=French");
+    assert.match(french, /<span class="op">French Defense: Classical Variation, Burn Variation, Main Line<\/span>/, "French finds the French Defense");
+    assert.match(french, /<b id="dayName">1 Game<\/b>/);
+    const najdorf = await page("busy", "#q=Sicilian%20Najdorf");
+    assert.match(najdorf, /<b id="dayName">1 Game<\/b>/);
+    assert.ok(najdorf.includes("Sicilian Defense: Najdorf Variation, English Attack"));
+    const opera = await page("famous-all", "#q=Opera");
+    assert.match(opera, /<span class="op">The Opera Game: Morphy–Duke of Brunswick and Count Isouard, Paris 1858<\/span>/);
+    // A start of three letters that is both in a name and a Log code's start lists both groups.
+    const busy = Object.values(FIXTURES.busy().records).flatMap((r) => r.entries).filter((e) => !e.redacted).map((e) => ({ entry: readEntry(e) }));
+    const start = ["gam", "que", "ita", "kin", "fre", "sic", "sca", "def", "ope", "bar", "pa", "mat", "fool"].find((t) => t.length >= 3 && findByName(busy, t).length && busy.some((it) => logCode(it.entry.gameHash, words).startsWith(t)));
+    assert.ok(start, "the busy fixture has a start in both a name and a Log code");
+    const both = await page("busy", `?q=${start}`);
+    assert.ok(both.indexOf(">Opening or famous Game \u00b7") > 0 && both.indexOf(">Opening or famous Game \u00b7") < both.indexOf(">Log code \u00b7"), `"${start}": the name group, then the Log code group`);
+    const html = await page("busy");
+    assert.match(html, /placeholder="Moves, opening, famous Game or Log code"/);
+    assert.match(html, /aria-label="Find Games by their first Moves \(e4 e5\), their opening \(French, Sicilian Najdorf\), a famous Game \(Opera\) or their Log code \(three words\)"/);
+  });
+
   await check("(browser) the replay's caption shows the Game's Log code", async () => {
     const code = logCode(scandi.game, words);
     assert.match(code, /^[a-z-]+ [a-z-]+ [a-z-]+$/);
@@ -1010,7 +1100,7 @@ async function test() {
     assert.deepEqual(tipped.filter((t) => !t.startsWith('<p class="lbl"')), [], "only the Fingerprints label keeps one");
     assert.ok(!/class="sfig" tabindex/.test(main), "figures are not Tab stops");
     assert.match(main, /class="spark"/, "the Games-per-day chart stays");
-    assert.match(main, /<small>\d+ Moves? · \d+ days?<\/small>/, "Move count and days on a row");
+    assert.match(main, /<small class="meta">\d+ Moves? · \d+ days?<\/small>/, "Move count and days on a row");
     assert.match(main, /<button type="button" class="link ok-c" data-fp="2026-12-03">verified<\/button>/, "verified goes to the day's Fingerprint");
     assert.match(main, /<div data-day="2026-12-03" role="button" tabindex="0" aria-label="3 Dec 2026, 6 Games, Fingerprint [0-9a-f]{64}" class="sel"/, "the day shown, outlined");
     assert.match(main, /<p class="fpline" id="fpline">3 Dec 2026: Fingerprint <code>[0-9a-f]{64}<\/code>, day before <code>[0-9a-f]{64}<\/code><\/p>/, "its Fingerprints in full");
@@ -1041,6 +1131,80 @@ async function test() {
     assert.match(html, /<button type="button" data-k="\d+" class="leaves" title="Leaves [^"]+ here"/, "the replay marks the Move that leaves it");
   });
 
+  await check("(browser) one way through time: wheel, trackpad and finger on the board and the Move list, clicks and keys", async () => {
+    const server = await serve("famous", 0, true);
+    const d = await drive(`http://127.0.0.1:${server.address().port}/#2026-12-06`);
+    try {
+      await d.until(`document.querySelector("#moves button[data-k]")`);
+      const at = () => d.evaluate(`Number(document.getElementById("board").getAttribute("aria-valuenow"))`);
+      const settle = () => new Promise((r) => setTimeout(r, 400));
+      const end = await at();
+      assert.equal(end, 45, "the Immortal Game opens at its last Move");
+      assert.equal(await d.evaluate(`document.getElementById("board").getAttribute("aria-valuetext")`), "Move 23, White: Be7#");
+      assert.equal(await d.evaluate(`document.querySelectorAll("#slider, #prev, #next, .scrub").length`), 0, "no slider and no on-screen arrows");
+      const captured = () => d.evaluate(`document.querySelector("#captured svg").getAttribute("aria-label")`);
+      assert.equal(await captured(), "Captured by White: three pawns. Captured by Black: two pawns, a bishop, two rooks, a queen. Black is ahead by 21.");
+      await d.wheel("#board", -100);
+      assert.equal(await at(), 44, "a wheel's notch over the board is one Move back");
+      const scrollY = await d.evaluate("scrollY");
+      await d.wheel("#board", 100);
+      assert.equal(await at(), 45, "and one forward");
+      assert.equal(await d.evaluate("scrollY"), scrollY, "the page did not scroll");
+      for (let i = 0; i < 10; i++) await d.wheel("#board", -12);
+      assert.equal(await at(), 42, "a trackpad's 120 px is three steps of 40, not ten");
+      for (let i = 0; i < 4; i++) await d.wheel("#moves", -100);
+      assert.equal(await at(), 38, "the wheel over the Move list steps too");
+      assert.equal(await d.evaluate(`document.querySelector('#moves [aria-current="true"]').dataset.k`), "38", "and the list highlights the Move shown");
+      assert.notEqual(await captured(), "Captured by White: three pawns. Captured by Black: two pawns, a bishop, two rooks, a queen. Black is ahead by 21.", "the captured row follows the Move shown");
+      await d.swipe("#board", 0, 120);
+      assert.equal(await at(), 33, "a finger dragged down the board goes back, 24 px a step");
+      await d.swipe("#moves", 48, 0);
+      assert.equal(await at(), 31, "a finger dragged right on the Move list goes back too");
+      await d.swipe("#moves", 0, -96);
+      assert.equal(await at(), 35, "a finger dragged up the Move list goes forward, as a page scrolls");
+      await d.evaluate(`document.getElementById("board").focus(), 0`);
+      await d.key("Home");
+      assert.equal(await at(), 0, "Home on the focused board goes to the start");
+      await d.key("ArrowRight");
+      await d.key("ArrowDown");
+      assert.equal(await at(), 2, "arrows step");
+      await settle();
+      await d.click('#moves button.num[data-to="5"]');
+      assert.equal(await at(), 5, "a Move number jumps to its row's White Move");
+      await d.click('#moves button[data-k="8"]');
+      assert.equal(await at(), 8, "a Move jumps to itself");
+      await d.key("End");
+      await settle();
+      const offCenter = await d.evaluate(`(() => { const m = document.getElementById("moves"), b = m.querySelector('[aria-current="true"]'); return Math.abs(b.offsetTop + b.offsetHeight / 2 - m.scrollTop - m.clientHeight / 2); })()`);
+      const atBottom = await d.evaluate(`(() => { const m = document.getElementById("moves"); return m.scrollHeight - m.clientHeight - m.scrollTop < 2; })()`);
+      assert.ok(offCenter < 30 || atBottom, "the Move shown is in the middle of the list, or the list is at its end");
+    } finally {
+      await d.close();
+      server.close();
+    }
+  });
+
+  await check("(browser) a long name is read in full in the Game list, on a desktop and a phone", async () => {
+    const server = await serve("famous-all", 0, true);
+    const d = await drive(`http://127.0.0.1:${server.address().port}/#2026-12-08`);
+    try {
+      for (const [width, height] of [[1440, 1000], [390, 900]]) {
+        await d.viewport(width, height);
+        await d.until(`document.querySelector("#games .op")`);
+        const rows = await d.evaluate(`[...document.querySelectorAll("#games button")].map((b) => {
+          const op = b.querySelector(".op"), r = op.getBoundingClientRect(), box = b.getBoundingClientRect(), meta = b.querySelector(".meta").getBoundingClientRect();
+          return { text: op.textContent, whole: op.scrollHeight <= op.clientHeight + 1 && op.scrollWidth <= op.clientWidth + 1, inside: r.right <= box.right, clear: meta.top >= r.bottom - 1 || meta.left >= r.right };
+        })`);
+        const opera = rows.find((r) => r.text === "The Opera Game: Morphy–Duke of Brunswick and Count Isouard, Paris 1858");
+        assert.ok(opera, `${width}: the Opera Game's row`);
+        for (const r of rows) assert.ok(r.whole && r.inside && r.clear, `${width}: "${r.text}" is shown whole, clear of the Move count`);
+      }
+    } finally {
+      await d.close();
+      server.close();
+    }
+  });
+
   await check("(browser) a live Game replays without day labels", async () => {
     const html = await page("mixed", `#2026-12-03/${live.h.slice(0, 12)}`);
     const moves = html.slice(html.indexOf('id="moves"'), html.indexOf('id="chainrow"'));
@@ -1058,9 +1222,11 @@ async function test() {
 const hexOf = (n) => n.toString(16).padStart(10, "0") + "0".repeat(54);
 
 /** A function that loads a URL in headless Chrome and returns the DOM it drew, or null without Chrome. */
+const chromeBin = () =>
+  [process.env.CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser"].find((p) => p && existsSync(p));
+
 async function chrome() {
-  const paths = [process.env.CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser"];
-  const bin = paths.find((p) => p && existsSync(p));
+  const bin = chromeBin();
   if (!bin) return null;
   return (url, extra = []) =>
     new Promise((resolve, reject) => {
@@ -1073,6 +1239,85 @@ async function chrome() {
         else resolve(stdout);
       });
     });
+}
+
+/**
+ * Opens [url] in headless Chrome and drives it over the DevTools protocol, with real wheel, touch,
+ * mouse and key input: what --dump-dom cannot do. Returns null without Chrome.
+ */
+async function drive(url, { width = 1440, height = 1000 } = {}) {
+  const bin = chromeBin();
+  if (!bin) return null;
+  const profile = mkdtempSync(join(tmpdir(), "relay-drive-"));
+  const args = ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", `--user-data-dir=${profile}`, "--remote-debugging-port=0", `--window-size=${width},${height}`, "about:blank"];
+  if (process.platform === "linux") args.unshift("--no-sandbox");
+  const proc = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"] });
+  const endpoint = await new Promise((resolve, reject) => {
+    let seen = "";
+    proc.stderr.on("data", (d) => {
+      seen += d;
+      const m = seen.match(/DevTools listening on (ws:\/\/\S+)/);
+      if (m) resolve(m[1]);
+    });
+    proc.on("exit", () => reject(new Error("Chrome exited before it listened")));
+  });
+  const target = await (await fetch(`http://127.0.0.1:${new URL(endpoint).port}/json/new?${encodeURIComponent(url)}`, { method: "PUT" })).json();
+  const sock = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve) => (sock.onopen = resolve));
+  let id = 0;
+  const waiting = new Map();
+  sock.onmessage = (m) => {
+    const msg = JSON.parse(m.data);
+    waiting.get(msg.id)?.(msg);
+    waiting.delete(msg.id);
+  };
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      waiting.set(++id, (msg) => (msg.error ? reject(new Error(`${method}: ${msg.error.message}`)) : resolve(msg.result)));
+      sock.send(JSON.stringify({ id, method, params }));
+    });
+  const evaluate = async (expression) => (await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result.value;
+  const center = (selector) => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  return {
+    evaluate,
+    async until(expression, ms = 20000) {
+      for (const t0 = Date.now(); Date.now() - t0 < ms; await new Promise((r) => setTimeout(r, 50))) if (await evaluate(expression)) return;
+      throw new Error(`timed out waiting for ${expression}`);
+    },
+    async wheel(selector, deltaY, deltaX = 0) {
+      const { x, y } = await center(selector);
+      await send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX, deltaY });
+    },
+    async swipe(selector, dx, dy, steps = 10) {
+      const { x, y } = await center(selector);
+      await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      for (let i = 1; i <= steps; i++) await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + (dx * i) / steps, y: y + (dy * i) / steps }] });
+      await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    },
+    async click(selector) {
+      const { x, y } = await center(selector);
+      for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+    },
+    async key(key) {
+      const code = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35 }[key];
+      for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code });
+    },
+    /** Lays the page out at [width] by [height] CSS pixels, as a phone does below 600. */
+    async viewport(width, height) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 600 });
+    },
+    async close() {
+      const gone = new Promise((resolve) => proc.once("exit", resolve));
+      // Browser.close lets Chrome stop its helper processes, which otherwise keep writing to the
+      // profile after the main process exits (ENOTEMPTY on Linux runners).
+      await Promise.race([send("Browser.close").catch(() => {}), gone]);
+      const late = setTimeout(() => proc.kill(), 5000);
+      await gone;
+      clearTimeout(late);
+      sock.close();
+      rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    },
+  };
 }
 
 // A Position from FEN for perft: only the fields replay() keeps.
@@ -1108,7 +1353,7 @@ async function serve(name, port, quiet = false) {
   const server = createServer(async (req, res) => {
     const path = new URL(req.url, "http://x").pathname;
     seen.push(req.url);
-    if (path === "/health") return json(res, 200, { status: "ok", protocol: "3.0", majors: [1, 2, 3], commit: "fda93c1e0c2d4b6a8e0f1a2b3c4d5e6f7a8b9c0d" });
+    if (path === "/health") return json(res, 200, { status: "ok", protocol: "3.2", majors: [1, 2, 3], commit: "fda93c1e0c2d4b6a8e0f1a2b3c4d5e6f7a8b9c0d" });
     if (req.method === "GET" && path === "/v3/log") return log ? json(res, 200, log) : json(res, 404, { error: "not_found" });
     if (req.method === "POST" && path === "/v3/log/day") {
       let day = null;

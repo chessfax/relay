@@ -97,3 +97,58 @@ export function boardSvg({ board, lastMove = null, selected = -1, check = -1, sp
     "</svg>"
   );
 }
+
+/* ---------- Captured Pieces under the board, as the Tool's CapturedRow (DESIGN.md P3, E13, J1). ---------- */
+
+const KINDS = ["p", "n", "b", "r", "q"];
+const KIND_NAMES = { p: ["pawn", "pawns"], n: ["knight", "knights"], b: ["bishop", "bishops"], r: ["rook", "rooks"], q: ["queen", "queens"] };
+const COUNT_WORDS = ["", "a", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+
+/** The row's label: "Captured by White: two pawns, a queen. Captured by Black: a knight. White is ahead by 7." */
+export function capturedLabel({ white, black, lead }) {
+  const side = (name, counts) => {
+    const parts = KINDS.filter((k) => counts[k]).map((k) => `${COUNT_WORDS[counts[k]] ?? counts[k]} ${KIND_NAMES[k][counts[k] === 1 ? 0 : 1]}`);
+    return parts.length ? `Captured by ${name}: ${parts.join(", ")}. ` : "";
+  };
+  const ahead = lead ? `${lead > 0 ? "White" : "Black"} is ahead by ${Math.abs(lead)}.` : "Material is even.";
+  return side("White", white) + side("Black", black) + ahead;
+}
+
+// The Tool's row is 312 dp wide under a 312 dp board, its drawings 15 dp, fanned 5 dp within a kind
+// and 14.5 dp between kinds; here the same proportions at the page's board width.
+const ROW_SCALE = (8 * CELL) / 312;
+const DRAWING = 15 * ROW_SCALE, FAN = 5 * ROW_SCALE, NEXT_KIND = 14.5 * ROW_SCALE;
+
+/**
+ * The Captured Pieces row for [captured] (log.js capturedPieces), as wide as the board: White's
+ * captures from the right edge inwards, queen to pawn reading left to right, Black's from the left
+ * edge, pawn to queen; the Material Lead just inside the leading Side's end. A captured black piece
+ * is the white drawing with a gray body (the sprite's captured-b ids). Always the same height, so
+ * nothing moves when the first piece is taken.
+ */
+export function capturedSvg(captured, sprite = "pieces.svg") {
+  const width = 8 * CELL;
+  const uses = [];
+  /** Draws one Side's end, outer piece first so an inner one lies over it; returns its inner edge's distance from the edge. */
+  const end = (counts, fromRight, id) => {
+    let at = -NEXT_KIND, inner = 0;
+    for (const k of KINDS) {
+      if (!counts[k]) continue;
+      at += NEXT_KIND - FAN;
+      for (let i = 0; i < counts[k]; i++) {
+        at += FAN;
+        const x = fromRight ? width - DRAWING - at : at;
+        uses.push(`<use href="${sprite}#${id(k)}" x="${n(x)}" y="0" width="${n(DRAWING)}" height="${n(DRAWING)}"/>`);
+      }
+      inner = at + DRAWING;
+    }
+    return inner;
+  };
+  const right = end(captured.white, true, (k) => `${PIECE_SET}-captured-b${k.toUpperCase()}`);
+  const left = end(captured.black, false, (k) => `${PIECE_SET}-w${k.toUpperCase()}`);
+  const size = DRAWING * 0.72, gap = 3 * ROW_SCALE;
+  const lead = captured.lead
+    ? `<text x="${n(captured.lead > 0 ? width - right - gap : left + gap)}" y="${n(DRAWING * 0.74)}" font-size="${n(size)}" fill="${gray(SHADES.DARK_SQUARE)}" text-anchor="${captured.lead > 0 ? "end" : "start"}">+${Math.abs(captured.lead)}</text>`
+    : "";
+  return `<svg class="captured" viewBox="0 0 ${width} ${n(DRAWING)}" role="img" aria-label="${capturedLabel(captured)}">${uses.join("")}${lead}</svg>`;
+}

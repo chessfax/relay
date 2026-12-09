@@ -6,7 +6,7 @@
 // is wired here only if its element is in the page.
 
 import { replay } from "./chess.js";
-import { ZERO, verifyDay, expectedDay, readEntry, dayFigures, sha256hex, loadNames, famousNamed } from "./log.js";
+import { ZERO, verifyDay, expectedDay, readEntry, dayFigures, sha256hex, loadNames, famousNamed, foldName } from "./log.js";
 import { WORDLIST_FILE, WORDLIST_SHA256, parseWordList, logCode, codeNumber, digits, readCode, readCodeStart, suggest } from "./logcode.js";
 import { hugeSample } from "./sample.js";
 import { esc, num, plural, dayLabel, utcDay, addDays, tips, panel, strip, calendar, gameList, pickFirst, viewer, chainRow } from "./parts.js";
@@ -178,14 +178,30 @@ export const findByMoves = (items, prefix) =>
   items.filter(({ entry: e }) => !e.redacted && prefix.length <= e.moves.length && ((sans) => sans.length === prefix.length && sans.every((s, i) => s === prefix[i]))(sansOf(e, prefix.length)));
 
 /**
- * What the search box holds: Moves when it has a digit or castling ("e4", "1. f3", "O-O"), else a
- * Log code (words from the list, which have no digits). An empty box is neither.
+ * What the search box holds: Moves when it has a digit or castling ("e4", "1. f3", "O-O"), else
+ * words, read both as a name and as a Log code (the list's words have no digits). An empty box is
+ * neither.
  */
-export const searchKind = (text) => (!text.trim() ? null : /[0-9]|\bo-o\b/i.test(text) ? "moves" : "code");
+export const searchKind = (text) => (!text.trim() ? null : /[0-9]|\bo-o\b/i.test(text) ? "moves" : "words");
 
-/** The items that replay or follow (PV63) one of the famous Games [ids] (from famousNamed). */
-export const findByFamous = (items, ids) =>
-  items.filter(({ entry: e }) => !e.redacted && (ids.has(e.famousId) || ids.has(e.follows?.id)));
+/** Whether [text] is long enough to search names by: three letters, as famousNamed asks. */
+export const searchesNames = (text) => foldName(text).replace(/[^a-z]/g, "").length >= 3;
+
+/**
+ * The items named by [text]: every word of it is in the Game's opening name or famous label
+ * ("sicilian najdorf", "Opera"), or it names a famous Game the Game replays or follows by its
+ * players (famousNamed: "Fischer"). Read without case or accents.
+ */
+export function findByName(items, text) {
+  const words = foldName(text).split(/[\s,:;]+/).filter(Boolean);
+  const ids = famousNamed(text);
+  return items.filter(({ entry: e }) => {
+    if (e.redacted || !e.moves.length) return false;
+    if (ids.has(e.famousId) || ids.has(e.follows?.id)) return true;
+    const name = foldName(`${e.famous ?? ""} ${e.follows?.label ?? ""} ${e.opening}`);
+    return words.every((w) => name.includes(w));
+  });
+}
 
 /** The items whose Log code (as words from [words]) passes [test], from readCodeStart; none redacted. */
 export const findByCodeStart = (items, words, test) =>
@@ -341,7 +357,8 @@ async function showDay(day, gameHash = null) {
 
 /**
  * Runs [find] over every entry once all days are read; [stale] says when the input has moved on. The
- * heading is the number found ("1 Game"), not the typed text, which is in the box already.
+ * heading is the number found ("1 Game"), not the typed text, which is in the box already. Returns
+ * the number of Games found, or nothing when the search stopped.
  */
 async function across(find, stale, opts = {}) {
   ui.cal?.select(null);
@@ -388,9 +405,10 @@ async function across(find, stale, opts = {}) {
   const count = !opts.groups && found.length > shown.length ? `the latest ${shown.length} shown` : "";
   showList(title, count, shown, { showDay: true, empty: opts.empty ?? "No Games.", at: opts.at });
   if (!pickFirst($("games"))) ui.viewer.clear();
+  return games;
 }
 
-/** The one search box: Moves ("e4 e5") or a Log code (three words), told apart by searchKind. */
+/** The one search box: Moves ("e4 e5"), or words: a name ("French", "Opera") and a Log code at once. */
 function wireSearch() {
   const q = $("q"), sugg = $("sugg");
   const back = () => state.log.days.length && showDay(state.day ?? state.log.days[state.log.days.length - 1].day);
@@ -403,49 +421,35 @@ function wireSearch() {
     const sans = parseSan(text);
     across((items) => findByMoves(items, sans), () => q.value !== text, { empty: "No Game starts with these Moves.", at: sans.length });
   };
-  const byCode = (text) => {
+  const byWords = async (text) => {
     suggestFor(text);
-    // A famous Game's name or players ("Immortal", "Fischer"): its replays and follows first, then
-    // any Log code that starts the same way (PV63).
-    const fam = famousNamed(text);
-    if (fam.size) {
-      const read = state.words ? readCodeStart(text, state.words) : null, words = state.words;
-      const FAMOUS = "Famous Game", CODE = "Log code";
-      across((items) => [
-        ...findByFamous(items, fam).map((it) => ({ ...it, group: FAMOUS })),
-        ...(read?.test ? findByCodeStart(items, words, read.test).map((it) => ({ ...it, group: CODE })) : []),
-      ], () => q.value !== text, { empty: read?.test ? "No Game has a Log code that starts this way." : "No Game replays or follows this famous Game.", groups: [FAMOUS, CODE] });
-      return;
-    }
-    if (!state.words) {
-      ui.cal?.select(null);
-      ui.chain?.select(null);
-      ui.viewer.clear();
-      showList("Log code", `<span class="bad-c">the word list could not be read</span>`, [], { empty: "" });
-      return;
-    }
-    // Games are listed from the first letter on, narrowing as more is typed: three whole words name one.
-    const read = readCodeStart(text, state.words);
+    // Games are listed from the first letter on, narrowing as more is typed: three whole words name
+    // one Log code. From three letters the words are also a name: an opening or a famous Game.
+    const read = state.words ? readCodeStart(text, state.words) : null;
     const start = moveStart(text);
-    q.classList.toggle("bad", !read.test && !start);
-    if (start) {
-      const words = state.words, test = read.test;
-      const MOVE = "First Move", CODE = "Log code";
-      across((items) => [
-        ...findByMoveStart(items, start).map((it) => ({ ...it, group: MOVE, at: 1 })),
-        ...(test ? findByCodeStart(items, words, test).map((it) => ({ ...it, group: CODE })) : []),
-      ], () => q.value !== text, { empty: "No Game starts this way.", groups: [MOVE, CODE] });
-      return;
-    }
-    if (!read.test) {
+    const named = searchesNames(text);
+    const words = state.words, test = read?.test;
+    const notCode = !state.words ? "the word list could not be read" : read.words.length > 3 ? "three words only" : `not in the word list: ${esc(read.unknown.join(", "))}`;
+    if (!test && !start && !named) {
+      q.classList.toggle("bad", Boolean(state.words));
       ui.cal?.select(null);
       ui.chain?.select(null);
       ui.viewer.clear();
-      showList("Log code", read.words.length > 3 ? "three words only" : `not in the word list: ${esc(read.unknown.join(", "))}`, [], { empty: "" });
+      showList("Log code", state.words ? notCode : `<span class="bad-c">${notCode}</span>`, [], { empty: "" });
       return;
     }
-    const words = state.words;
-    across((items) => findByCodeStart(items, words, read.test), () => q.value !== text, { empty: "No Game has a Log code that starts this way." });
+    const MOVE = "First Move", NAME = "Opening or famous Game", CODE = "Log code";
+    const groups = [start && MOVE, named && NAME, test && CODE].filter(Boolean);
+    const label = (group) => (it) => (groups.length > 1 ? { ...it, group } : it);
+    const found = await across((items) => [
+      ...(start ? findByMoveStart(items, start).map((it) => ({ ...label(MOVE)(it), at: 1 })) : []),
+      ...(named ? findByName(items, text).map(label(NAME)) : []),
+      ...(test ? findByCodeStart(items, words, test).map(label(CODE)) : []),
+    ], () => q.value !== text, {
+      empty: start ? "No Game starts this way." : test ? "No Game has this name or a Log code that starts this way." : `No opening or famous Game has this name, and as a Log code: ${notCode}.`,
+      groups: groups.length > 1 ? groups : undefined,
+    });
+    if (found === 0 && !test && !start && q.value === text) q.classList.add("bad");
   };
   q.addEventListener("input", () => {
     const text = q.value;
@@ -459,7 +463,7 @@ function wireSearch() {
     }
     history.replaceState(null, "", searchHash(text));
     if (kind === "moves") byMoves(text);
-    else byCode(text);
+    else byWords(text);
   });
   sugg.addEventListener("click", (ev) => {
     const b = ev.target.closest("button[data-w]");
@@ -552,7 +556,7 @@ function sampleSwitch(current) {
 async function main() {
   tips($("tip"));
   const about = panel({ button: $("what"), panel: $("about"), scrim: $("scrim"), close: $("close") });
-  ui.viewer = viewer({ board: $("board"), slider: $("slider"), prev: $("prev"), next: $("next"), status: $("status"), moves: $("moves") });
+  ui.viewer = viewer({ board: $("board"), status: $("status"), moves: $("moves"), captured: $("captured") });
   const params = new URLSearchParams(location.search);
   const asked = searchOf(location.href);
   if (asked.replace) history.replaceState(null, "", asked.replace);
@@ -580,14 +584,15 @@ async function main() {
     $("samplebar").hidden = false;
     $("sampleLeave").href = sampleHref(location.href, null);
     document.body.classList.add("sample");
-    $("commit").textContent = "not read (sample data)";
+    $("commit").textContent = $("protocol").textContent = "not read (sample data)";
   }
   if (!sampleData) relayJson("/health")
     .then((h) => {
       const sha = typeof h.commit === "string" && /^[0-9a-f]{7,40}$/.test(h.commit) ? h.commit : null;
       $("commit").innerHTML = sha ? `<a href="${REPO}/commit/${sha}">${sha.slice(0, 7)}</a>` : esc(h.commit ?? "unknown");
+      $("protocol").textContent = typeof h.protocol === "string" && /^\d+\.\d+$/.test(h.protocol) ? h.protocol : "unknown";
     })
-    .catch(() => ($("commit").textContent = "unavailable"));
+    .catch(() => ($("commit").textContent = $("protocol").textContent = "unavailable"));
   state.words = await loadWords();
   if (!state.words) $("wlnote").hidden = false;
   sample();
