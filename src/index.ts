@@ -18,6 +18,7 @@ import { isRefusedPlainHttp } from "./limits";
 import { PublicLog, utcDay } from "./log";
 import { PINS, servedOf, type Dialect, type Major } from "./majors";
 import { Matchmaker } from "./matchmaker";
+import { NoteStore, notesOf } from "./notes/store";
 import * as ops from "./ops";
 import { PAGE_HEADERS } from "./page";
 import {
@@ -42,7 +43,7 @@ import { serveV3 } from "./v3/pipeline";
 import { V3 } from "./v3/routes";
 import { SURVIVES_RETIREMENT, resolve, type NamesOf, type RouteName } from "./wire";
 
-export { AddressKey, CorrespondenceGame, Heartbeat, Matchmaker, PublicLog };
+export { AddressKey, CorrespondenceGame, Heartbeat, Matchmaker, NoteStore, PublicLog };
 
 // The main module exports only handlers and Durable Object classes: workerd refuses anything else.
 /** The Public Log's sealing, the Matchmaker summary and the feedback purge; every other trigger is the 5-minute Heartbeat. */
@@ -104,10 +105,11 @@ async function heartbeat(env: Env, now: number): Promise<void> {
 
 /**
  * 00:05 UTC: seal each community's Public Log up to yesterday, write yesterday's Matchmaker summary,
- * and delete Beta feedback past its 90 days.
+ * delete Beta feedback past its 90 days, and delete the store of notes' uses and results past their
+ * days (protocol v3.4).
  */
 async function daily(env: Env, now: number): Promise<void> {
-  const purged = Promise.allSettled([purgeFeedback(env, now)]);
+  const purged = Promise.allSettled([purgeFeedback(env, now), notesOf(env).sweep(now)]);
   const settled = await Promise.all(
     COMMUNITIES.map(async (c) => {
       const [sealed, summary] = await Promise.allSettled([

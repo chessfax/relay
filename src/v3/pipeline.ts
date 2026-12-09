@@ -6,13 +6,14 @@ import { bearerHash, body, limited, ticketHash } from "../http";
 import type { Dialect } from "../majors";
 import { asObject, checkVersion } from "../protocol";
 
-export type LimitKind = "create" | "redeem" | "match" | "log";
+export type LimitKind = "create" | "redeem" | "match" | "log" | "note";
 
 const LIMITS: Record<LimitKind, { narrow: (env: Env) => RateLimit; wide: (env: Env) => RateLimit; what: string }> = {
   create: { narrow: (env) => env.CREATE_LIMITER, wide: (env) => env.CREATE_WIDE_LIMITER, what: "Games created" },
   redeem: { narrow: (env) => env.REDEEM_LIMITER, wide: (env) => env.REDEEM_WIDE_LIMITER, what: "invite redemptions" },
   match: { narrow: (env) => env.MATCH_LIMITER, wide: (env) => env.MATCH_WIDE_LIMITER, what: "matchmaking requests" },
   log: { narrow: (env) => env.LOG_LIMITER, wide: (env) => env.LOG_WIDE_LIMITER, what: "Public Log searches and entry reads" },
+  note: { narrow: (env) => env.NOTE_LIMITER, wide: (env) => env.NOTE_WIDE_LIMITER, what: "note settles and renewals" },
 };
 
 export interface V3Context {

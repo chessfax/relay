@@ -241,7 +241,8 @@ describe("contactKey beside v2's contact", () => {
     expect(res.json.error.code).toBe("bad_request");
   });
 
-  it("/health says protocol 3.2", async () => {
-    expect((await call("GET", "/health")).json.protocol).toBe("3.2");
+  it("/health says protocol 3.2 or later", async () => {
+    const [major, minor] = (await call("GET", "/health")).json.protocol.split(".").map(Number);
+    expect(major === 3 && minor >= 2).toBe(true);
   });
 });
