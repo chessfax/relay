@@ -3,7 +3,8 @@
 // its migrations (v3, the transfer from the old script, README.md "Renaming the Worker", and the
 // classes created since) replaced by one that creates every bound class as SQLite-backed. A local
 // wrangler dev has no old script to transfer from, and doesn't read transferred classes as
-// SQLite-backed, so without this every Durable Object would fail on its first SQL statement.
+// SQLite-backed, so without this every Durable Object would fail on its first SQL statement. Paths
+// are made relative to .wrangler/, where the file is written.
 // Nothing here is ever deployed.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -27,6 +28,7 @@ delete config.env;
 config.main = join("..", config.main);
 config.assets = { ...config.assets, directory: join("..", config.assets.directory) };
 config.migrations = [{ tag: "v3", new_sqlite_classes: bound }];
+config.d1_databases = config.d1_databases.map((d) => ({ ...d, migrations_dir: join("..", d.migrations_dir) }));
 
 mkdirSync(join(relay, ".wrangler"), { recursive: true });
 writeFileSync(join(relay, ".wrangler", "wrangler.dev.json"), JSON.stringify(config, null, 2) + "\n");

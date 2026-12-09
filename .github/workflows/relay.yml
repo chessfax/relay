@@ -69,6 +69,8 @@ jobs:
         run: node scripts/running-check.mjs --self-test
       - name: The installs script's self-test
         run: node scripts/installs.mjs --self-test
+      - name: The feedback reader's self-test
+        run: node scripts/read-feedback.mjs --self-test
       - name: The opening names are the pinned Lichess list (PV61)
         run: node scripts/openings.mjs --check
       - name: The public page's tests

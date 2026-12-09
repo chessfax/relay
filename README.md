@@ -206,8 +206,9 @@ everything else, and every release build, must be HTTPS.
   old, and any gap of more than 15 minutes between beats extends the Deadlines it overlaps, so an
   outage, the scheduler's included, never loses a Game on time.
 - `5 0 * * *`: seals every unsealed day of each community's Public Log up to yesterday, and has its Matchmaker
-  write yesterday's summary and delete that day's per-source counts. Each runs even when the
-  other fails, and the cron then reports the failure.
+  write yesterday's summary and delete that day's per-source counts, and deletes Beta feedback
+  past its 90 days with the past days' feedback counts (docs/feedback.md). Each runs even when
+  another fails, and the cron then reports the failure.
 
 The summary's `sources` and `topShare` are approximate. When Cloudflare evicts `AddressKey` during a
 day, its key changes, so one source is counted under more than one key that day. The summary then

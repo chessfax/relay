@@ -97,6 +97,12 @@ The service's name: the Relay as people see it, at https://chessfax.com, with th
 page. The Relay is its server role; ChessFax is what players, the page and the docs call it.
 _Avoid_: Chess Relay (as a name), Chessfax, Chess Fax
 
+**Beta feedback**:
+A message a player with Chess's beta switch on sends from Home, with the app version and the beta
+features that are on. The Relay keeps it, with the day it arrived and nothing else, for the owner
+to read for 90 days (`POST /v3/feedback`, docs/feedback.md, PV78). Not part of the protocol.
+_Avoid_: bug report, crash report, telemetry
+
 **Commons**:
 The default community at https://chessfax.com: one Public Log with its day chain, and one
 Matchmaker pool. Every Game and every request is in the Commons today (`community(url)` in the

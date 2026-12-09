@@ -61,6 +61,7 @@ export type AnalyticsEvent =
   | "match_switched"
   | `game_ended:${EndReason}`
   | "log_day_sealed"
+  | "feedback_relay_full"
   | `referee_refused:${RefusalCode}`
   | "referee_unjudged"
   | "referee_failed";

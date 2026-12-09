@@ -9,6 +9,7 @@
 import { AddressKey, clientKeys } from "./address-key";
 import { clientWord, errorWord, recordEvent, recordRequest, type ErrorWord, type RequestMajor } from "./analytics";
 import { COMMUNITIES, community, matchmakerOf, publicLogOf } from "./community";
+import { postFeedback, purgeFeedback } from "./feedback";
 import { MAJOR_HEADER, scrubInternal } from "./forward";
 import { CorrespondenceGame, respond } from "./game";
 import { Heartbeat } from "./heartbeat";
@@ -44,7 +45,7 @@ import { SURVIVES_RETIREMENT, resolve, type NamesOf, type RouteName } from "./wi
 export { AddressKey, CorrespondenceGame, Heartbeat, Matchmaker, PublicLog };
 
 // The main module exports only handlers and Durable Object classes: workerd refuses anything else.
-/** The Public Log's sealing and the Matchmaker summary; every other trigger is the 5-minute Heartbeat. */
+/** The Public Log's sealing, the Matchmaker summary and the feedback purge; every other trigger is the 5-minute Heartbeat. */
 const DAILY_CRON = "5 0 * * *";
 
 /** A v1 or v2 handler: the request, its Dialect, and its path parameters, decoded. */
@@ -101,8 +102,12 @@ async function heartbeat(env: Env, now: number): Promise<void> {
   await Promise.all([env.HEARTBEAT.getByName("heartbeat").beat(now), ...COMMUNITIES.map((c) => publicLogOf(env, c).open(now))]);
 }
 
-/** 00:05 UTC: seal each community's Public Log up to yesterday, and write yesterday's Matchmaker summary. */
+/**
+ * 00:05 UTC: seal each community's Public Log up to yesterday, write yesterday's Matchmaker summary,
+ * and delete Beta feedback past its 90 days.
+ */
 async function daily(env: Env, now: number): Promise<void> {
+  const purged = Promise.allSettled([purgeFeedback(env, now)]);
   const settled = await Promise.all(
     COMMUNITIES.map(async (c) => {
       const [sealed, summary] = await Promise.allSettled([
@@ -113,7 +118,7 @@ async function daily(env: Env, now: number): Promise<void> {
       return [sealed, summary];
     }),
   );
-  for (const each of settled.flat()) if (each.status === "rejected") throw each.reason;
+  for (const each of [...settled.flat(), ...(await purged)]) if (each.status === "rejected") throw each.reason;
 }
 
 async function route(request: Request, env: Env, counted: Counted): Promise<Response> {
@@ -133,6 +138,14 @@ async function route(request: Request, env: Env, counted: Counted): Promise<Resp
     counted.route = "health";
     if (request.method !== "GET") return respond(fail("method_not_allowed", "Use GET"));
     return Response.json({ status: "ok", protocol: PROTOCOL, majors: servedOf(env).list, commit: env.RELAY_COMMIT || "unknown" });
+  }
+  if (pathname === "/v3/feedback") {
+    // Not a protocol route (docs/feedback.md): outside WIRE, so it has no other major and no `v`.
+    counted.major = "v3";
+    counted.route = "feedback";
+    if (request.method !== "POST") return respond(fail("method_not_allowed", "Use POST"));
+    if (request.url.includes("?")) return respond(fail("bad_request", "A /v3/ request has no query string"));
+    return postFeedback(request, env);
   }
   const versioned = /^\/v(\d+)(\/.*)$/.exec(pathname);
   if (!versioned) return page(request, env, counted);

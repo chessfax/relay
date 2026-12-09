@@ -7,13 +7,13 @@ import { GAME_ID, MAX_BODY_BYTES, ProtocolError, TOKEN, fail, type Reply } from 
 import { sha256Hex } from "./secrets";
 
 /**
- * The JSON body, at most MAX_BODY_BYTES (R5). Content-Length is checked first, and the bytes are
+ * The JSON body, at most [max] bytes (R5). Content-Length is checked first, and the bytes are
  * counted as they are read, because a chunked body has no Content-Length.
  */
-export async function body(request: Request): Promise<unknown> {
-  const tooLarge = () => new ProtocolError(fail("body_too_large", `A request body is at most ${MAX_BODY_BYTES} bytes`));
+export async function body(request: Request, max: number = MAX_BODY_BYTES): Promise<unknown> {
+  const tooLarge = () => new ProtocolError(fail("body_too_large", `A request body is at most ${max} bytes`));
   const declared = Number(request.headers.get("Content-Length") ?? 0);
-  if (declared > MAX_BODY_BYTES) throw tooLarge();
+  if (declared > max) throw tooLarge();
   const chunks: Uint8Array[] = [];
   let size = 0;
   if (request.body) {
@@ -22,7 +22,7 @@ export async function body(request: Request): Promise<unknown> {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > MAX_BODY_BYTES) {
+      if (size > max) {
         await reader.cancel();
         throw tooLarge();
       }
