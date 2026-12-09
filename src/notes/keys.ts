@@ -78,7 +78,9 @@ export async function keyringFrom(specs: KeySpec[], signing: number): Promise<Ke
     accepted.set(spec.kid, { kid: spec.kid, publicKey: unb64u(jwk.x!)!, privateKey, acceptedUntil: until });
   }
   const signer = accepted.get(signing) ?? configError(`the signing kid ${signing} is not accepted`);
-  if (signer.acceptedUntil !== null) configError(`the signing kid ${signing} has an acceptedUntil`);
+  if (signer.acceptedUntil !== null) {
+    configError(`the signing kid ${signing} (the highest accepted kid) has an acceptedUntil; add a new signing kid above it first, as null`);
+  }
   return { signing: signer, accepted };
 }
 

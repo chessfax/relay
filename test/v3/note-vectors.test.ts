@@ -122,16 +122,16 @@ describe("the scenarios of rating-v3.4.json", () => {
                 }
               });
             }
-            const req = { v: "3.4", timeControl: { kind: "correspondence" as const, days: 3 }, seatHash: step.body.seatHash, note: note! };
+            const req = { v: "3.4", timeControl: { kind: "correspondence" as const, days: 3 }, community: "commons" as const, seatHash: step.body.seatHash, note: note! };
             if (step.hangUp) {
-              const held = await store.hold(req.note, req.seatHash, { v: req.v, timeControl: req.timeControl }, at(step.day));
+              const held = await store.hold(req.note, req.seatHash, { v: req.v, timeControl: req.timeControl, community: req.community }, at(step.day));
               if (held.kind !== "held") throw new Error(`${where}: not held`);
               const opened = (await mm.enterNoted(req.v, req.seatHash, req.timeControl, "replay", held.hold)) as unknown as { opened: boolean };
               expect(opened.opened, where).toBe(true);
               tokens.set(step.body.seat, held.hold.token);
               continue;
             }
-            const res = await matchWithNote(store, mm, req, "replay", at(step.day));
+            const res = await matchWithNote(store, () => mm, req, "replay", at(step.day));
             [status, text] = [res.status, await res.text()];
           } else {
             const answer = step.request === "settle" ? await store.settle(note!, at(step.day)) : await store.renew(note!, at(step.day));

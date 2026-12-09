@@ -11,6 +11,7 @@ import { DurableObject } from "cloudflare:workers";
 import { START, update } from "../../protocol/rating/glicko2.js";
 import { b64u, dayDate, decode, sign, token as tokenOf, unb64u, verify } from "../../protocol/rating/note.js";
 import { recordEvent } from "../analytics";
+import type { Community } from "../community";
 import { DAY_MS, fail, ok, type ErrorCode, type Reply, type TimeControl } from "../protocol";
 import { isAccepted, keyed, noteSecrets, seal, unseal, type Keyring, type NoteSecrets } from "./keys";
 
@@ -55,10 +56,12 @@ export interface Answer {
   text: string;
 }
 
-/** The part of a `POST /v3/match` body the Matchmaker's step reads again on a retry. */
+/** What the Matchmaker's step reads again on a retry: the `POST /v3/match` body's part, and the community. */
 export interface MatchBody {
   v: string;
   timeControl: TimeControl;
+  /** The community whose Matchmaker the hold's token is taken to, and only that one. */
+  community: Community;
 }
 
 /** A held note: what the Matchmaker's step needs to open (or find) the Ticket. */
@@ -66,9 +69,11 @@ export interface Hold {
   body: MatchBody;
   /** The Ticket's token, unpadded base64url. */
   token: string;
-  /** The keyed hash the Matchmaker remembers the token by, hex. */
+  /** The keyed hash the Matchmaker remembers the token by, opened or refused, hex. */
   openedKey: string;
-  /** The last day the hold, and so the Matchmaker's memory of the token, is kept. */
+  /** The keyed hash the Ticket is kept under, hex: another label, so it never equals openedKey. */
+  ticketKey: string;
+  /** The last day the Matchmaker remembers the token: the hold's day + 181, past the hold's own. */
   untilDay: number;
   shown: Shown;
 }
@@ -262,7 +267,6 @@ export class NoteStore extends DurableObject<Env> {
           if (held?.kind === "use") return { kind: "answer", answer: this.retried(held) };
           if (held) {
             recordEvent(this.env, "note_held");
-            untilDay = Math.max(untilDay, this.sql.exec<{ u: number }>("SELECT until_day AS u FROM uses WHERE key = ?", useKey).one().u);
           } else {
             if (fields.open.length >= MAX_OPEN) throw new Refused("note_full", `The note already holds ${MAX_OPEN} open Games`);
             if (await this.overdue(s, fields.open, today)) throw new Refused("note_overdue", "The note holds a result written more than 30 days ago; settle it first");
@@ -270,13 +274,15 @@ export class NoteStore extends DurableObject<Env> {
             held = { kind: "hold", day: today, token, openedAt: now, body };
             (await this.writeUse(s, useKey, request, untilDay, held))();
           }
+          const token = unb64u(held.token)!;
           return {
             kind: "held",
             hold: {
               body: held.body,
               token: held.token,
-              openedKey: hex(await keyed(s, "opened", unb64u(held.token)!)),
-              untilDay,
+              openedKey: hex(await keyed(s, "opened", token)),
+              ticketKey: hex(await keyed(s, "ticket", token)),
+              untilDay: held.day + USE_DAYS,
               shown: { rating: fields.rating, deviation: fields.deviation, games: fields.games, conduct: fields.conduct, open: fields.open.length + 1 },
             },
           };
@@ -315,8 +321,11 @@ export class NoteStore extends DurableObject<Env> {
     );
   }
 
-  /** The Matchmaker did not open the Ticket: lets the note go, unused, if it is still held for this request. */
-  release(note: string, seatHash: string): Promise<void> {
+  /**
+   * The Matchmaker refused [token], for good: lets the note go, unused, if it is still held for this
+   * request with that token. A hold taken after the release has another token and stays.
+   */
+  release(note: string, seatHash: string, token: string): Promise<void> {
     return this.serial(async () => {
       const s = await this.secrets();
       const decoded = note === "new" ? null : (decode(note) as Decoded);
@@ -324,7 +333,8 @@ export class NoteStore extends DurableObject<Env> {
       const requestKey = await keyed(s, "request", new TextEncoder().encode(`match ${seatHash}`));
       const row = this.sql.exec<{ request: ArrayBuffer; sealed: ArrayBuffer }>("SELECT request, sealed FROM uses WHERE key = ?", useKey).toArray()[0];
       if (!row || hex(row.request) !== hex(requestKey)) return;
-      if ((await unseal<UseRow>(this.env, SEAL_USE, row.sealed)).kind === "hold") this.sql.exec("DELETE FROM uses WHERE key = ?", useKey);
+      const held = await unseal<UseRow>(this.env, SEAL_USE, row.sealed);
+      if (held.kind === "hold" && held.token === token) this.sql.exec("DELETE FROM uses WHERE key = ?", useKey);
     });
   }
 

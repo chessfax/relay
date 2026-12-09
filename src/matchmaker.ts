@@ -16,9 +16,11 @@
 // From protocol 3.4 a Ticket may be opened with a note ("Using a note once"): the store of notes holds
 // the note and hands over the Ticket's token, which the Ticket keeps sealed with the numbers the note
 // showed. The Matchmaker remembers each token it opened, by its keyed hash, as long as the hold is
-// kept, so a retry does nothing the second time. A noted Ticket that ends unpaired (cancelled,
-// expired, or removed with a retired major) leaves an `unrated` result, written by the request or
-// alarm that ends it, and retried by the alarm until it is written.
+// kept, so a retry does nothing the second time. It remembers each token it refused as long, and
+// refuses every later step for it, so the store lets a note go only when no Ticket can carry its
+// token. A noted Ticket that ends without a Game (cancelled, expired, removed with a retired major,
+// or matched to a Game never created) leaves an `unrated` result, written by the request or alarm
+// that ends it, and retried by the alarm until it is written.
 
 import { DurableObject } from "cloudflare:workers";
 import { recordEvent, recordMatchmakerDay } from "./analytics";
@@ -44,7 +46,7 @@ interface TicketRow {
   started_at: number | null;
   /** 1 once the Game's Durable Object holds the Game; a matched Ticket is retried until then. */
   game_ready: number;
-  /** A Ticket opened with a note (3.4): the keyed hash of its token, hex, and its NoteSeat, sealed. */
+  /** A Ticket opened with a note (3.4): a keyed hash of its token (not the opened one), hex, and its NoteSeat, sealed. */
   note_key: string | null;
   note_sealed: ArrayBuffer | null;
   [key: string]: SqlStorageValue;
@@ -115,8 +117,9 @@ export class Matchmaker extends DurableObject<Env> {
       sql.exec("ALTER TABLE tickets ADD COLUMN note_key TEXT");
       sql.exec("ALTER TABLE tickets ADD COLUMN note_sealed BLOB");
     }
-    // The tokens opened, by keyed hash, kept to the last day of their hold.
+    // The tokens opened, and those refused, by keyed hash, kept to their hold's day + 181.
     sql.exec("CREATE TABLE IF NOT EXISTS opened_tokens (key TEXT PRIMARY KEY, until_day INTEGER NOT NULL) WITHOUT ROWID");
+    sql.exec("CREATE TABLE IF NOT EXISTS refused_tokens (key TEXT PRIMARY KEY, until_day INTEGER NOT NULL) WITHOUT ROWID");
     // Noted Tickets that ended unpaired, until their `unrated` result is written.
     sql.exec("CREATE TABLE IF NOT EXISTS unpaired (key TEXT PRIMARY KEY, sealed BLOB NOT NULL) WITHOUT ROWID");
   }
@@ -161,14 +164,16 @@ export class Matchmaker extends DurableObject<Env> {
 
   /**
    * Drops expired Tickets, and waiting ones last heard on a retired request major: they hold no Game.
-   * A noted waiting one among them keeps its token in `unpaired` until its result is written.
+   * A noted one among them whose Game was never created keeps its token in `unpaired` until its
+   * result is written, and the alarm is set at once to write it.
    */
-  private purge(now: number): void {
+  private async purge(now: number): Promise<void> {
     const served = servedOf(this.env).list.join(", ");
-    const ended = `game_id IS NULL AND (expires_at <= ? OR COALESCE(major, 2) NOT IN (${served}))`;
-    this.sql.exec(`INSERT OR IGNORE INTO unpaired (key, sealed) SELECT note_key, note_sealed FROM tickets WHERE note_key IS NOT NULL AND ${ended}`, now);
+    const ended = `(game_ready = 0 AND expires_at <= ?) OR (game_id IS NULL AND COALESCE(major, 2) NOT IN (${served}))`;
+    const noted = this.sql.exec(`INSERT OR IGNORE INTO unpaired (key, sealed) SELECT note_key, note_sealed FROM tickets WHERE note_key IS NOT NULL AND (${ended})`, now);
     this.sql.exec("DELETE FROM tickets WHERE expires_at <= ?", now);
     this.sql.exec(`DELETE FROM tickets WHERE game_id IS NULL AND COALESCE(major, 2) NOT IN (${served})`);
+    if (noted.rowsWritten > 0) await this.ctx.storage.setAlarm(now);
   }
 
   /** Opens a Ticket for [seatHash], or answers its current state if it has one (W9). */
@@ -179,11 +184,14 @@ export class Matchmaker extends DurableObject<Env> {
   /**
    * The Matchmaker's step of opening a Ticket with a note ("Using a note once"): opens it with
    * [hold]'s token unless it already opened one with that token, or finds a Ticket for [seatHash]
-   * that this request did not open. `opened` says whether the note is used.
+   * that this request did not open. `opened` says whether the note is used. The first answer for a
+   * token is final: a token refused once (an existing Ticket, `matchmaker_full`) is refused at every
+   * later step, so the store may let the note go.
    */
   async enterNoted(v: string, seatHash: string, timeControl: TimeControl, source: string, hold: Hold): Promise<{ opened: boolean; reply: Reply }> {
     const sealed = await seal(this.env, SEAL_TICKET, { token: hold.token, shown: hold.shown } satisfies NoteSeat);
-    const result = await this.open(v, seatHash, timeControl, source, { key: hold.openedKey, sealed, untilDay: hold.untilDay });
+    const note = { openedKey: hold.openedKey, ticketKey: hold.ticketKey, sealed, untilDay: hold.untilDay };
+    const result = await this.open(v, seatHash, timeControl, source, note);
     await this.settleNotes();
     return result;
   }
@@ -193,22 +201,32 @@ export class Matchmaker extends DurableObject<Env> {
     seatHash: string,
     timeControl: TimeControl,
     source: string,
-    note: { key: string; sealed: ArrayBuffer; untilDay: number } | null,
+    note: { openedKey: string; ticketKey: string; sealed: ArrayBuffer; untilDay: number } | null,
   ): Promise<{ opened: boolean; reply: Reply }> {
     const now = Date.now();
-    this.purge(now);
+    await this.purge(now);
+    // From here to the Ticket's insert nothing awaits, so the decision for a token is taken once.
     const existing = this.ticket(seatHash);
-    if (note && this.sql.exec("SELECT 1 FROM opened_tokens WHERE key = ?", note.key).toArray().length) {
+    const full = () => fail("matchmaker_full", "Too many players are waiting; try again later");
+    const refuse = () => {
+      if (note) this.sql.exec("INSERT OR IGNORE INTO refused_tokens (key, until_day) VALUES (?, ?)", note.openedKey, note.untilDay);
+    };
+    if (note && this.sql.exec("SELECT 1 FROM opened_tokens WHERE key = ?", note.openedKey).toArray().length) {
       if (!existing) return { opened: true, reply: ok({ status: "waiting" }) };
       this.heard(existing, majorOf(v));
       return { opened: true, reply: await this.answer(existing, now) };
     }
+    const refused = note !== null && this.sql.exec("SELECT 1 FROM refused_tokens WHERE key = ?", note.openedKey).toArray().length > 0;
     if (existing) {
       this.heard(existing, majorOf(v));
+      refuse();
       return { opened: false, reply: await this.answer(existing, now) };
     }
     const open = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM tickets WHERE game_id IS NULL").one().n;
-    if (open >= MAX_OPEN_TICKETS) return { opened: false, reply: fail("matchmaker_full", "Too many players are waiting; try again later") };
+    if (refused || open >= MAX_OPEN_TICKETS) {
+      refuse();
+      return { opened: false, reply: full() };
+    }
 
     this.sql.exec(
       "INSERT INTO source_counts (day, source, tickets) VALUES (?, ?, 1) ON CONFLICT (day, source) DO UPDATE SET tickets = tickets + 1",
@@ -224,10 +242,10 @@ export class Matchmaker extends DurableObject<Env> {
       tc,
       now,
       now + TICKET_TTL_MS,
-      note?.key ?? null,
+      note?.ticketKey ?? null,
       note?.sealed ?? null,
     );
-    if (note) this.sql.exec("INSERT OR REPLACE INTO opened_tokens (key, until_day) VALUES (?, ?)", note.key, note.untilDay);
+    if (note) this.sql.exec("INSERT OR REPLACE INTO opened_tokens (key, until_day) VALUES (?, ?)", note.openedKey, note.untilDay);
     const partner = this.sql
       .exec<TicketRow>("SELECT * FROM tickets WHERE game_id IS NULL AND tc = ? AND seat_hash != ? ORDER BY created_at, rowid LIMIT 1", tc, seatHash)
       .toArray()[0];
@@ -243,7 +261,7 @@ export class Matchmaker extends DurableObject<Env> {
   /** The Ticket of [seatHash], read on request [major]: waiting or matched, or `ticket_not_found`. */
   async status(seatHash: string, major: number): Promise<Reply> {
     const now = Date.now();
-    this.purge(now);
+    await this.purge(now);
     const ticket = this.ticket(seatHash);
     if (this.sql.exec("SELECT 1 FROM unpaired LIMIT 1").toArray().length) await this.settleNotes();
     if (!ticket) return fail("ticket_not_found", "No such Ticket, or it expired");
@@ -259,7 +277,7 @@ export class Matchmaker extends DurableObject<Env> {
    */
   async switchTo(seatHash: string, timeControl: TimeControl, major: number): Promise<Reply> {
     const now = Date.now();
-    this.purge(now);
+    await this.purge(now);
     const ticket = this.ticket(seatHash);
     if (!ticket) return fail("ticket_not_found", "No such Ticket, or it expired");
     this.heard(ticket, major);
@@ -303,7 +321,7 @@ export class Matchmaker extends DurableObject<Env> {
   /** Withdraws a waiting Ticket. A matched one stays, and the answer carries its Game. */
   async cancel(seatHash: string): Promise<Reply> {
     const now = Date.now();
-    this.purge(now);
+    await this.purge(now);
     const ticket = this.ticket(seatHash);
     if (!ticket) return fail("ticket_not_found", "No such Ticket, or it expired");
     if (ticket.game_id === null) {
@@ -353,9 +371,9 @@ export class Matchmaker extends DurableObject<Env> {
   }
 
   /**
-   * Writes the `unrated` result of every noted Ticket that ended unpaired, then sets the alarm: at
-   * once to retry a write that failed, else at the next expiry of a noted waiting Ticket, so its
-   * result is written when it expires, without waiting for a request.
+   * Writes the `unrated` result of every noted Ticket that ended unpaired, then sets the alarm: in a
+   * minute to retry a write that failed, at once for a Ticket another request ended meanwhile, else at
+   * the next expiry of a noted Ticket, so its result is written when it expires, without a request.
    */
   private async settleNotes(): Promise<void> {
     let failed = false;
@@ -369,15 +387,16 @@ export class Matchmaker extends DurableObject<Env> {
       }
     }
     const next = this.sql
-      .exec<{ at: number | null }>("SELECT MIN(expires_at) AS at FROM tickets WHERE game_id IS NULL AND note_key IS NOT NULL")
+      .exec<{ at: number | null }>("SELECT MIN(expires_at) AS at FROM tickets WHERE game_ready = 0 AND note_key IS NOT NULL")
       .one().at;
-    const at = failed ? Date.now() + NOTE_RETRY_MS : next;
+    const left = this.sql.exec("SELECT 1 FROM unpaired LIMIT 1").toArray().length > 0;
+    const at = failed ? Date.now() + NOTE_RETRY_MS : left ? Date.now() : next;
     if (at === null) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(at);
   }
 
   async alarm(): Promise<void> {
-    this.purge(Date.now());
+    await this.purge(Date.now());
     await this.settleNotes();
   }
 
@@ -401,7 +420,9 @@ export class Matchmaker extends DurableObject<Env> {
     const summary = { tickets, sources: rows.length, topShare: tickets === 0 ? 0 : top / tickets };
     recordMatchmakerDay(this.env, day, summary.tickets, summary.sources, summary.topShare);
     this.sql.exec("DELETE FROM source_counts WHERE day <= ?", day);
-    this.sql.exec("DELETE FROM opened_tokens WHERE until_day < ?", Date.parse(`${day}T00:00:00Z`) / DAY_MS);
+    const dayNumber = Date.parse(`${day}T00:00:00Z`) / DAY_MS;
+    this.sql.exec("DELETE FROM opened_tokens WHERE until_day < ?", dayNumber);
+    this.sql.exec("DELETE FROM refused_tokens WHERE until_day < ?", dayNumber);
     return summary;
   }
 }

@@ -134,7 +134,10 @@ export const V3: Record<NamesOf<3>, V3Route> = {
     parse: (o, d) => ({ ...parseMatch(o, d), note: parseNote(o.note, true) }),
     run: async (c, req) => {
       const seatHash = await sha256Hex(req.seatSecret);
-      if (req.note !== null) return matchWithNote(notesOf(c.env), matchmaker(c), { ...req, seatHash, note: req.note }, c.keys!.client);
+      if (req.note !== null) {
+        const noted = { ...req, seatHash, note: req.note, community: community(c.request.url) };
+        return matchWithNote(notesOf(c.env), (at) => matchmakerOf(c.env, at), noted, c.keys!.client);
+      }
       const reply: Reply = await matchmaker(c).enter(req.v, seatHash, req.timeControl, c.keys!.client);
       return respond(reply, reply.status === 429 ? { "Retry-After": "60" } : {});
     },

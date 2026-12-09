@@ -411,7 +411,9 @@ npm exec --no -- wrangler secret put NOTE_TOKEN_KEY --env staging               
   to `NOTE_ACCEPTED_KIDS` as `null`, and give the old kid the day 181 days later. Remove the old kid
   from both after that day.
 - **A leaked key**: remove its kid from `NOTE_ACCEPTED_KIDS` at once (and its seed). Its notes get
-  `401 bad_note`.
+  `401 bad_note`. If it is the signing key (the highest accepted kid), add a new kid above it first,
+  as for a rotation, in the same change: the highest kid left must be `null`, or every request that
+  uses a note fails with a 500.
 - `NOTE_TOKEN_KEY` and `NOTE_SEAL_SECRET` are never rotated: a new token key orphans every stored use,
   hold and result, and a new seal secret makes them unreadable. Losing either one ends every open
   rated Game's result; the phones start over at 1500.
