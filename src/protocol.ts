@@ -6,7 +6,7 @@
 import { PINS, type Dialect } from "./majors";
 
 /** The highest version the Relay speaks. */
-export const PROTOCOL = "3.2";
+export const PROTOCOL = "3.4";
 
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 86_400_000;
@@ -160,7 +160,12 @@ export type ErrorCode =
   | "bad_live_ticket"
   | "illegal_move"
   | "wrong_result"
-  | "wrong_hash";
+  | "wrong_hash"
+  | "bad_note"
+  | "note_expired"
+  | "note_spent"
+  | "note_full"
+  | "note_overdue";
 
 const STATUS: Record<ErrorCode, number> = {
   bad_request: 400,
@@ -199,6 +204,11 @@ const STATUS: Record<ErrorCode, number> = {
   illegal_move: 422,
   wrong_result: 422,
   wrong_hash: 422,
+  bad_note: 401,
+  note_expired: 409,
+  note_spent: 409,
+  note_full: 409,
+  note_overdue: 409,
 };
 
 /** Every error code the protocol names: the closed list an error word is drawn from (src/analytics.ts). */

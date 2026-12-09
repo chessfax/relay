@@ -7,7 +7,9 @@
 //   - for production: HEAD is not on origin/main after a fetch;
 //   - for staging: HEAD is on no branch of origin after a fetch;
 //   - for workers-builds (Workers Builds' deploy command, production): HEAD is not the commit
-//     WORKERS_CI_COMMIT_SHA names, or is not on origin/main.
+//     WORKERS_CI_COMMIT_SHA names, or is not on origin/main;
+//   - for every target: the Worker lacks one of the four note secrets (README.md "The note secrets"),
+//     or `wrangler secret list`, which prints names only, fails or prints something else.
 // It sets RELAY_COMMIT to HEAD, so /health names the commit that was deployed.
 //
 //   npm run deploy -- staging
@@ -23,6 +25,21 @@ import { fileURLToPath } from "node:url";
 import { minimalEnv, toolchainOf } from "./bundle.mjs";
 
 const ENVS = { staging: "staging", production: "", "workers-builds": "" };
+
+/** The Worker secrets protocol v3.4's rating notes need (README.md "The note secrets"). */
+export const NOTE_SECRETS = ["NOTE_SIGNING_KEYS", "NOTE_ACCEPTED_KIDS", "NOTE_TOKEN_KEY", "NOTE_SEAL_SECRET"];
+
+/** The names in `wrangler secret list --format json`; throws on anything but an array of named entries. */
+export function secretNames(stdout) {
+  const list = JSON.parse(stdout);
+  if (!Array.isArray(list) || !list.every((s) => typeof s?.name === "string")) throw new Error("not a list of named secrets");
+  return list.map((s) => s.name);
+}
+
+/** The note secrets missing from [names], in NOTE_SECRETS order. */
+export function missingNoteSecrets(names) {
+  return NOTE_SECRETS.filter((n) => !names.includes(n));
+}
 
 /** The versions package-lock.json pins for wrangler and for the esbuild wrangler resolves. */
 export function lockedToolchain(lock) {
@@ -63,6 +80,27 @@ function selfTest() {
     if (got !== refused) failed++;
     console.log(`${got === refused ? "ok  " : "FAIL"} ${name}: ${got ? "refused" : "allowed"}`);
   }
+  const listed = (names) => JSON.stringify(names.map((name) => ({ name, type: "secret_text" })));
+  const secretCases = [
+    ["all four note secrets", listed([...NOTE_SECRETS, "OTHER"]), []],
+    ["no secrets", "[]", NOTE_SECRETS],
+    ["one missing", listed(NOTE_SECRETS.filter((n) => n !== "NOTE_TOKEN_KEY")), ["NOTE_TOKEN_KEY"]],
+    ["a name that only starts the same", listed(["NOTE_SIGNING_KEYS_OLD", ...NOTE_SECRETS.slice(1)]), ["NOTE_SIGNING_KEYS"]],
+    ["not JSON", "Not logged in.", null],
+    ["not a list", '{"name":"NOTE_TOKEN_KEY"}', null],
+    ["an entry with no name", '[{"type":"secret_text"}]', null],
+  ];
+  for (const [name, stdout, want] of secretCases) {
+    let got;
+    try {
+      got = missingNoteSecrets(secretNames(stdout));
+    } catch {
+      got = null;
+    }
+    const pass = JSON.stringify(got) === JSON.stringify(want);
+    if (!pass) failed++;
+    console.log(`${pass ? "ok  " : "FAIL"} ${name}: ${got === null ? "refused, unreadable" : got.length ? `refused, missing ${got.join(", ")}` : "allowed"}`);
+  }
   if (failed) process.exitCode = 1;
 }
 
@@ -98,13 +136,32 @@ function main(argv) {
   }
 
   const bin = join(root, "node_modules", "wrangler", "bin", "wrangler.js");
-  const args = [bin, "deploy", `--env=${ENVS[target]}`, "--var", `RELAY_COMMIT:${head}`];
-  if (dryRun) args.push("--dry-run", "--outdir", join(root, ".wrangler", "deploy-dry-run"));
-  console.log(`deploying ${head} to ${target} with wrangler ${installed.wrangler}, esbuild ${installed.esbuild}${dryRun ? " (dry run)" : ""}`);
   const credentials = {};
   for (const name of ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"]) {
     if (process.env[name] !== undefined) credentials[name] = process.env[name];
   }
+
+  // The owner's rule: ratings reach a Worker only once its note secrets are installed. A failed or
+  // unreadable list refuses too.
+  const mint = 'Install them first (README.md "The note secrets", mint-note-secrets.sh).';
+  const list = spawnSync(process.execPath, [bin, "secret", "list", `--env=${ENVS[target]}`, "--format", "json"], {
+    cwd: root,
+    encoding: "utf8",
+    env: minimalEnv(credentials),
+  });
+  if (list.status !== 0) refuse(`wrangler secret list failed, so the note secrets can't be checked. ${mint}\n${(list.stderr ?? "").trim()}`);
+  let names;
+  try {
+    names = secretNames(list.stdout);
+  } catch (e) {
+    refuse(`wrangler secret list printed no list of names (${e.message}), so the note secrets can't be checked. ${mint}`);
+  }
+  const missing = missingNoteSecrets(names);
+  if (missing.length) refuse(`the ${target} Worker lacks the note secret${missing.length > 1 ? "s" : ""} ${missing.join(", ")}. ${mint}`);
+
+  const args = [bin, "deploy", `--env=${ENVS[target]}`, "--var", `RELAY_COMMIT:${head}`];
+  if (dryRun) args.push("--dry-run", "--outdir", join(root, ".wrangler", "deploy-dry-run"));
+  console.log(`deploying ${head} to ${target} with wrangler ${installed.wrangler}, esbuild ${installed.esbuild}${dryRun ? " (dry run)" : ""}`);
   const run = spawnSync(process.execPath, args, { cwd: root, stdio: "inherit", env: minimalEnv(credentials) });
   process.exit(run.status ?? 1);
 }
