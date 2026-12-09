@@ -26,6 +26,9 @@ export const WIRE = {
   log_day: { 2: "GET /v2/log/:day", 3: "POST /v3/log/day" },
   log_entry: { 2: "GET /v2/log/:day/:h", 3: "POST /v3/log/entry" },
   find: { 3: "POST /v3/find" },
+  note_settle: { 3: "POST /v3/note/settle" },
+  note_renew: { 3: "POST /v3/note/renew" },
+  note_keys: { 3: "GET /v3/note/keys" },
 } as const satisfies Record<string, Partial<Record<Major, string>>>;
 
 export type WireName = keyof typeof WIRE;

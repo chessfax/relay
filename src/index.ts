@@ -17,6 +17,7 @@ import { isRefusedPlainHttp } from "./limits";
 import { PublicLog, utcDay } from "./log";
 import { PINS, servedOf, type Dialect, type Major } from "./majors";
 import { Matchmaker } from "./matchmaker";
+import { NoteStore, notesOf } from "./notes/store";
 import * as ops from "./ops";
 import { PAGE_HEADERS } from "./page";
 import {
@@ -41,7 +42,7 @@ import { serveV3 } from "./v3/pipeline";
 import { V3 } from "./v3/routes";
 import { SURVIVES_RETIREMENT, resolve, type NamesOf, type RouteName } from "./wire";
 
-export { AddressKey, CorrespondenceGame, Heartbeat, Matchmaker, PublicLog };
+export { AddressKey, CorrespondenceGame, Heartbeat, Matchmaker, NoteStore, PublicLog };
 
 // The main module exports only handlers and Durable Object classes: workerd refuses anything else.
 /** The Public Log's sealing and the Matchmaker summary; every other trigger is the 5-minute Heartbeat. */
@@ -101,7 +102,10 @@ async function heartbeat(env: Env, now: number): Promise<void> {
   await Promise.all([env.HEARTBEAT.getByName("heartbeat").beat(now), ...COMMUNITIES.map((c) => publicLogOf(env, c).open(now))]);
 }
 
-/** 00:05 UTC: seal each community's Public Log up to yesterday, and write yesterday's Matchmaker summary. */
+/**
+ * 00:05 UTC: seal each community's Public Log up to yesterday, write yesterday's Matchmaker summary, and
+ * delete the store of notes' uses and results past their days (protocol v3.4).
+ */
 async function daily(env: Env, now: number): Promise<void> {
   const settled = await Promise.all(
     COMMUNITIES.map(async (c) => {
@@ -113,7 +117,8 @@ async function daily(env: Env, now: number): Promise<void> {
       return [sealed, summary];
     }),
   );
-  for (const each of settled.flat()) if (each.status === "rejected") throw each.reason;
+  const swept = await Promise.allSettled([notesOf(env).sweep(now)]);
+  for (const each of [...settled.flat(), ...swept]) if (each.status === "rejected") throw each.reason;
 }
 
 async function route(request: Request, env: Env, counted: Counted): Promise<Response> {

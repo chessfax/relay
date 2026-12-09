@@ -27,6 +27,9 @@ import {
 import { parseLiveProtocols } from "../live-ticket";
 import { cachedLogRead } from "../log-cache";
 import { parseFind } from "../log-keys";
+import { noteSecrets, publicKeys } from "../notes/keys";
+import { matchWithNote, parseNote, sendAnswer } from "../notes/match";
+import { notesOf } from "../notes/store";
 import { normalizeInviteCode, sha256Hex } from "../secrets";
 import type { NamesOf } from "../wire";
 import { v3Route, type V3Context, type V3Route } from "./pipeline";
@@ -128,9 +131,11 @@ export const V3: Record<NamesOf<3>, V3Route> = {
   match_open: v3Route({
     limit: "match",
     body: true,
-    parse: (o, d) => parseMatch(o, d),
+    parse: (o, d) => ({ ...parseMatch(o, d), note: parseNote(o.note, true) }),
     run: async (c, req) => {
-      const reply: Reply = await matchmaker(c).enter(req.v, await sha256Hex(req.seatSecret), req.timeControl, c.keys!.client);
+      const seatHash = await sha256Hex(req.seatSecret);
+      if (req.note !== null) return matchWithNote(notesOf(c.env), matchmaker(c), { ...req, seatHash, note: req.note }, c.keys!.client);
+      const reply: Reply = await matchmaker(c).enter(req.v, seatHash, req.timeControl, c.keys!.client);
       return respond(reply, reply.status === 429 ? { "Retry-After": "60" } : {});
     },
   }),
@@ -197,6 +202,28 @@ export const V3: Record<NamesOf<3>, V3Route> = {
     run: (c, q) => {
       const before = q.before ? `${q.before.day}:${q.before.h}` : undefined;
       return cachedLogRead(c.request.url, community(c.request.url), { kind: "find", ...q.by, before }, async () => ok(await publicLog(c).find(q)));
+    },
+  }),
+  note_settle: v3Route({
+    limit: "note",
+    body: true,
+    parse: (o) => parseNote(present(o, "note"), false)!,
+    run: async (c, note) => sendAnswer(await notesOf(c.env).settle(note)),
+  }),
+  note_renew: v3Route({
+    limit: "note",
+    body: true,
+    parse: (o) => parseNote(present(o, "note"), false)!,
+    run: async (c, note) => sendAnswer(await notesOf(c.env).renew(note)),
+  }),
+  note_keys: v3Route({
+    body: false,
+    run: async ({ request, env }) => {
+      if (request.body !== null && Number(request.headers.get("Content-Length") ?? "1") !== 0) {
+        return respond(fail("bad_request", "GET /v3/note/keys takes no body"));
+      }
+      const { keyring } = await noteSecrets(env);
+      return respond(ok({ keys: publicKeys(keyring, Math.floor(Date.now() / 86_400_000)) }), { "Cache-Control": "public, max-age=3600" });
     },
   }),
   contact_invite_cancel: v3Route({

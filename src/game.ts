@@ -28,6 +28,7 @@ import {
   MAX_WS_MESSAGE_BYTES,
   PRESENCE_TIMEOUT_MS,
   RETENTION_MS,
+  SIDES,
   TERMINAL_KINDS,
   TIMELESS_KINDS,
   TIME_RESULT_WAIT_MS,
@@ -48,6 +49,8 @@ import {
   type TimeControl,
 } from "./protocol";
 import { DEFAULT_KIND, RULES, isGameKind, type Judged } from "./rules";
+import { unsealText } from "./notes/keys";
+import { SEAL_TICKET, notesOf, type NoteSeat, type Result as NoteResult, type Shown } from "./notes/store";
 import { SeatLedger } from "./seat-ledger";
 import { sha256Hex } from "./secrets";
 
@@ -94,6 +97,20 @@ interface Meta {
   published?: boolean;
   /** When the alarm next sends the unpublished Game to the Public Log. */
   publishAt?: number | null;
+  // The fields below exist on Games paired from at least one Ticket opened with a note (protocol 3.4).
+  /** Each Seat's NoteSeat (its token and the numbers its note showed), sealed; null for a Seat without a note. */
+  notes?: Record<Side, string | null>;
+  /** The seq of the Opponent's latest `move` entry sent to each Seat, in a read or on the live socket. */
+  sentMove?: Record<Side, number>;
+  /** The Game's latest seq when the referee last refused an entry of each Seat; -1 for never. */
+  refusedAt?: Record<Side, number>;
+  /** True once the referee left an entry unjudged (marked not judged, or the module failed). */
+  unjudged?: boolean;
+  /** Decided when the Game closes ("Which Games are rated", "The conduct count"). */
+  rating?: { rated: boolean; score: Record<Side, 0 | 1 | 2>; conduct: Record<Side, 0 | 1> };
+  /** False while a result is still to be written to the store of notes; the alarm retries at resultsRetryAt. */
+  resultsWritten?: boolean;
+  resultsRetryAt?: number | null;
 }
 
 interface EntryRow {
@@ -447,10 +464,14 @@ export class CorrespondenceGame extends DurableObject<Env> {
     seats: Record<Side, string>,
     startedAt: number,
     majors: Record<Side, number> = { white: majorOf(v), black: majorOf(v) },
+    notes: Record<Side, string | null> = { white: null, black: null },
   ): Promise<void> {
     if (this.exists()) return;
     const meta = this.newMeta(v, timeControl.days, timeControl, "white", startedAt);
     meta.seats = { ...seats };
+    if (notes.white !== null || notes.black !== null) {
+      Object.assign(meta, { notes, sentMove: { white: 0, black: 0 }, refusedAt: { white: -1, black: -1 } } satisfies Partial<Meta>);
+    }
     meta.startedAt = startedAt;
     meta.deleteAt = startedAt + RETENTION_MS;
     this.store(meta);
@@ -521,6 +542,8 @@ export class CorrespondenceGame extends DurableObject<Env> {
       .map((row) => this.toEntry(meta, row));
     // A read with `since = s` says the phone holds every entry up to s, its own appends included (PV20).
     if (meta.timeControl) this.received(meta, side, Math.min(since, meta.latestSeq), entries.at(-1)?.seq);
+    if (meta.notes) this.sentMoves(meta, side, entries);
+    const rating = major === 3 ? await this.ratingOf(meta) : null;
     return ok({
       v: meta.v,
       gameId: meta.gameId,
@@ -538,6 +561,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
       rematch: meta.rematch,
       serverTime: now,
       entries,
+      ...(rating ? { rating } : {}),
     });
   }
 
@@ -609,7 +633,14 @@ export class CorrespondenceGame extends DurableObject<Env> {
     const refusal = this.refusal(meta, side, e, now);
     if (refusal) return refusal;
     const judged = this.judge(meta, side, e);
-    if ("refused" in judged) return judged.refused;
+    if ("refused" in judged) {
+      if (meta.refusedAt) {
+        meta.refusedAt[side] = meta.latestSeq;
+        this.writeMeta(meta);
+      }
+      return judged.refused;
+    }
+    if (meta.notes && judged.row.state === null) meta.unjudged = true;
 
     const entry: Entry = { ...e, gameId: meta.gameId, side, serverTime: now };
     meta.latestSeq = e.seq;
@@ -635,6 +666,9 @@ export class CorrespondenceGame extends DurableObject<Env> {
       }
     }
     const contact = contactOf(entry);
+    if (meta.sentMove && e.kind === "move" && this.ctx.getWebSockets(opponentOf(side)).some((ws) => ws.readyState === WebSocket.OPEN)) {
+      meta.sentMove[opponentOf(side)] = e.seq;
+    }
     this.ctx.storage.transactionSync(() => {
       if (meta.timeControl) {
         this.sql.exec(
@@ -675,6 +709,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
     });
     await this.arm(meta);
     this.broadcast({ type: "entry", entry });
+    if (closes) await this.writeResults();
     return ok({ entry }, 201);
   }
 
@@ -764,9 +799,10 @@ export class CorrespondenceGame extends DurableObject<Env> {
     this.countIfDue(woken, now);
     await this.settleTime(now);
     await this.publish();
+    await this.writeResults();
     const meta = this.readMeta();
     if (!meta) return;
-    if (now >= meta.deleteAt && meta.published !== false) {
+    if (now >= meta.deleteAt && meta.published !== false && meta.resultsWritten !== false) {
       await this.wipe();
       return;
     }
@@ -830,6 +866,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
     this.end(meta, { reason: "time", side: sideOfPly(meta.latestPly + 1) }, now);
     this.writeMeta(meta);
     await this.arm(meta);
+    await this.writeResults();
     return null;
   }
 
@@ -845,6 +882,87 @@ export class CorrespondenceGame extends DurableObject<Env> {
     meta.published = meta.latestPly === 0;
     meta.publishAt = meta.published ? null : ended.reason === "time" ? now + TIME_RESULT_WAIT_MS : now;
     recordEvent(this.env, `game_ended:${ended.reason}`);
+    if (meta.notes) {
+      meta.rating = this.rated(meta, ended);
+      meta.resultsWritten = false;
+      meta.resultsRetryAt = null;
+    }
+  }
+
+  // ---- Ratings (protocol 3.4) ----------------------------------------------------------------
+
+  /**
+   * Whether the closing Game is rated, and each Seat's score and conduct point: decided once, here.
+   * Rated when both Tickets had a note, it has a Move, and the referee judged every entry. The score
+   * is the Game's Result; a Game closed by time takes the time rule's, as the Public Log does (PV68).
+   */
+  private rated(meta: Meta, ended: Ended): NonNullable<Meta["rating"]> {
+    const rated = meta.notes!.white !== null && meta.notes!.black !== null && meta.latestPly >= 1 && !meta.unjudged;
+    const result = resultOf(ended, () => this.projectedTimeResult(meta));
+    const white = result === "1-0" ? 2 : result === "0-1" ? 0 : 1;
+    const conduct = { white: 0, black: 0 } as Record<Side, 0 | 1>;
+    if (ended.reason === "time" && ended.side) {
+      const out = ended.side;
+      const latest = this.sql
+        .exec<{ seq: number | null }>("SELECT MAX(seq) AS seq FROM entries WHERE kind = 'move' AND side = ?", opponentOf(out))
+        .one().seq;
+      // Abandoned: never sent the Opponent's latest Move; or refused by the referee after it, then out of time.
+      if (latest !== null && (meta.sentMove![out] < latest || meta.refusedAt![out] >= latest)) conduct[out] = 1;
+    }
+    return { rated, score: { white, black: (2 - white) as 0 | 1 | 2 }, conduct };
+  }
+
+  /** Records the Opponent's latest Move among [entries], sent to [side] in a read. */
+  private sentMoves(meta: Meta, side: Side, entries: Entry[]): void {
+    const latest = entries.filter((e) => e.kind === "move" && e.side !== side).at(-1)?.seq;
+    if (latest === undefined || latest <= meta.sentMove![side]) return;
+    meta.sentMove![side] = latest;
+    this.writeMeta(meta);
+  }
+
+  private async seatsOf(meta: Meta): Promise<Record<Side, NoteSeat | null>> {
+    const open = (sealed: string | null) => (sealed === null ? null : unsealText<NoteSeat>(this.env, SEAL_TICKET, sealed));
+    const [white, black] = await Promise.all([open(meta.notes!.white), open(meta.notes!.black)]);
+    return { white, black };
+  }
+
+  /** The `rating` of a v3 read: what each side's note showed, when both Tickets had one. */
+  private async ratingOf(meta: Meta): Promise<Record<Side, Shown> | null> {
+    if (!meta.notes || meta.notes.white === null || meta.notes.black === null) return null;
+    const seats = await this.seatsOf(meta);
+    return { white: seats.white!.shown, black: seats.black!.shown };
+  }
+
+  /**
+   * Writes each noted Seat's result to the store of notes, once the Game has closed; the store keeps
+   * the first write for a token, so a retry is harmless. A failure leaves the alarm to retry.
+   */
+  private async writeResults(): Promise<void> {
+    const meta = this.readMeta();
+    if (!meta?.notes || meta.resultsWritten !== false || !meta.rating) return;
+    const { rated, score, conduct } = meta.rating;
+    let written = true;
+    try {
+      const seats = await this.seatsOf(meta);
+      for (const side of SIDES) {
+        const seat = seats[side];
+        const opponent = seats[opponentOf(side)];
+        if (!seat) continue;
+        const result: NoteResult =
+          rated && opponent
+            ? { outcome: "rated", score: score[side], conduct: conduct[side], opponent: { rating: opponent.shown.rating, deviation: opponent.shown.deviation } }
+            : { outcome: "unrated" };
+        await notesOf(this.env).writeResult(seat.token, result);
+      }
+    } catch {
+      written = false;
+    }
+    const fresh = this.readMeta();
+    if (!fresh) return;
+    fresh.resultsWritten = written;
+    fresh.resultsRetryAt = written ? null : Date.now() + PUBLISH_RETRY_MS;
+    this.writeMeta(fresh);
+    if (!written) await this.arm(fresh);
   }
 
   /**
@@ -1010,13 +1128,17 @@ export class CorrespondenceGame extends DurableObject<Env> {
  * `seat_major` point). Nothing else sets the alarm, so no one of these can replace another.
  */
 export function alarmAt(
-  meta: Pick<Meta, "deleteAt" | "timeControl" | "startedAt" | "closed" | "timeCheckAt" | "published" | "publishAt" | "lastMoveAt" | "daysPerMove">,
+  meta: Pick<
+    Meta,
+    "deleteAt" | "timeControl" | "startedAt" | "closed" | "timeCheckAt" | "published" | "publishAt" | "lastMoveAt" | "daysPerMove" | "resultsWritten" | "resultsRetryAt"
+  >,
   now: number,
   countsSeatMajors: boolean,
 ): number {
   let at = meta.deleteAt;
   if (meta.timeControl && meta.startedAt !== null && !meta.closed) at = Math.min(at, meta.timeCheckAt ?? deadlineOf(meta));
   if (meta.published === false) at = Math.min(at, meta.publishAt ?? now);
+  if (meta.resultsWritten === false) at = Math.min(at, meta.resultsRetryAt ?? now);
   if (countsSeatMajors && !meta.closed) at = Math.min(at, nextUtcMidnight(now));
   return at;
 }

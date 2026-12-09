@@ -28,7 +28,8 @@
       { "name": "HEARTBEAT", "class_name": "Heartbeat" },
       { "name": "PUBLIC_LOG", "class_name": "PublicLog" },
       { "name": "MATCHMAKER", "class_name": "Matchmaker" },
-      { "name": "ADDRESS_KEY", "class_name": "AddressKey" }
+      { "name": "ADDRESS_KEY", "class_name": "AddressKey" },
+      { "name": "NOTES", "class_name": "NoteStore" }
     ]
   },
   // Append-only: never edit or remove a tag (README.md, "Changing the Durable Object later").
@@ -36,7 +37,8 @@
   // v2 Heartbeat, PublicLog, Matchmaker). This script starts at v3, which moved those classes and all
   // their state here (README.md, "Renaming the Worker"). Listing v1 or v2 again would create empty
   // classes of the same names, and a transfer into an existing class is refused. v4 creates AddressKey,
-  // which never writes to its storage (src/address-key.ts).
+  // which never writes to its storage (src/address-key.ts). v5 creates NoteStore, protocol v3.4's
+  // store of notes (src/notes/store.ts).
   "migrations": [
     {
       "tag": "v3",
@@ -47,7 +49,8 @@
         { "from": "Matchmaker", "from_script": "chess-relay", "to": "Matchmaker" }
       ]
     },
-    { "tag": "v4", "new_sqlite_classes": ["AddressKey"] }
+    { "tag": "v4", "new_sqlite_classes": ["AddressKey"] },
+    { "tag": "v5", "new_sqlite_classes": ["NoteStore"] }
   ],
   // The Heartbeat every 5 minutes (Outage Grace), and at 00:05 UTC the Public Log's sealing and the
   // Matchmaker's daily summary.
@@ -72,7 +75,10 @@
     // /v3/find and /v3/log/entry together: a Cache API miss costs a Durable Object request ("The Public
     // Log (v3)").
     { "name": "LOG_LIMITER", "namespace_id": "1007", "simple": { "limit": 30, "period": 60 } },
-    { "name": "LOG_WIDE_LIMITER", "namespace_id": "1008", "simple": { "limit": 300, "period": 60 } }
+    { "name": "LOG_WIDE_LIMITER", "namespace_id": "1008", "simple": { "limit": 300, "period": 60 } },
+    // POST /v3/note/settle and /v3/note/renew together ("Requests (v3.4)").
+    { "name": "NOTE_LIMITER", "namespace_id": "1009", "simple": { "limit": 10, "period": 60 } },
+    { "name": "NOTE_WIDE_LIMITER", "namespace_id": "1010", "simple": { "limit": 100, "period": 60 } }
   ],
   "env": {
     // `wrangler deploy --env staging`: a second Worker, chessfax-staging, at
@@ -91,7 +97,8 @@
           { "name": "HEARTBEAT", "class_name": "Heartbeat" },
           { "name": "PUBLIC_LOG", "class_name": "PublicLog" },
           { "name": "MATCHMAKER", "class_name": "Matchmaker" },
-          { "name": "ADDRESS_KEY", "class_name": "AddressKey" }
+          { "name": "ADDRESS_KEY", "class_name": "AddressKey" },
+          { "name": "NOTES", "class_name": "NoteStore" }
         ]
       },
       // As at the top level, from the old staging script, chess-relay-staging.
@@ -105,7 +112,8 @@
             { "from": "Matchmaker", "from_script": "chess-relay-staging", "to": "Matchmaker" }
           ]
         },
-        { "tag": "v4", "new_sqlite_classes": ["AddressKey"] }
+        { "tag": "v4", "new_sqlite_classes": ["AddressKey"] },
+        { "tag": "v5", "new_sqlite_classes": ["NoteStore"] }
       ],
       "triggers": { "crons": ["*/5 * * * *", "5 0 * * *"] },
       "analytics_engine_datasets": [{ "binding": "ANALYTICS", "dataset": "chessfax_staging" }],
@@ -117,7 +125,9 @@
         { "name": "MATCH_LIMITER", "namespace_id": "2005", "simple": { "limit": 10, "period": 60 } },
         { "name": "MATCH_WIDE_LIMITER", "namespace_id": "2006", "simple": { "limit": 100, "period": 60 } },
         { "name": "LOG_LIMITER", "namespace_id": "2007", "simple": { "limit": 30, "period": 60 } },
-        { "name": "LOG_WIDE_LIMITER", "namespace_id": "2008", "simple": { "limit": 300, "period": 60 } }
+        { "name": "LOG_WIDE_LIMITER", "namespace_id": "2008", "simple": { "limit": 300, "period": 60 } },
+        { "name": "NOTE_LIMITER", "namespace_id": "2009", "simple": { "limit": 10, "period": 60 } },
+        { "name": "NOTE_WIDE_LIMITER", "namespace_id": "2010", "simple": { "limit": 100, "period": 60 } }
       ]
     }
   }

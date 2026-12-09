@@ -15,6 +15,7 @@
 // The matchmaker_daily and seat_major points are described on their functions below.
 
 import { ERROR_CODES, type EndReason, type ErrorCode } from "./protocol";
+import type { NoteRefusal } from "./notes/store";
 import type { RefusalCode } from "./rules";
 import type { RouteName } from "./wire";
 
@@ -63,7 +64,14 @@ export type AnalyticsEvent =
   | "log_day_sealed"
   | `referee_refused:${RefusalCode}`
   | "referee_unjudged"
-  | "referee_failed";
+  | "referee_failed"
+  // Protocol v3.4 ("Analytics (v3.4)"): none names a note, a Game, a Seat or a rating.
+  | "note_new"
+  | `note_used:${"match" | "settle" | "renew"}`
+  | "note_retry"
+  | "note_held"
+  | `note_refused:${NoteRefusal}`
+  | `note_settled:${"rated" | "unrated"}`;
 
 function write(env: Env, point: AnalyticsEngineDataPoint): void {
   try {
