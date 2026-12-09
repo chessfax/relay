@@ -3,7 +3,8 @@
 What ChessFax, the relay at https://chessfax.com, does with what it receives. It covers every
 client. Approved by the maintainer. Last revised on 2026-12-08, to say what another player looking
 for an opponent can see of your wait. Revised again on 2026-12-09 for Beta feedback (approved by the
-maintainer on 2026-12-09).
+maintainer on 2026-12-09). Revised on 2026-12-08 for fax numbers and on 2026-12-09 for ratings
+(approved by the maintainer on 2026-12-09).
 What Chess for the Light Phone III does on the phone (Puzzles, Games against the computer, what it
 stores) is in yarosz/light-chess `docs/privacy.md`.
 
@@ -75,6 +76,18 @@ receives your phone's IP address with every request.
   address, such as the country and city. The relay does not read it or store it.
 - The relay uses your address for nothing else and stores it nowhere.
 
+**Fax numbers.**
+
+- Two players who agree to exchange fax numbers can then invite each other with no code. To set this up,
+  each client sends a public key through the Game where they met. The relay keeps the two keys until
+  both clients confirm they have them, then deletes them. The secret the two clients work out from the
+  keys never reaches the relay, and the relay can't learn it from what passes through it.
+- A later invite between the two waits at an address worked out from that secret. The relay stores it
+  as an ordinary invite and deletes it like any invite, linked neither to the Game where they met nor
+  to their other invites.
+- On its regular checks, a client asks for its fax numbers' invites from its IP address. The relay
+  keeps no record of those requests. If it did, it could match them up.
+
 **Beta feedback.**
 
 - A Chess player who has turned on beta features, which are off unless they do, can send the developer a message. The relay keeps the message,
@@ -82,6 +95,27 @@ receives your phone's IP address with every request.
 - About the sender, the relay keeps nothing else: no address, no Game, no fax number. Like every
   request, the message is rate-limited with the scrambled address described above, kept for a day.
 - Only the developer reads the messages.
+
+**Ratings.**
+
+- Every Game from Find an opponent is rated, and a player can't turn this off. With no account to keep it in, the player's client
+  carries the rating in a **rating note**, a small record the relay signs so no one can change it.
+  The rating note holds the rating and how sure it is, the number of rated Games, how many
+  were lost on time after a refused move or by leaving, the day it was made, a random number, and a
+  code for each of up to five open Games or searches, which only the relay can read. The relay keeps
+  no account, and nothing that ties a player's rated Games together.
+- When a rated Game ends, the relay keeps its result, scrambled and locked, until the client collects
+  it into the player's rating note, soon after the Game ends and at the latest 30 days after.
+  Otherwise the relay deletes the result 211 days after the Game ended, because by then no rating
+  note that could take it is still valid.
+- To make sure each rating note is used once, the relay keeps a scrambled form of every rating note
+  it has taken, with the answer it gave, until 181 days after the day on that note.
+- By their times, someone watching the relay's storage as it changes could link a collected result to
+  the request that collected it, and so to the player's next rating note, as the record of requests
+  already can.
+- Nobody, not even the relay, can restore a lost rating note: the player starts again at 1500. A player
+  could raise a rating by playing rated Games against themselves. The relay doesn't prevent this, and
+  doesn't try to tell who is playing.
 
 **What Cloudflare keeps.** The relay runs on Cloudflare, which carries every request to it.
 
@@ -98,7 +132,7 @@ receives your phone's IP address with every request.
 requests, its default analytics record, for at least 31 days (its documentation says "at least 31
 days" for HTTP request analytics on every plan). The record is sampled: when there are many
 requests it keeps a share of them. For a request from a client that speaks protocol v3, that
-record holds no Game id, Invite Code, join token, Contact Invite id, Log Day, Entry Hash, Log code
+record holds no Game id, Invite Code, join token, fax-number invite id, Log Day, Entry Hash, Log code
 or seat secret. This keeps those ids out of the record, not away from Cloudflare: Cloudflare
 carries every request and can read it in transit. The record still holds:
 
