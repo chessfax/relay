@@ -9,9 +9,12 @@
 // check safe on production. With --full (only against staging, a workers.dev or a local address) it
 // plays a v1 Game between two Seats: redeem, two Moves, an early claim refused, resign. On a Relay of
 // protocol 3.5 or later it also cancels a v3 Game before White's first Move and reads it from both Seats,
-// and refuses a cancel after a first Move.
+// and refuses a cancel after a first Move. With --rated-state <file> it pairs two noted Tickets at 1
+// day per Move, checks that White can't cancel and Black can't yet, and keeps the Game's secrets in
+// the file; a run 12 hours later with the same file cancels it as Black and settles both notes.
 
 import { randomBytes } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import { Board } from "./board.mjs";
@@ -22,10 +25,13 @@ const args = process.argv.slice(2);
 const commitAt = args.indexOf("--commit");
 const expectedCommit = commitAt >= 0 ? args[commitAt + 1] : null;
 const full = args.includes("--full");
-const positional = args.filter((a, i) => !a.startsWith("--") && !(commitAt >= 0 && i === commitAt + 1));
+const ratedAt = args.indexOf("--rated-state");
+const ratedState = ratedAt >= 0 ? args[ratedAt + 1] : null;
+const valueAt = new Set([commitAt, ratedAt].filter((i) => i >= 0).map((i) => i + 1));
+const positional = args.filter((a, i) => !a.startsWith("--") && !valueAt.has(i));
 const base = (positional[0] ?? STAGING).replace(/\/+$/, "");
-if (!URL.canParse(base) || (commitAt >= 0 && !expectedCommit)) {
-  console.error("usage: node scripts/relay-smoke.mjs [base URL] [--commit <sha>] [--full]   (default base URL: " + STAGING + ")");
+if (!URL.canParse(base) || (commitAt >= 0 && !expectedCommit) || (ratedAt >= 0 && (!ratedState || !full))) {
+  console.error("usage: node scripts/relay-smoke.mjs [base URL] [--commit <sha>] [--full [--rated-state <file>]]   (default base URL: " + STAGING + ")");
   process.exit(2);
 }
 const host = new URL(base).hostname.replace(/\.$/, "").toLowerCase();
@@ -195,8 +201,55 @@ if (!full) {
     check(tooLate.status === 409 && tooLate.json.error?.code === "move_played", "a cancel after White's first Move gets move_played");
     const goesOn = (await sync(h, h.black)).json.results?.[0];
     check(goesOn?.ok === true && goesOn.game.status === "active" && goesOn.game.latestPly === 1, "that Game goes on");
+
+    const w = await v3Game();
+    check((await cancel(w, w.white)).status === 200, "White cancels an unrated Game before its first Move");
+    const seen = (await sync(w, w.black)).json.results?.[0];
+    check(seen?.ok === false && seen.error?.cancelled === true, "Black reads White's cancel as cancelled");
+
+    if (ratedState) await ratedCancel(cancel, sync);
   } else {
     console.log(`skip the cancelled Game: the Relay speaks protocol ${health.json.protocol}, before 3.5`);
+  }
+}
+
+/** Protocol 3.5's rated cancel, in two runs 12 hours apart that share [ratedState]. */
+async function ratedCancel(cancel, sync) {
+  if (!existsSync(ratedState)) {
+    const day = { kind: "correspondence", days: 1 };
+    const [a, b] = [secret(), secret()];
+    const first = await call("POST", "/v3/match", { v: "3.4", timeControl: day, seatSecret: a, note: "new" });
+    const second = await call("POST", "/v3/match", { v: "3.4", timeControl: day, seatSecret: b, note: "new" });
+    const read = await call("GET", "/v3/match", null, a);
+    const paired = second.json.status === "matched" && read.json.gameId === second.json.gameId;
+    check(paired, "two noted Tickets at 1 day per Move pair with each other");
+    if (!paired) return;
+    const bWhite = second.json.side === "white";
+    const g = { id: second.json.gameId, white: bWhite ? b : a, black: bWhite ? a : b };
+    const notes = { white: bWhite ? second.json.note : first.json.note, black: bWhite ? first.json.note : second.json.note };
+    const game = (await sync(g, g.black)).json.results?.[0]?.game;
+    check(game?.rating !== undefined, "the paired Game is rated");
+    const notAllowed = await cancel(g, g.white);
+    check(notAllowed.status === 403 && notAllowed.json.error?.code === "cancel_not_allowed", "White can't cancel a rated Game");
+    const early = await cancel(g, g.black);
+    const opensAt = game.startedAt + 43_200_000;
+    check(early.status === 409 && early.json.error?.code === "cancel_too_early" && early.json.error.opensAt === opensAt, "Black's cancel opens 12 hours after the start");
+    writeFileSync(ratedState, JSON.stringify({ base, g, notes, opensAt }));
+    console.log(`rated Game kept in ${ratedState}; run again with it after ${new Date(opensAt).toISOString()}`);
+    return;
+  }
+  const { g, notes, opensAt } = JSON.parse(readFileSync(ratedState, "utf8"));
+  if (Date.now() < opensAt) {
+    check(false, `the rated cancel opens at ${new Date(opensAt).toISOString()}; run again after it`);
+    return;
+  }
+  const done = await cancel(g, g.black);
+  check(done.status === 200 && done.json.cancelled === true, "Black cancels the rated Game after opensAt");
+  for (const side of ["white", "black"]) {
+    const r = (await sync(g, g[side])).json.results?.[0];
+    check(r?.ok === false && r.error?.cancelled === true, `${side} reads the rated Game as cancelled`);
+    const settled = await call("POST", "/v3/note/settle", { v: "3.4", note: notes[side] });
+    check(settled.status === 200 && settled.json.settled?.length === 1 && settled.json.settled[0].outcome === "unrated", `${side}'s note settles the Game unrated`);
   }
 }
 
