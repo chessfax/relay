@@ -3,18 +3,37 @@
 // read with wrangler from the FEEDBACK D1 database under the Cloudflare login wrangler already has.
 // The Worker serves no way to read it.
 //
-//   node scripts/read-feedback.mjs              production (chessfax-feedback)
-//   node scripts/read-feedback.mjs --staging    staging (chessfax-feedback-staging)
-//   node scripts/read-feedback.mjs --local      a local `npm run dev`
-//   node scripts/read-feedback.mjs --json       the rows as JSON, for another tool
-//   node scripts/read-feedback.mjs --self-test  the formatting, on made-up rows
+//   node scripts/read-feedback.mjs                     production (chessfax-feedback)
+//   node scripts/read-feedback.mjs --env staging       staging (chessfax-feedback-staging)
+//   node scripts/read-feedback.mjs --env local         a local `npm run dev`
+//   node scripts/read-feedback.mjs --since 2026-12-01  only feedback from that UTC day on
+//   node scripts/read-feedback.mjs --json              the rows as JSON, for another tool
+//   node scripts/read-feedback.mjs --self-test         the formatting and options, on made-up input
 
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 const relay = join(dirname(fileURLToPath(import.meta.url)), "..");
-const QUERY = "SELECT day, version, features, message FROM feedback ORDER BY day DESC, id";
+const ENVS = ["production", "staging", "local"];
+
+/** The command line as { env, since, json, selfTest }, or a thrown Error naming what is wrong. */
+export function parseOptions(argv) {
+  const { values } = parseArgs({
+    args: argv,
+    options: { env: { type: "string", default: "production" }, since: { type: "string" }, json: { type: "boolean", default: false }, "self-test": { type: "boolean", default: false } },
+  });
+  if (!ENVS.includes(values.env)) throw new Error(`--env is one of ${ENVS.join(", ")}, not ${values.env}`);
+  const since = values.since ?? null;
+  if (since !== null && !isDay(since)) throw new Error(`--since is a UTC day such as 2026-12-01, not ${since}`);
+  return { env: values.env, since, json: values.json, selfTest: values["self-test"] };
+}
+
+const isDay = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(`${s}T00:00:00Z`).toJSON()?.startsWith(s) === true;
+
+/** The query, newest day first. [since] is a checked day, so it is safe inside the SQL; wrangler's --command takes no parameters. */
+export const query = (since) => `SELECT day, version, features, message FROM feedback${since ? ` WHERE day >= '${since}'` : ""} ORDER BY day DESC, id`;
 
 /**
  * [text] with every control character but a newline, and every bidi or zero-width mark, shown as an
@@ -29,14 +48,14 @@ export function formatRow({ day, version, features, message }) {
   return [heading, ...visible(message).split("\n").map((line) => `    ${line}`)].join("\n");
 }
 
-function wranglerArgs(target) {
-  const base = ["d1", "execute", "FEEDBACK", "--json", "--command", QUERY];
+function wranglerArgs(target, since) {
+  const base = ["d1", "execute", "FEEDBACK", "--json", "--command", query(since)];
   if (target === "local") return [...base, "--local", "--config", ".wrangler/wrangler.dev.json", "--persist-to", ".wrangler/state"];
   return [...base, "--remote", ...(target === "staging" ? ["--env", "staging"] : [])];
 }
 
-function read(target) {
-  const run = spawnSync(join(relay, "node_modules", ".bin", "wrangler"), wranglerArgs(target), { cwd: relay, encoding: "utf8" });
+function read(target, since) {
+  const run = spawnSync(join(relay, "node_modules", ".bin", "wrangler"), wranglerArgs(target, since), { cwd: relay, encoding: "utf8" });
   if (run.status !== 0) {
     process.stderr.write(run.stderr || run.stdout);
     process.exit(run.status ?? 1);
@@ -71,19 +90,40 @@ function selfTest() {
     if (!ok) failed++;
     console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : `\n     got  ${JSON.stringify(got)}\n     want ${JSON.stringify(want)}`}`);
   }
-  const args = wranglerArgs("staging");
-  const argsOk = args.includes("--remote") && args.join(" ").includes("--env staging") && !wranglerArgs("production").includes("--env");
-  if (!argsOk) failed++;
-  console.log(`${argsOk ? "ok  " : "FAIL"} production reads chessfax-feedback, --staging reads staging's database`);
+  const check = (name, ok) => {
+    if (!ok) failed++;
+    console.log(`${ok ? "ok  " : "FAIL"} ${name}`);
+  };
+  const rejects = (argv) => {
+    try {
+      parseOptions(argv);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  const staging = wranglerArgs(parseOptions(["--env", "staging"]).env).join(" ");
+  const production = wranglerArgs(parseOptions([]).env).join(" ");
+  check("production is the default and reads chessfax-feedback remotely", production.includes("--remote") && !production.includes("--env"));
+  check("--env staging reads staging's database remotely", staging.includes("--remote") && staging.includes("--env staging"));
+  check("--since keeps that day and the days after it", query("2026-12-01").includes("WHERE day >= '2026-12-01' ORDER BY day DESC"));
+  check("no --since reads every day", !query(null).includes("WHERE"));
+  check("--since takes only a real UTC day", ["2026-02-30", "2026-13-01", "2026-12-1", "2026-12-01' OR 1=1 --", "yesterday"].every((d) => rejects(["--since", d])));
+  check("--env takes only production, staging or local", rejects(["--env", "prod"]) && rejects(["--staging"]));
   process.exit(failed ? 1 : 0);
 }
 
-const argv = process.argv.slice(2);
-if (argv.includes("--self-test")) selfTest();
+let options;
+try {
+  options = parseOptions(process.argv.slice(2));
+} catch (error) {
+  console.error(error.message);
+  process.exit(2);
+}
+if (options.selfTest) selfTest();
 else {
-  const target = argv.includes("--local") ? "local" : argv.includes("--staging") ? "staging" : "production";
-  const rows = read(target);
-  if (argv.includes("--json")) console.log(visible(JSON.stringify(rows, null, 2)));
+  const rows = read(options.env, options.since);
+  if (options.json) console.log(visible(JSON.stringify(rows, null, 2)));
   else if (!rows.length) console.log("No feedback.");
   else console.log(rows.map(formatRow).join("\n\n"));
 }
