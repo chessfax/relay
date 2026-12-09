@@ -877,3 +877,48 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   these are totals in Analytics Engine, not request logs, and Workers Logs and observability stay
   off. Why: launch counts showed 4xx but could not tell one error from another, or an old Tool from
   a new one.
+
+## The rating note (protocol v3.4, plan 2 phase C, 2026-12-09)
+- PV74 RULING (protocol v3.4, chessfax/protocol#14; the Relay's side is src/notes/): a player of Find
+  an opponent gets a Glicko-2 rating carried by their phone as a note the Relay signs with Ed25519;
+  the Relay keeps no record per player, only uses and holds of notes and results of tokens, each
+  under a keyed hash with its contents sealed. v3.3 is reserved for the fax-number mailbox. Rulings
+  within it:
+  1. Owner rulings (owner ruling, 2026-12-09):
+     a. The note carries its signing key's `kid`, so a key can be replaced, and up to 5 open tokens,
+        one per open Game or waiting Ticket, which bind each Game's result to the one note that
+        opened it.
+     b. Self-play farming (one person pairing two notes and losing on purpose with one) is not
+        prevented and no gain is capped: a known weakness, to revisit if it shows up in play.
+     c. Rematches are unrated, as are Invite Code, Contact Invite and fax-number Games: two players
+        who arrange a Game can arrange its Result.
+     d. A result must be settled within 30 days (else the note is overdue for a Ticket or a renewal),
+        and results are kept at most 211 days. The privacy statement must say so before ratings ship
+        (docs/privacy.md is on chessfax/relay#33, not here).
+  2. The phase's settled points (coordinator default, 2026-12-09; owner may override):
+     a. Only Games from Find an opponent are rated. Contacts and fax-number Games, Invite Code Games,
+        Play in person and a Game with no Move are unrated.
+     b. The note carries the rating, its deviation and volatility (Glicko-2, start 1500 / 350 / 0.06),
+        the number of rated Games, the conduct count, the day it was issued, a random id and the
+        Relay's signature; besides 1a's `kid` and tokens, nothing else: no Seat, no Game id, no
+        address, no time finer than a day.
+     c. The conduct count counts rated Games lost on time after a referee refusal and rated Games
+        abandoned (the Relay never sent the Seat the Opponent's latest Move). It is shown, not
+        punished, in this phase.
+     d. A player who throws a note away starts again at 1500, provisional. Nothing identifies a
+        player to prevent it.
+     e. Pairing is unchanged: no rating window. Each side sees the other's rating on the Game.
+  3. Built here (2026-12-09, the relay's choices within the spec): one store of notes, the Durable
+     Object `NoteStore` (migration v5), runs every operation one at a time, so two tries of one
+     request get one answer. Opening a Ticket with a note is three calls from the Worker (hold,
+     the Matchmaker's step, finish), each safe to repeat. A noted Ticket's `unrated` result is
+     written by the request or alarm that ends it; the Matchmaker's alarm fires at the next expiry
+     of a noted waiting Ticket. A Game decides at its close whether it is rated, each Seat's score and
+     conduct point, and writes the results in the same request or alarm, retried by its alarm, which
+     does not delete the Game before they are written. Settles and renewals share one pair of rate
+     limiters (`NOTE_LIMITER`, `NOTE_WIDE_LIMITER`: 10 per address and 100 per /48 per 60 s). A late
+     finish whose Ticket the Matchmaker has already forgotten answers `"status": "waiting"` with the
+     note and token, as the vectors' model does.
+  Why: a rating that follows a player needs some state, and the phone can carry it; a signed note
+  and single-use tokens let the Relay check it without keeping any record that links one player's
+  Games for someone who reads storage without the Worker's secrets.

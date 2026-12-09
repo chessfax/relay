@@ -20,7 +20,10 @@ serves.
 - `src/`: the Worker and its Durable Objects. `src/rules/`: the referee's boundary (`index.ts`), one
   module per kind of Game (`chess.ts`, over `protocol/rules/chess.js`), and a synchronous SHA-256. The
   chess rules change only in chessfax/protocol, where they are held to the vectors and to random
-  Games, and arrive with a new tag; `test/rules/` must pass. `test/`: tests in workerd (`npm test`).
+  Games, and arrive with a new tag; `test/rules/` must pass. `src/notes/`: protocol 3.4's rating
+  notes (PV74): the note secrets, the store of notes, and the three steps of opening a Ticket with a
+  note; the note's bytes and Glicko-2 are `protocol/rating/note.js` and `glicko2.js`, never
+  reimplemented here. `test/`: tests in workerd (`npm test`).
 - `public/`: the public page at `/`, served as static assets. `public/chess.js` is a copy of
   `protocol/rules/chess.js` for the page; `scripts/protocol-check.sh` fails when they differ.
 - `protocol/`: a copy of chessfax/protocol at the tag in `PROTOCOL_VERSION`. Never edit it here:
@@ -28,7 +31,7 @@ serves.
 - `scripts/`: `verify-log.mjs` (verifies the Public Log; the daily `log-witness` workflow runs it),
   `relay-smoke.mjs` (checks a deployed Relay), `staging-access.mjs` (staging's Access headers), `relay-page-test.mjs` (the page's tests),
   `relay-favicon.py`, `openings.mjs` (builds `public/openings.json` from the pinned Lichess opening
-  list), `play-games.mjs`,
+  list), `play-games.mjs`, `note-play.mjs` (one rated Game against `npm run dev`),
   `relay-v3-check.mjs` (checks a v3 Relay on staging), `board.mjs`, `dev-config.mjs`, `protocol-check.sh`, `public-files-check.sh`,
   `bundle.mjs` (builds the bundle and prints its SHA-256), `deploy.mjs` (`npm run deploy`, the only
   way to deploy), `running-check.mjs` (the daily check of what runs; the `running-check` workflow; its self-test
