@@ -26,6 +26,9 @@ scripts/note-play.mjs` plays one against `npm run dev`.
 Before production: the four note secrets on each Worker (README.md "The note secrets"), the
 privacy statement's text on ratings (chessfax/relay#33: what a note reveals, the 30-day settle window
 and the 211 days results are kept), a final v3.4 tag, and a staging run with the sample client.
+The deploy guard's refusal on production is untested: listing production's secret names was blocked.
+The first production deploy after #38 must show the guard refusing (no note secrets) or passing
+(after mint-note-secrets.sh production), and that output goes in this ledger.
 
 ## The Public Log page: time by scroll, Captured Pieces, names, 2026-12-08
 
