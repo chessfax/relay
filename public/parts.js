@@ -214,7 +214,7 @@ export function gameList(el, items, onPick, { showDay = false, empty = "No Games
     fadeFoot(el);
     return;
   }
-  const bad = (s) => (s === "does not match" ? `<small class="wide bad-c">Entry does not match</small>` : "");
+  const bad = (s) => (s === "does not match" ? `<small class="bad-c">Entry does not match</small>` : "");
   // Items may carry a `group` ({text: "Log code · 3", name: "Log code, 3 Games"}): each group's rows
   // sit in a labelled group, so a screen reader names it on entering.
   el.innerHTML = items
@@ -227,15 +227,15 @@ export function gameList(el, items, onPick, { showDay = false, empty = "No Games
     .join("");
   function row(e, day, status, i) {
     if (e.redacted) {
-      return `<button type="button" disabled data-i="${i}"><span class="res">&middot;</span><span class="gone">Moves not shown</span><small>${showDay ? dayLabel(day, { short: true }) : ""}</small>${bad(status)}</button>`;
+      return `<button type="button" disabled data-i="${i}"><span class="res">&middot;</span><span class="gone">Moves not shown</span><small class="meta">${showDay ? dayLabel(day, { short: true }) : ""}</small>${bad(status)}</button>`;
     }
     // The Move count tells apart rows that otherwise read the same (same opening, same ending).
     const when = showDay ? dayLabel(day, { short: true }) : e.kind === "correspondence" ? plural(e.endDay, "day") : "";
     const right = [plural(e.moves.length, "Move"), when].filter(Boolean).join(" \u00b7 ");
     return (
       `<button type="button" data-i="${i}" aria-pressed="false"${e.famous ? ' class="famous"' : e.follows ? ' class="follows"' : ""}>` +
-      `<span class="res">${esc(e.result)}</span><span class="op">${esc(e.famous ?? e.follows?.label ?? e.opening)}</span><small>${esc(right)}</small>` +
-      `<span></span><small class="wide">${esc(e.endingText)}</small>${bad(status)}</button>`
+      `<span class="res">${esc(e.result)}</span><span class="op">${esc(e.famous ?? e.follows?.label ?? e.opening)}</span><small class="meta">${esc(right)}</small>` +
+      `<small class="wide">${esc(e.endingText)}</small>${bad(status)}</button>`
     );
   }
   el.scrollTop = 0;

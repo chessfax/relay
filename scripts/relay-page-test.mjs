@@ -1048,7 +1048,7 @@ async function test() {
     assert.deepEqual(tipped.filter((t) => !t.startsWith('<p class="lbl"')), [], "only the Fingerprints label keeps one");
     assert.ok(!/class="sfig" tabindex/.test(main), "figures are not Tab stops");
     assert.match(main, /class="spark"/, "the Games-per-day chart stays");
-    assert.match(main, /<small>\d+ Moves? · \d+ days?<\/small>/, "Move count and days on a row");
+    assert.match(main, /<small class="meta">\d+ Moves? · \d+ days?<\/small>/, "Move count and days on a row");
     assert.match(main, /<button type="button" class="link ok-c" data-fp="2026-12-03">verified<\/button>/, "verified goes to the day's Fingerprint");
     assert.match(main, /<div data-day="2026-12-03" role="button" tabindex="0" aria-label="3 Dec 2026, 6 Games, Fingerprint [0-9a-f]{64}" class="sel"/, "the day shown, outlined");
     assert.match(main, /<p class="fpline" id="fpline">3 Dec 2026: Fingerprint <code>[0-9a-f]{64}<\/code>, day before <code>[0-9a-f]{64}<\/code><\/p>/, "its Fingerprints in full");
@@ -1126,6 +1126,27 @@ async function test() {
       const offCenter = await d.evaluate(`(() => { const m = document.getElementById("moves"), b = m.querySelector('[aria-current="true"]'); return Math.abs(b.offsetTop + b.offsetHeight / 2 - m.scrollTop - m.clientHeight / 2); })()`);
       const atBottom = await d.evaluate(`(() => { const m = document.getElementById("moves"); return m.scrollHeight - m.clientHeight - m.scrollTop < 2; })()`);
       assert.ok(offCenter < 30 || atBottom, "the Move shown is in the middle of the list, or the list is at its end");
+    } finally {
+      await d.close();
+      server.close();
+    }
+  });
+
+  await check("(browser) a long name is read in full in the Game list, on a desktop and a phone", async () => {
+    const server = await serve("famous-all", 0, true);
+    const d = await drive(`http://127.0.0.1:${server.address().port}/#2026-12-08`);
+    try {
+      for (const [width, height] of [[1440, 1000], [390, 900]]) {
+        await d.viewport(width, height);
+        await d.until(`document.querySelector("#games .op")`);
+        const rows = await d.evaluate(`[...document.querySelectorAll("#games button")].map((b) => {
+          const op = b.querySelector(".op"), r = op.getBoundingClientRect(), box = b.getBoundingClientRect(), meta = b.querySelector(".meta").getBoundingClientRect();
+          return { text: op.textContent, whole: op.scrollHeight <= op.clientHeight + 1 && op.scrollWidth <= op.clientWidth + 1, inside: r.right <= box.right, clear: meta.top >= r.bottom - 1 || meta.left >= r.right };
+        })`);
+        const opera = rows.find((r) => r.text === "The Opera Game: Morphy–Duke of Brunswick and Count Isouard, Paris 1858");
+        assert.ok(opera, `${width}: the Opera Game's row`);
+        for (const r of rows) assert.ok(r.whole && r.inside && r.clear, `${width}: "${r.text}" is shown whole, clear of the Move count`);
+      }
     } finally {
       await d.close();
       server.close();
@@ -1228,6 +1249,10 @@ async function drive(url, { width = 1440, height = 1000 } = {}) {
     async key(key) {
       const code = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35 }[key];
       for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code });
+    },
+    /** Lays the page out at [width] by [height] CSS pixels, as a phone does below 600. */
+    async viewport(width, height) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 600 });
     },
     async close() {
       sock.close();

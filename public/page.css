@@ -106,22 +106,28 @@ body.sample .about { top: 34px; }
 
 /* A list of Games. */
 .dayhead { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 8px; }
-.dayhead b { font-size: 17px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dayhead b { font-size: 17px; overflow-wrap: anywhere; }
 .dayhead span { color: var(--soft); font-size: 12.5px; text-align: right; }
-.games { display: grid; gap: 6px; max-height: 380px; overflow: auto; padding: 6px; margin: 0 -6px; }
+.games { container-type: inline-size; display: grid; gap: 6px; max-height: 380px; overflow: auto; padding: 6px; margin: 0 -6px; }
 /* More rows below: the list fades out at its foot instead of cutting a row in half (parts.js). */
 .games.more { mask-image: linear-gradient(to bottom, #000 calc(100% - 56px), transparent); }
 .games button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-.games button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 12px; text-align: left; background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 9px 12px; cursor: pointer; }
+/* The name has the row's width: Move count and days sit beside it on a wide list, under it beside
+   the ending on a narrow one (the 360 px column on a desktop, a phone), so a name is never cut. */
+.games button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "res op meta" "res end end" "res bad bad"; align-items: center; gap: 0 12px; text-align: left; background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 9px 12px; cursor: pointer; }
 .games button:hover { border-color: var(--edge); }
 .games button:disabled { cursor: default; border-style: dashed; }
 .games button[aria-pressed="true"] { border-color: var(--ink); background: var(--panel2); }
-.games .res { font: 600 15px var(--mono); width: 3.2em; grid-row: span 2; }
-/* Opening names and famous labels run long ("Sicilian Defense: Najdorf Variation"): two lines, then an ellipsis. */
-.games .op { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
-.games small { color: var(--soft); font-size: 12.5px; white-space: nowrap; }
-.games .wide { grid-column: 2 / -1; white-space: normal; }
-.games .bad-c { color: var(--bad); }
+.games .res { font: 600 15px var(--mono); width: 3.2em; grid-area: res; }
+.games .op, .games .gone { grid-area: op; overflow-wrap: anywhere; }
+.games small { color: var(--soft); font-size: 12.5px; }
+.games .meta { grid-area: meta; white-space: nowrap; text-align: right; }
+.games .wide { grid-area: end; }
+.games .bad-c { grid-area: bad; color: var(--bad); }
+@container (max-width: 520px) {
+  .games button { grid-template-areas: "res op op" "res end meta" "res bad bad"; align-items: baseline; }
+  .games .meta { padding-left: 8px; }
+}
 .games button.famous { box-shadow: inset 3px 0 0 var(--famous); background: #19150a; }
 .games button.famous .op, .famous-c { color: var(--famous); }
 .games button.follows { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--follows) 55%, transparent); }
