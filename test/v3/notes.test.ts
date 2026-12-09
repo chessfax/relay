@@ -157,7 +157,7 @@ describe("Using a note once", () => {
   it("finishes a hold after a hang-up between the Matchmaker and the record: same token, a note of the hold's day", async () => {
     const secret = newToken();
     const seatHash = await sha256Hex(secret);
-    const body = { v: "3.4", timeControl: { kind: "correspondence" as const, days: 7 } };
+    const body = { v: "3.4", timeControl: { kind: "correspondence" as const, days: 7 }, community: "commons" as const };
     const held = await notesOf(env).hold("new", seatHash, body, Date.now() - 3 * DAY);
     if (held.kind !== "held") throw new Error("not held");
     expect(((await matchmaker().enterNoted(body.v, seatHash, body.timeControl, "test", held.hold)) as unknown as { opened: boolean }).opened).toBe(true);
