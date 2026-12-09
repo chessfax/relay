@@ -92,6 +92,15 @@ is not stored and the Game goes on. A Game it cannot judge (too long to rebuild,
 fails) keeps 3.0's checks.
 _Avoid_: validator, judge, arbiter
 
+**Cancelled Game**:
+A started Correspondence Game called off before White's first Move, by `POST /v3/games/cancel`
+(protocol 3.5, decision log PV81). It has no Result, never enters the Public Log, is never rated, and
+takes no slot on either phone. Either Seat may cancel an unrated Game; in a rated Game only Black,
+once White has gone min(24 h, half the first-move time) without moving. For 30 days every request
+naming it gets `404 game_not_found` with `cancelled: true`. Not a cancelled invite or Ticket, which
+never started.
+_Avoid_: aborted Game, deleted Game (what an old phone shows), void Game
+
 **Rating**:
 A Find an opponent player's Glicko-2 rating, its deviation and volatility, carried by their phone in
 a note (protocol 3.4, decision log PV74). Only a Game Find an opponent paired from two Tickets opened
