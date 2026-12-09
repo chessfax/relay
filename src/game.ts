@@ -58,6 +58,23 @@ import { sha256Hex } from "./secrets";
 const PUBLISH_RETRY_MS = 60_000;
 /** How long the alarm waits for the Public Log to acknowledge an entry before counting the send as failed. */
 const PUBLISH_TIMEOUT_MS = 30_000;
+/** How long a cancelled Game's tombstone answers `cancelled: true` (protocol.md "What the Relay keeps (v3.5)"). */
+const TOMBSTONE_MS = 30 * DAY_MS;
+/** Every table a Game keeps; a cancel drops them all and keeps only its tombstone. */
+const GAME_TABLES = ["entries", "rules", "meta", "seat_ledger"] as const;
+
+/** All a cancelled Game leaves behind (protocol.md "v3.5", PV81). */
+interface Tombstone {
+  cancelledAt: number;
+  /** When the alarm deletes the tombstone, once no result waits to be written. */
+  deleteAt: number;
+  /** The sealed NoteSeat of each token whose `unrated` result is still to be written. */
+  unwritten: string[];
+  /** When the alarm next retries them; null while none waits. */
+  retryAt: number | null;
+}
+
+const tombstoneAlarm = (t: Tombstone): number => Math.min(t.deleteAt, t.retryAt ?? Infinity);
 
 interface Meta {
   v: string;
@@ -228,20 +245,42 @@ export class CorrespondenceGame extends DurableObject<Env> {
    * called no other operation can see the Game; the alarm and the rest of storage follow.
    */
   private async wipe(): Promise<void> {
-    this.ctx.storage.transactionSync(() => {
-      this.sql.exec("DROP TABLE IF EXISTS entries");
-      this.sql.exec("DROP TABLE IF EXISTS rules");
-      this.sql.exec("DROP TABLE IF EXISTS meta");
-    });
+    this.ctx.storage.transactionSync(() => this.dropTables());
+    this.closeSockets("game deleted");
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+  }
+
+  private dropTables(): void {
+    for (const table of GAME_TABLES) this.sql.exec(`DROP TABLE IF EXISTS ${table}`);
+  }
+
+  private closeSockets(reason: string): void {
     for (const ws of this.ctx.getWebSockets()) {
       try {
-        ws.close(CLOSE_DELETED, "game deleted");
+        ws.close(CLOSE_DELETED, reason);
       } catch {
         // Already closed.
       }
     }
-    await this.ctx.storage.deleteAlarm();
-    await this.ctx.storage.deleteAll();
+  }
+
+  private readTombstone(): Tombstone | null {
+    const table = this.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tombstone'").toArray().length > 0;
+    const row = table ? this.sql.exec<{ json: string }>("SELECT json FROM tombstone WHERE id = 1").toArray()[0] : undefined;
+    return row ? (JSON.parse(row.json) as Tombstone) : null;
+  }
+
+  private writeTombstone(t: Tombstone): void {
+    this.sql.exec("CREATE TABLE IF NOT EXISTS tombstone (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL)");
+    this.sql.exec("INSERT OR REPLACE INTO tombstone (id, json) VALUES (1, ?)", JSON.stringify(t));
+  }
+
+  /** The answer for a Game this object does not hold: [code], with `cancelled: true` while a cancel's tombstone lasts. */
+  private gone(code: "game_not_found" | "invite_not_found", now: number): Reply {
+    const tomb = this.readTombstone();
+    if (tomb && now < tomb.deleteAt) return fail(code, "This Game was cancelled before its first Move", { cancelled: true });
+    return code === "game_not_found" ? fail(code, "No such Game") : fail(code, "No such invite, or it expired or was cancelled");
   }
 
   /**
@@ -405,7 +444,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
    * Returns null if this Durable Object already holds one (an Invite Code collision).
    */
   async create(req: CreateRequest, seatHash: string, inviteHash: string, major: number = majorOf(req.v)): Promise<Reply | null> {
-    if (this.exists()) return null;
+    if (this.exists() || this.readTombstone()) return null;
     const now = Date.now();
     const meta = this.newMeta(req.v, req.daysPerMove, req.timeControl, req.side, now);
     meta.invite = { kind: req.invite, hash: inviteHash, expiresAt: now + INVITE_TTL_MS };
@@ -436,6 +475,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
    */
   async createContact(req: CreateRequest, seatHash: string, inviteHash: string, major: number = majorOf(req.v)): Promise<Reply> {
     const now = Date.now();
+    if (this.readTombstone()) return this.gone("invite_not_found", now);
     const expired = this.readMeta();
     // Wiped in full before the id is used again: live() leaves the rest of a wipe running.
     if (expired?.invite && now >= expired.invite.expiresAt) await this.ctx.blockConcurrencyWhile(() => this.wipe());
@@ -447,8 +487,10 @@ export class CorrespondenceGame extends DurableObject<Env> {
 
   /** What a phone needs before redeeming an open Contact Invite: the Time Control and its own side. */
   async inviteInfo(inviteHash: string): Promise<Reply> {
-    const meta = this.live(Date.now());
-    if (!meta?.invite || meta.invite.hash !== inviteHash || !meta.timeControl) {
+    const now = Date.now();
+    const meta = this.live(now);
+    if (!meta) return this.gone("invite_not_found", now);
+    if (!meta.invite || meta.invite.hash !== inviteHash || !meta.timeControl) {
       return fail("invite_not_found", "No such invite, or it expired or was cancelled");
     }
     return ok({ timeControl: meta.timeControl, side: opponentOf(meta.creatorSide), inviteExpiresAt: meta.invite.expiresAt });
@@ -466,7 +508,8 @@ export class CorrespondenceGame extends DurableObject<Env> {
     majors: Record<Side, number> = { white: majorOf(v), black: majorOf(v) },
     notes: Record<Side, string | null> = { white: null, black: null },
   ): Promise<void> {
-    if (this.exists()) return;
+    // A retry after a cancel must not bring the Game back.
+    if (this.exists() || this.readTombstone()) return;
     const meta = this.newMeta(v, timeControl.days, timeControl, "white", startedAt);
     meta.seats = { ...seats };
     if (notes.white !== null || notes.black !== null) {
@@ -488,7 +531,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
   async redeem(v: string, inviteHash: string, seatHash: string): Promise<Reply> {
     const now = Date.now();
     const meta = this.live(now);
-    if (!meta) return fail("invite_not_found", "No such invite, or it expired or was cancelled");
+    if (!meta) return this.gone("invite_not_found", now);
     const notFound = fail("invite_not_found", "No such invite, or it expired or was cancelled");
     const side = opponentOf(meta.creatorSide);
     const seated = () =>
@@ -516,8 +559,9 @@ export class CorrespondenceGame extends DurableObject<Env> {
 
   /** Cancels the open invite and deletes the Game (G2). Only the creator's Seat can. */
   async cancel(secretHash: string, major?: number): Promise<Reply> {
-    const meta = this.live(Date.now());
-    if (!meta) return fail("game_not_found", "No such Game");
+    const now = Date.now();
+    const meta = this.live(now);
+    if (!meta) return this.gone("game_not_found", now);
     if (this.seatOf(meta, secretHash, major) !== meta.creatorSide) return fail("bad_seat_secret", "Only the creator can cancel");
     const mismatch = major === undefined ? null : gatePin(major, meta.v);
     if (mismatch) return mismatch;
@@ -526,12 +570,82 @@ export class CorrespondenceGame extends DurableObject<Env> {
     return ok({ cancelled: true, gameId: meta.gameId });
   }
 
+  /**
+   * Cancels the started Game before White's first Move (protocol.md "Cancelling a Game", PV81): no
+   * Result, no Public Log, each token `unrated`. The checks and the tombstone run with no await between
+   * them, so a first Move is stored either before them (`move_played`) or never.
+   */
+  async cancelGame(secretHash: string): Promise<Reply> {
+    const now = Date.now();
+    const deadline = await this.settleTime(now);
+    const meta = this.live(now);
+    if (!meta) return this.gone("game_not_found", now);
+    const side = this.seatOf(meta, secretHash, 3);
+    if (!side) return fail("bad_seat_secret", "This seat secret belongs to neither Seat of this Game");
+    if (meta.invite) return fail("game_not_started", "Nobody has redeemed the invite yet");
+    if (majorOf(meta.v) === 1) return fail("version_mismatch", `This Game uses protocol ${meta.v}, which has no cancel`, { gameV: meta.v });
+    if (meta.closed && meta.ended?.reason !== "time") return fail("game_closed", "The log is closed");
+    if (meta.ended?.reason === "time") {
+      return fail("time_up", `${meta.ended.side}'s time ran out`, { deadline: meta.timeUpDeadline, side: meta.ended.side });
+    }
+    if (deadline !== null && now >= deadline) {
+      const toMove = sideOfPly(meta.latestPly + 1);
+      return fail("time_up", `${toMove}'s time ran out`, { deadline, side: toMove });
+    }
+    if (meta.latestPly > 0) return fail("move_played", "White's first Move is in the log, so the Game goes on");
+    // A rated Game: only Black, and only once White has gone min(24 h, half the first-move time) without moving (PV81).
+    if (meta.notes?.white && meta.notes.black) {
+      if (side === "white") return fail("cancel_not_allowed", "Only Black can cancel a rated Game");
+      const opensAt = meta.startedAt! + Math.min(DAY_MS, (meta.daysPerMove * DAY_MS) / 2);
+      if (now < opensAt) return fail("cancel_too_early", "Black can cancel this rated Game once White has waited this long without moving", { opensAt });
+    }
+
+    const tomb: Tombstone = {
+      cancelledAt: now,
+      deleteAt: now + TOMBSTONE_MS,
+      unwritten: SIDES.map((s) => meta.notes?.[s] ?? null).filter((sealed) => sealed !== null),
+      retryAt: null,
+    };
+    this.ctx.storage.transactionSync(() => {
+      this.dropTables();
+      this.writeTombstone(tomb);
+    });
+    // Called before any await, so the alarm commits with the tombstone.
+    const armed = this.ctx.storage.setAlarm(tombstoneAlarm(tomb));
+    this.closeSockets("game cancelled");
+    await armed;
+    recordEvent(this.env, "game_cancelled");
+    await this.writeUnrated();
+    return ok({ cancelled: true, gameId: meta.gameId });
+  }
+
+  /** Writes `unrated` for each token the tombstone still holds; the alarm retries what fails. */
+  private async writeUnrated(): Promise<void> {
+    const tomb = this.readTombstone();
+    if (!tomb?.unwritten.length) return;
+    const left: string[] = [];
+    for (const sealed of tomb.unwritten) {
+      try {
+        const seat = await unsealText<NoteSeat>(this.env, SEAL_TICKET, sealed);
+        await notesOf(this.env).writeResult(seat.token, { outcome: "unrated" });
+      } catch {
+        left.push(sealed);
+      }
+    }
+    const fresh = this.readTombstone();
+    if (!fresh) return;
+    fresh.unwritten = left;
+    fresh.retryAt = left.length ? Date.now() + PUBLISH_RETRY_MS : null;
+    this.writeTombstone(fresh);
+    await this.ctx.storage.setAlarm(tombstoneAlarm(fresh));
+  }
+
   /** The Game as its Seat [secretHash] sees it, with the entries after [since]. */
   async read(secretHash: string, since: number, major: number): Promise<Reply> {
     const now = Date.now();
     const deadline = await this.settleTime(now);
     const meta = this.live(now);
-    if (!meta) return fail("game_not_found", "No such Game");
+    if (!meta) return this.gone("game_not_found", now);
     const side = this.seatOf(meta, secretHash, major);
     if (!side) return fail("bad_seat_secret", "This seat secret belongs to neither Seat of this Game");
     const mismatch = gatePin(major, meta.v);
@@ -596,7 +710,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
     const now = Date.now();
     await this.settleTime(now);
     const meta = this.live(now);
-    if (!meta) return fail("game_not_found", "No such Game");
+    if (!meta) return this.gone("game_not_found", now);
     const side = this.seatOf(meta, secretHash, major);
     if (!side) return fail("bad_seat_secret", "This seat secret belongs to neither Seat of this Game");
     if (meta.invite) return fail("game_not_started", "Nobody has redeemed the invite yet");
@@ -793,6 +907,14 @@ export class CorrespondenceGame extends DurableObject<Env> {
    * Game to the Public Log. A Game not yet sent is kept until the log acknowledges it (PV24).
    */
   async alarm(): Promise<void> {
+    const tomb = this.readTombstone();
+    if (tomb) {
+      await this.writeUnrated();
+      const after = this.readTombstone()!;
+      if (Date.now() >= after.deleteAt && after.unwritten.length === 0) await this.ctx.storage.deleteAll();
+      else await this.ctx.storage.setAlarm(tombstoneAlarm(after));
+      return;
+    }
     const woken = this.readMeta();
     if (!woken) return;
     const now = Date.now();
@@ -1014,7 +1136,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
     const now = Date.now();
     await this.settleTime(now);
     const meta = this.live(now);
-    if (!meta) return fail("game_not_found", "No such Game");
+    if (!meta) return this.gone("game_not_found", now);
     if (!this.seatOf(meta, seatHash, 3)) return fail("bad_seat_secret", "This seat secret belongs to neither Seat of this Game");
     if (meta.invite) return fail("game_not_started", "Nobody has redeemed the invite yet");
     return ok({});
@@ -1031,7 +1153,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
     const now = Date.now();
     await this.settleTime(now);
     const meta = this.live(now);
-    if (!meta) return respond(fail("game_not_found", "No such Game"));
+    if (!meta) return respond(this.gone("game_not_found", now));
     const side = secretHash ? this.seatOf(meta, secretHash, major) : null;
     if (!side) return respond(fail("bad_seat_secret", "This seat secret belongs to neither Seat of this Game"));
     const mismatch = gatePin(major, meta.v);

@@ -68,6 +68,10 @@ const REQUEST_SETUP: Record<string, () => Promise<Subst>> = {
     const game = await v3Game({ started: false });
     return new Map([[P.gameId, game.gameId], [P.creatorSecret, game.white]]);
   },
+  game_cancel: async () => {
+    const game = await v3Game();
+    return new Map([[P.gameId, game.gameId], [P.creatorSecret, game.white]]);
+  },
   sync: async () => new Map([[P.gameId, (await gameAtSeq3()).gameId]]),
   events_append: async () => {
     const game = await v3Game();
