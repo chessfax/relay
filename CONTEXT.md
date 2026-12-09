@@ -92,6 +92,43 @@ is not stored and the Game goes on. A Game it cannot judge (too long to rebuild,
 fails) keeps 3.0's checks.
 _Avoid_: validator, judge, arbiter
 
+**Rating**:
+A Find an opponent player's Glicko-2 rating, its deviation and volatility, carried by their phone in
+a note (protocol 3.4, decision log PV74). Only a Game Find an opponent paired from two Tickets opened
+with a note, with a Move, and judged whole by the Referee is rated. Provisional while the deviation
+is above 110.
+_Avoid_: Elo, score, ranking
+
+**Note**:
+The phone's signed statement of its own rating: the numbers, the conduct count, the day it was
+issued, a random id, its key's `kid` and the tokens of its open Games. The Relay signs it and keeps
+no copy; a note is used once, and each request that uses it answers the next one.
+_Avoid_: certificate, credential, rating card
+
+**Token**:
+The 16 bytes that name one noted Ticket, and the Game it becomes, to the Relay alone: an HMAC of the
+Ticket's seat hash and the moment it was opened, under the token key. A note holds the token of each
+of its open Games until it settles its result.
+_Avoid_: game id (it is not one), ticket id
+
+**Result**:
+What a token's Game or Ticket left for the note that holds it, written once to the store of notes
+when it ends: `rated` (score, conduct point, the Opponent's numbers) or `unrated`. Kept 211 days.
+Not the Game's Result (1-0, 0-1, 1/2-1/2), which it is computed from.
+_Avoid_: outcome (alone), Game Result
+
+**Settle**:
+`POST /v3/note/settle`: the note takes in every written result of its tokens, in the order written,
+and the next note no longer holds those tokens. A note holding a result older than 30 days is
+overdue until it settles.
+_Avoid_: claim, sync, redeem
+
+**Store of notes**:
+The Relay's `NoteStore` Durable Object: each use or hold of a note and each result, keyed by a keyed
+hash, sealed, with no order of insertion. It holds no note, id or token in the clear, and nothing
+that links two Games of one player without the Worker's secrets.
+_Avoid_: rating database, player table, ledger
+
 **ChessFax**:
 The service's name: the Relay as people see it, at https://chessfax.com, with the Public Log on its
 page. The Relay is its server role; ChessFax is what players, the page and the docs call it.
