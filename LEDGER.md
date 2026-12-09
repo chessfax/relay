@@ -19,14 +19,17 @@ panel describes the referee (PV67) and Contact keys (PV70), so it ships with or 
 
 ## Beta feedback, 2026-12-09 (decision log PV78)
 
-Draft PR, not deployed. `POST /v3/feedback` (docs/feedback.md; not a protocol route) stores the
+Merged as relay #40 and deployed on 2026-12-09. Production runs commit 0ba1310 with the D1 database
+`chessfax-feedback`. Staging runs the same change merged with ratings (relay #38), from the branch
+`staging/feedback-ratings`, with `chessfax-feedback-staging`. Both databases are migrated to
+`0001_feedback.sql`. `POST /v3/feedback` (docs/feedback.md; not a protocol route) stores the
 message, version, beta features and UTC day in the D1 database `chessfax-feedback` (binding
 `FEEDBACK`, tables in `migrations/feedback`), behind the per-minute limiters `FEEDBACK_LIMITER` and
 `FEEDBACK_WIDE_LIMITER` (1011/1012, staging 2011/2012) and daily budgets in the same database. The
-daily cron deletes rows past 90 days. The owner reads it with `scripts/read-feedback.mjs`. The privacy
-page's Beta feedback section is on main (relay #41). Before each deploy, per environment,
-`wrangler d1 create` and `wrangler d1 migrations apply ... --remote` (docs/feedback.md "Deploying
-it"); staging first, arranged by the coordinator.
+daily cron deletes rows past 90 days. The owner reads it with `scripts/read-feedback.mjs`. The
+privacy page's Beta feedback section is on main (relay #41). A later migration in
+`migrations/feedback` is applied with `wrangler d1 migrations apply ... --remote` per environment
+before the deploy that needs it (docs/feedback.md "Deploying it").
 
 ## The v3 log cache keyed by host, 2026-12-09
 
