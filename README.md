@@ -104,8 +104,14 @@ ignored, whether it carries `contact`, `contactKey` or `contactForgotten`.
   (C8), and every action and poll runs through `Client.run`, one at a time, as the Tool's `locked`
   does. An entry the referee refuses (`422`) is rolled back at once and never resent, and the page
   says ChessFax refused it.
-- `play/play.js` draws the page. It reads the Game every 10 seconds while visible and every 2 minutes
-  while hidden.
+- `play/live.js` holds the live socket of the Game on screen while the page is visible: a ticket from
+  `POST /v3/live/ticket`, then `GET /v3/live` offering `chessfax.v3` and `ticket.<ticket>`. It reads the
+  Game through `POST /v3/sync` when the socket opens and after each pushed entry, and shows "Live" from
+  presence. It follows protocol.md's close rules: no reconnect after `4001` until the player opens the
+  Game again, one new ticket at once after a failed open and then a read and a wait of 5 s doubling to
+  60 s, and after any other close a read and a new ticket.
+- `play/play.js` draws the page. Polling is the complete fallback: it reads the Game every 10 seconds
+  while visible (every minute while the socket is open) and every 2 minutes while hidden.
 - Its routes are in the URL's fragment: `/play/#g/<gameId>` for a Game of this browser, and
   `/play/#invite=ABCD-EFGH`, the link a player can send with an Invite Code, which fills the code in.
   No id goes in a path or a query string (protocol.md "The page's own URLs").
@@ -115,9 +121,11 @@ ignored, whether it carries `contact`, `contactKey` or `contactForgotten`.
 Tests: `node scripts/relay-play-test.mjs` checks `play/rules.js` on the Games and Log code vectors,
 `GameLog` against the referee's vectors, the client against a fake v3 Relay (each request it sends must
 be a method and path of `protocol/vectors/requests-v3.json`, with no query string and the right `v`),
-the page's URLs, that the page stays hidden, and that `src/` never imports `public/chess.js`,
+the live socket's ticket, subprotocols and close rules with a fake WebSocket, the page's URLs, that
+the page stays hidden, and that `src/` never imports `public/chess.js`,
 `public/board.js` or `public/play/`. `node scripts/play-games.mjs --web http://127.0.0.1:8787` runs the web
-client's own module against a local Relay for six Games. Both run in the `relay` workflow. For a
+client's own module against a local Relay for seven Games, the last over its live socket (Node 22's
+`WebSocket`). Both run in the `relay` workflow. For a
 two-player Game in a browser, open `http://127.0.0.1:8787/play/` and `http://localhost:8787/play/`.
 They are two origins, so each has its own `localStorage`.
 
@@ -380,7 +388,8 @@ node scripts/play-games.mjs https://staging.chessfax.com 8
 With `--web` (local or staging only), the web client's `public/play/client.js` plays one Seat of six
 Games by Invite Code through `/v3/`, against this script's v2 Seat: a mate given and its rematch
 accepted, a mate received, a mate checked, a draw declined then accepted, a resignation then an
-accepted rematch, and an entry the referee refuses, which the web client must roll back.
+accepted rematch, an entry the referee refuses, which the web client must roll back, and a Move
+pushed on the web client's live socket.
 
 It plays N fixed short Games (Fool's mate and Scholar's mate ended by the mating Move with `end` and
 `result`, a resignation, a draw by agreement), alternating Share or enter a code and Find an

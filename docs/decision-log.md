@@ -889,11 +889,13 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   `X-Robots-Tag` (`public/_headers`), no `robots.txt` (a Disallow would publish the path, and a
   crawler that obeyed it would never see the `noindex`), not announced. In: Share or enter a code,
   Moves, "Send and offer draw", draw answers, resign, the Result of a Game lost on time
-  (`timeResult`), rematches, the Log code. Out: Find an opponent (a web Ticket would pair with phones:
-  the owner's call), Contacts (parked, PV10), presence. Choices:
-  - Live updates by polling `GET events` (10 s visible, 2 min hidden), because a browser can't set
-    `Authorization` on a WebSocket upgrade. Alternative: a protocol 2.x minor with the secret in
-    `Sec-WebSocket-Protocol`.
+  (`timeResult`), rematches, the Log code, and since v3 presence ("Live"). Out: Find an opponent (a
+  web Ticket would pair with phones: the owner's call), Contacts (parked, PV10). Choices:
+  - Live updates by the v3 live socket for the Game on screen while the page is visible (a ticket
+    from `POST /v3/live/ticket`, offered in `Sec-WebSocket-Protocol`, with the close rules of
+    protocol.md "The live socket (v3)"), and polling `POST /v3/sync` as the complete fallback (10 s
+    visible, 1 min while the socket is open, 2 min hidden). Under v2 it polled only, because a browser
+    can't set `Authorization` on a WebSocket upgrade; v3's ticket removed that reason.
   - Seats in `localStorage` (key `chessfax-play`): a days-per-Move Game outlives a tab. Clearing site
     data loses the Seat, with no recovery (E6); the page says so where a Game starts. Alternative:
     `sessionStorage`, unfit for Correspondence.
@@ -912,5 +914,6 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
     any announcement it gains, in the owner's wording, a paragraph like: "**Playing in a browser.**
     ChessFax's web page keeps your Games, and the secret that proves your side, in your browser's
     storage for that site. Clearing the site's data deletes them, and they can't be recovered. The
-    page contacts the relay only while it is open: every 10 seconds while you look at it, every 2
-    minutes while it is in the background. Everything else above applies to Games played there."
+    page contacts the relay only while it is open: it holds a live connection for the game you look
+    at, checks every 10 seconds while you look at it (every minute while that connection is open), and
+    every 2 minutes while it is in the background. Everything else above applies to Games played there."
