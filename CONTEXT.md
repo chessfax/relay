@@ -97,6 +97,13 @@ The service's name: the Relay as people see it, at https://chessfax.com, with th
 page. The Relay is its server role; ChessFax is what players, the page and the docs call it.
 _Avoid_: Chess Relay (as a name), Chessfax, Chess Fax
 
+**Web client**:
+The browser client at https://chessfax.com/play, hidden (no link, `noindex`): a client of the Relay
+beside the Tool and the Playdate client, on protocol v3. It checks every Game Event with its own copy
+of the rules the Referee runs (`public/chess.js`, with `public/play/rules.js`) and keeps its Seats in
+the browser (PV60). On the page it is "Play", and its user is a player like any other.
+_Avoid_: web app, website (for it), web version
+
 **Commons**:
 The default community at https://chessfax.com: one Public Log with its day chain, and one
 Matchmaker pool. Every Game and every request is in the Commons today (`community(url)` in the

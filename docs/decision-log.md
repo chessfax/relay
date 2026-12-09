@@ -877,3 +877,43 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   these are totals in Analytics Engine, not request logs, and Workers Logs and observability stay
   off. Why: launch counts showed 4xx but could not tell one error from another, or an old Tool from
   a new one.
+
+## The web client at /play, hidden (coordinator for the owner, 2026-12-06)
+- PV60 RULING (pending the owner's confirmation; first written as PV57 in yarosz/light-chess draft
+  PR #81, renumbered here; the owner asked for the work, hidden, and the coordinator took the
+  recommended option on each choice below while the owner was away): ChessFax gets a browser client
+  at https://chessfax.com/play (`public/play/`), for Correspondence Games with no protocol change:
+  first over protocol v2, and since 2026-12-09 over protocol v3 as the Relay serves it (every request
+  through `/v3/` with its ids in the body, the referee's `422` rolled back, routes in the fragment;
+  protocol/migration-v3.md "The web client"). It is hidden: no link from any page, `noindex, nofollow` in the page and in
+  `X-Robots-Tag` (`public/_headers`), no `robots.txt` (a Disallow would publish the path, and a
+  crawler that obeyed it would never see the `noindex`), not announced. In: Share or enter a code,
+  Moves, "Send and offer draw", draw answers, resign, the Result of a Game lost on time
+  (`timeResult`), rematches, the Log code, and since v3 presence ("Live"). Out: Find an opponent (a
+  web Ticket would pair with phones: the owner's call), Contacts (parked, PV10). Choices:
+  - Live updates by the v3 live socket for the Game on screen while the page is visible (a ticket
+    from `POST /v3/live/ticket`, offered in `Sec-WebSocket-Protocol`, with the close rules of
+    protocol.md "The live socket (v3)"), and polling `POST /v3/sync` as the complete fallback (10 s
+    visible, 1 min while the socket is open, 2 min hidden). Under v2 it polled only, because a browser
+    can't set `Authorization` on a WebSocket upgrade; v3's ticket removed that reason.
+  - Seats in `localStorage` (key `chessfax-play`): a days-per-Move Game outlives a tab. Clearing site
+    data loses the Seat, with no recovery (E6); the page says so where a Game starts. Alternative:
+    `sessionStorage`, unfit for Correspondence.
+  - One rules module: `public/chess.js`, the byte copy of chessfax/protocol's `rules/chess.js` that
+    the referee runs (PV71), with what the web client needs beyond it in `public/play/rules.js`, built
+    on its exports (UCI, the digest through Web Crypto, the automatic end and its Result).
+    `scripts/relay-play-test.mjs` fails if anything under `src/` imports `public/chess.js`,
+    `public/board.js` or `public/play/`: the Worker's rules come from `protocol/`. Alternative: the
+    old extended `public/chess.js`, which `scripts/protocol-check.sh` now refuses.
+  - No third-party chess library; the code is this repository's own, under its licence; nothing loads
+    from another host.
+  - The notice before a Game, adapted from PV49 because the page isn't the Tool: "Online games are
+    public. Each finished game's moves and result are published on ChessFax (chessfax.com), without
+    names or the time of day."
+  - docs/privacy.md is unchanged while the page is hidden (naming it there would announce it). Before
+    any announcement it gains, in the owner's wording, a paragraph like: "**Playing in a browser.**
+    ChessFax's web page keeps your Games, and the secret that proves your side, in your browser's
+    storage for that site. Clearing the site's data deletes them, and they can't be recovered. The
+    page contacts the relay only while it is open: it holds a live connection for the game you look
+    at, checks every 10 seconds while you look at it (every minute while that connection is open), and
+    every 2 minutes while it is in the background. Everything else above applies to Games played there."
