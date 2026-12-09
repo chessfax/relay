@@ -12,6 +12,7 @@
 import { randomBytes } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
+import { Board } from "./board.mjs";
 import { STAGING_HOST, accessHeaders, stagingFetch } from "./staging-access.mjs";
 
 const STAGING = "https://staging.chessfax.com";
@@ -38,7 +39,6 @@ const check = (ok, what) => {
   if (!ok) failures++;
 };
 const secret = () => randomBytes(32).toString("base64url");
-const HASH = "0".repeat(64);
 
 async function call(method, path, body, bearer) {
   const headers = { "Content-Type": "application/json" };
@@ -144,16 +144,22 @@ if (!full) {
   const black = secret();
   const redeemed = await call("POST", `/v1/invites/${inviteCode}/redeem`, { v: "1.0", seatSecret: black });
   check(redeemed.status === 200 && redeemed.json.side === "black" && redeemed.json.v === "1.0", "v1 redeem takes the black Seat");
-  const append = (who, body) => call("POST", `/v1/games/${gameId}/events`, { v: "1.0", hash: HASH, ...body }, who);
-  check((await append(white, { seq: 1, ply: 1, kind: "move", uci: "e2e4" })).status === 201, "White's Move is stored");
-  check((await append(white, { seq: 1, ply: 1, kind: "move", uci: "e2e4" })).status === 200, "an identical retry answers 200");
-  check((await append(black, { seq: 2, ply: 2, kind: "move", uci: "e7e5" })).status === 201, "Black's Move is stored");
-  const early = await append(black, { seq: 3, ply: 2, kind: "claim" });
+  // The referee (PV67) refuses an entry whose hash is not the Position's digest after it.
+  const board = new Board();
+  board.apply("e2e4");
+  const afterE4 = board.digest();
+  board.apply("e7e5");
+  const afterE5 = board.digest();
+  const append = (who, hash, body) => call("POST", `/v1/games/${gameId}/events`, { v: "1.0", hash, ...body }, who);
+  check((await append(white, afterE4, { seq: 1, ply: 1, kind: "move", uci: "e2e4" })).status === 201, "White's Move is stored");
+  check((await append(white, afterE4, { seq: 1, ply: 1, kind: "move", uci: "e2e4" })).status === 200, "an identical retry answers 200");
+  check((await append(black, afterE5, { seq: 2, ply: 2, kind: "move", uci: "e7e5" })).status === 201, "Black's Move is stored");
+  const early = await append(black, afterE5, { seq: 3, ply: 2, kind: "claim" });
   check(early.status === 409 && early.json.error?.code === "claim_too_early", "a v1 claim before the deadline is refused");
   const read = await call("GET", `/v1/games/${gameId}/events?since=0`, null, black);
   check(read.status === 200 && read.json.daysPerMove === 3 && read.json.entries.length === 2 && read.json.ended === undefined, "v1 read has two entries and no v2 fields");
   check(typeof read.json.deadline === "number", "v1 read carries the deadline");
-  const resign = await append(white, { seq: 3, ply: 2, kind: "resign" });
+  const resign = await append(white, afterE5, { seq: 3, ply: 2, kind: "resign" });
   check(resign.status === 201, "White resigns and the log closes");
   const after = await call("GET", `/v1/games/${gameId}/events?since=3`, null, white);
   check(after.json.status === "closed" && after.json.deadline === null, "the v1 Game reads closed");
