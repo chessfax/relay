@@ -143,22 +143,16 @@ body.sample .about { top: 34px; }
 /* Captured Pieces: the board's width (the frame's padding and border), a fixed height from the viewBox. */
 .caps { max-width: 520px; padding: 4px calc(3% + 1px) 0; }
 .caps svg { display: block; width: 100%; height: auto; }
-.scrub { display: flex; align-items: center; gap: 8px; margin-top: 10px; max-width: 520px; }
-.scrub button { flex: none; width: 40px; height: 40px; border: 1px solid var(--edge); background: none; font-size: 20px; border-radius: 4px; cursor: pointer; }
-.scrub button:disabled { opacity: 0.3; cursor: default; }
-input[type="range"] { flex: 1; appearance: none; -webkit-appearance: none; background: transparent; height: 40px; margin: 0; }
-input[type="range"]::-webkit-slider-runnable-track { height: 2px; background: var(--edge); }
-input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 26px; background: var(--ink); margin-top: -12px; border-radius: 2px; }
-input[type="range"]::-moz-range-track { height: 2px; background: var(--edge); }
-input[type="range"]::-moz-range-thumb { width: 12px; height: 26px; background: var(--ink); border: 0; border-radius: 2px; }
-input[type="range"]:disabled { opacity: 0.3; }
+/* While a Game is shown, a finger on the board or the Move list moves through time, not the page (parts.js scrubber). */
+.scrubs { touch-action: none; overscroll-behavior: contain; }
 .vstatus { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--soft); margin-top: 6px; min-height: 1.5em; max-width: 520px; }
 .vstatus b { color: var(--ink); font-weight: 600; }
 .vstatus .code { font-family: var(--mono); color: var(--ink); user-select: text; }
-.moves { max-height: 520px; overflow: auto; font-size: 13.5px; font-variant-numeric: tabular-nums; border-left: 1px solid var(--rule); }
+.moves { position: relative; max-height: 520px; overflow: auto; font-size: 13.5px; font-variant-numeric: tabular-nums; border-left: 1px solid var(--rule); }
 .moves:empty { border: 0; }
 .mrow { display: grid; grid-template-columns: 2.2em 1fr 1fr; }
-.mrow > span { color: var(--faint); padding: 4px 0 0 6px; }
+.moves button.num { color: var(--faint); padding: 4px 0 0 6px; align-self: start; }
+.moves button.num:hover { color: var(--ink); }
 .moves button { background: none; border: 0; text-align: left; padding: 3px 6px; cursor: pointer; border-radius: 3px; }
 /* Inside the cell, so the list's own scroll edge never clips it. */
 .moves button:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }

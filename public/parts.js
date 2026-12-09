@@ -255,13 +255,69 @@ export function pickFirst(el) {
   return Boolean(b);
 }
 
+/* ---------- Moving through time: a wheel, a trackpad or a finger, one step at a time. ---------- */
+// Pixels of scrolling per step. A wheel's notch (100 px in Chrome, 3 lines in Firefox) is one step:
+// each event counts for at most one, so a trackpad's flick cannot fly to the end either.
+const WHEEL_STEP = 40, TOUCH_STEP = 24, LINE = 16;
+
+/**
+ * Turns a wheel or a finger's drag over [el] into steps through time while [active]() is true:
+ * [onStep](1) forward, [onStep](-1) back. Down and right are forward. A finger moves time as it
+ * would scroll a page: dragging up or left goes forward. The element scrolls nothing itself while
+ * active (the caller sets `touch-action: none` on it then, page.css .scrubs).
+ */
+export function scrubber(el, onStep, active) {
+  let acc = 0, last = null, moved = 0;
+  const add = (d, per) => {
+    if (Math.sign(d) !== Math.sign(acc)) acc = 0;
+    acc += d;
+    while (Math.abs(acc) >= per) {
+      const dir = Math.sign(acc);
+      acc -= dir * per;
+      onStep(dir);
+    }
+  };
+  const major = (dx, dy) => (Math.abs(dy) >= Math.abs(dx) ? dy : dx);
+  el.addEventListener("wheel", (ev) => {
+    if (!active()) return;
+    ev.preventDefault();
+    const unit = ev.deltaMode === 1 ? LINE : ev.deltaMode === 2 ? el.clientHeight : 1;
+    const d = major(ev.deltaX, ev.deltaY) * unit;
+    add(Math.max(-WHEEL_STEP, Math.min(WHEEL_STEP, d)), WHEEL_STEP);
+  }, { passive: false });
+  el.addEventListener("pointerdown", (ev) => {
+    moved = 0;
+    if (ev.pointerType === "mouse" || !active()) return;
+    last = { x: ev.clientX, y: ev.clientY };
+    acc = 0;
+  });
+  el.addEventListener("pointermove", (ev) => {
+    if (!last || ev.pointerType === "mouse") return;
+    const dx = last.x - ev.clientX, dy = last.y - ev.clientY;
+    last = { x: ev.clientX, y: ev.clientY };
+    moved += Math.abs(dx) + Math.abs(dy);
+    add(major(dx, dy), TOUCH_STEP);
+  });
+  for (const type of ["pointerup", "pointercancel"]) el.addEventListener(type, () => (last = null));
+  // A drag that ends on the Move it started on is a scrub, not a tap on that Move.
+  el.addEventListener("click", (ev) => {
+    if (moved > 8) {
+      ev.stopPropagation();
+      ev.preventDefault();
+    }
+  }, true);
+}
+
 /* ---------- The replay, on the Tool's board. ---------- */
 /**
  * Day labels show only for correspondence Games: the log has no timing for any other kind. The
  * caption at the start and at the end carries the time control and the Game's Log code, labelled.
+ * The Move shown is one number, [ply]: the keys and the scrubber over the board and over the Move
+ * list, and a click on a Move or a Move number, all go through go(). The board is the keyboard's
+ * slider (role="slider" in index.html), so a screen reader hears each step.
  */
-export function viewer({ board, slider, prev, next, status, moves, captured }) {
-  let cur = null, curCode = null, ply = 0, idle = "Pick a Game to replay it.";
+export function viewer({ board, status, moves, captured }) {
+  let cur = null, curCode = null, ply = 0, idle = "Pick a Game to replay it.", jump = false;
   const days = () => cur && cur.kind === "correspondence";
   const span = (s) => `<span>${s}</span>`;
   const draw = () => {
@@ -270,17 +326,15 @@ export function viewer({ board, slider, prev, next, status, moves, captured }) {
     const check = inCheck(p.pos) ? p.pos.board.indexOf(p.pos.white ? "K" : "k") : -1;
     board.innerHTML = boardSvg({ board: p.pos.board, lastMove: ply ? p : null, check, label: ply ? `Position after ${plural(ply, "Move")}` : "The start Position" });
     captured.innerHTML = capturedSvg(capturedPieces(plies, ply));
-    slider.max = String(plies.length - 1);
-    slider.value = String(ply);
-    slider.disabled = !cur;
-    prev.disabled = !cur || ply === 0;
-    next.disabled = !cur || ply >= plies.length - 1;
+    board.setAttribute("aria-valuemax", String(plies.length - 1));
+    board.setAttribute("aria-valuenow", String(ply));
+    board.setAttribute("aria-valuetext", !cur ? idle : ply === 0 ? "Start" : `Move ${Math.ceil(ply / 2)}, ${ply % 2 ? "White" : "Black"}: ${p.san}`);
+    for (const el of [board, moves]) el.classList.toggle("scrubs", Boolean(cur));
     if (!cur) {
       status.innerHTML = span(esc(idle));
       moves.innerHTML = "";
       return;
     }
-    slider.setAttribute("aria-valuetext", ply === 0 ? "Start" : `Move ${Math.ceil(ply / 2)}, ${ply % 2 ? "White" : "Black"}: ${p.san}`);
     const n = plies.length - 1;
     const code = curCode ? `<span>Log code <span class="code">${esc(curCode)}</span></span>` : "";
     const stop = cur.game.error ? span(`The replay stops at Move ${cur.game.error.ply}: ${esc(cur.game.error.move)} is not legal here`) : "";
@@ -291,24 +345,21 @@ export function viewer({ board, slider, prev, next, status, moves, captured }) {
           ? (cur.famous ? span(`<b class="famous-c">${esc(cur.famous)}</b>`) : cur.follows ? span(`<b class="follows-c">${esc(cur.follows.label)}</b>`) : "") + span(esc(cur.opening)) + span(plural(n, "Move")) + span(esc(cur.timeControl)) + code + stop
           : span(`Move ${Math.ceil(ply / 2)}, ${ply % 2 ? "White" : "Black"}: <b>${esc(p.san)}</b>`) + (days() ? span(`day ${cur.days[ply - 1]}`) : "") + (cur.follows?.at + 1 === ply ? span(`<span class="leaves-c">${esc(cur.follows.leaves)}</span>`) : "");
     let on = null;
-    for (const b of moves.querySelectorAll("button")) {
+    for (const b of moves.querySelectorAll("button[data-k]")) {
       const active = Number(b.dataset.k) === ply;
       b.setAttribute("aria-current", String(active));
       if (active) on = b;
     }
-    if (on) {
-      const top = on.offsetTop - moves.offsetTop, bottom = top + on.offsetHeight;
-      if (top < moves.scrollTop || bottom > moves.scrollTop + moves.clientHeight) moves.scrollTop = top - moves.clientHeight / 2;
-    }
+    // The Move shown stays in the middle of the list (.moves is positioned, so offsetTop is inside it).
+    moves.scrollTo({ top: on ? on.offsetTop - (moves.clientHeight - on.offsetHeight) / 2 : 0, behavior: jump ? "instant" : "auto" });
+    jump = false;
   };
   const go = (k) => {
     if (!cur) return;
     ply = Math.max(0, Math.min(cur.game.plies.length - 1, k));
     draw();
   };
-  prev.addEventListener("click", () => go(ply - 1));
-  next.addEventListener("click", () => go(ply + 1));
-  slider.addEventListener("input", () => go(Number(slider.value)));
+  for (const el of [board, moves]) scrubber(el, (dir) => go(ply + dir), () => Boolean(cur));
   board.addEventListener("keydown", (ev) => {
     const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[ev.key];
     const jump = { Home: 0, End: 1e6 }[ev.key];
@@ -318,7 +369,7 @@ export function viewer({ board, slider, prev, next, status, moves, captured }) {
   });
   moves.addEventListener("click", (ev) => {
     const b = ev.target.closest("button");
-    if (b) go(Number(b.dataset.k));
+    if (b) go(Number(b.dataset.k ?? b.dataset.to));
   });
   draw();
   return {
@@ -332,10 +383,10 @@ export function viewer({ board, slider, prev, next, status, moves, captured }) {
         // The first Move that is not the followed famous Game's carries a mark (PV63).
         const leaves = entry.follows ? entry.follows.at + 1 : -1;
         const cell = (i) => (pl[i] ? `<button type="button" data-k="${i}"${i === leaves ? ` class="leaves" title="${esc(entry.follows.leaves)}"` : ""}>${esc(pl[i].san)}${days() ? `<small>day ${entry.days[i - 1]}</small>` : ""}</button>` : "<i></i>");
-        rows += `<div class="mrow"><span>${(k + 1) / 2}</span>${cell(k)}${cell(k + 1)}</div>`;
+        rows += `<div class="mrow"><button type="button" class="num" data-to="${k}" aria-label="Move ${(k + 1) / 2}">${(k + 1) / 2}</button>${cell(k)}${cell(k + 1)}</div>`;
       }
       moves.innerHTML = rows;
-      moves.scrollTop = 0;
+      jump = true;
       ply = at ?? pl.length - 1;
       draw();
     },

@@ -22,7 +22,7 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, extname, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1079,6 +1079,59 @@ async function test() {
     assert.match(html, /<button type="button" data-k="\d+" class="leaves" title="Leaves [^"]+ here"/, "the replay marks the Move that leaves it");
   });
 
+  await check("(browser) one way through time: wheel, trackpad and finger on the board and the Move list, clicks and keys", async () => {
+    const server = await serve("famous", 0, true);
+    const d = await drive(`http://127.0.0.1:${server.address().port}/#2026-12-06`);
+    try {
+      await d.until(`document.querySelector("#moves button[data-k]")`);
+      const at = () => d.evaluate(`Number(document.getElementById("board").getAttribute("aria-valuenow"))`);
+      const settle = () => new Promise((r) => setTimeout(r, 400));
+      const end = await at();
+      assert.equal(end, 45, "the Immortal Game opens at its last Move");
+      assert.equal(await d.evaluate(`document.getElementById("board").getAttribute("aria-valuetext")`), "Move 23, White: Be7#");
+      assert.equal(await d.evaluate(`document.querySelectorAll("#slider, #prev, #next, .scrub").length`), 0, "no slider and no on-screen arrows");
+      const captured = () => d.evaluate(`document.querySelector("#captured svg").getAttribute("aria-label")`);
+      assert.equal(await captured(), "Captured by White: three pawns. Captured by Black: two pawns, a bishop, two rooks, a queen. Black is ahead by 21.");
+      await d.wheel("#board", -100);
+      assert.equal(await at(), 44, "a wheel's notch over the board is one Move back");
+      const scrollY = await d.evaluate("scrollY");
+      await d.wheel("#board", 100);
+      assert.equal(await at(), 45, "and one forward");
+      assert.equal(await d.evaluate("scrollY"), scrollY, "the page did not scroll");
+      for (let i = 0; i < 10; i++) await d.wheel("#board", -12);
+      assert.equal(await at(), 42, "a trackpad's 120 px is three steps of 40, not ten");
+      for (let i = 0; i < 4; i++) await d.wheel("#moves", -100);
+      assert.equal(await at(), 38, "the wheel over the Move list steps too");
+      assert.equal(await d.evaluate(`document.querySelector('#moves [aria-current="true"]').dataset.k`), "38", "and the list highlights the Move shown");
+      assert.notEqual(await captured(), "Captured by White: three pawns. Captured by Black: two pawns, a bishop, two rooks, a queen. Black is ahead by 21.", "the captured row follows the Move shown");
+      await d.swipe("#board", 0, 120);
+      assert.equal(await at(), 33, "a finger dragged down the board goes back, 24 px a step");
+      await d.swipe("#moves", 48, 0);
+      assert.equal(await at(), 31, "a finger dragged right on the Move list goes back too");
+      await d.swipe("#moves", 0, -96);
+      assert.equal(await at(), 35, "a finger dragged up the Move list goes forward, as a page scrolls");
+      await d.evaluate(`document.getElementById("board").focus(), 0`);
+      await d.key("Home");
+      assert.equal(await at(), 0, "Home on the focused board goes to the start");
+      await d.key("ArrowRight");
+      await d.key("ArrowDown");
+      assert.equal(await at(), 2, "arrows step");
+      await settle();
+      await d.click('#moves button.num[data-to="5"]');
+      assert.equal(await at(), 5, "a Move number jumps to its row's White Move");
+      await d.click('#moves button[data-k="8"]');
+      assert.equal(await at(), 8, "a Move jumps to itself");
+      await d.key("End");
+      await settle();
+      const offCenter = await d.evaluate(`(() => { const m = document.getElementById("moves"), b = m.querySelector('[aria-current="true"]'); return Math.abs(b.offsetTop + b.offsetHeight / 2 - m.scrollTop - m.clientHeight / 2); })()`);
+      const atBottom = await d.evaluate(`(() => { const m = document.getElementById("moves"); return m.scrollHeight - m.clientHeight - m.scrollTop < 2; })()`);
+      assert.ok(offCenter < 30 || atBottom, "the Move shown is in the middle of the list, or the list is at its end");
+    } finally {
+      await d.close();
+      server.close();
+    }
+  });
+
   await check("(browser) a live Game replays without day labels", async () => {
     const html = await page("mixed", `#2026-12-03/${live.h.slice(0, 12)}`);
     const moves = html.slice(html.indexOf('id="moves"'), html.indexOf('id="chainrow"'));
@@ -1096,9 +1149,11 @@ async function test() {
 const hexOf = (n) => n.toString(16).padStart(10, "0") + "0".repeat(54);
 
 /** A function that loads a URL in headless Chrome and returns the DOM it drew, or null without Chrome. */
+const chromeBin = () =>
+  [process.env.CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser"].find((p) => p && existsSync(p));
+
 async function chrome() {
-  const paths = [process.env.CHROME, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser"];
-  const bin = paths.find((p) => p && existsSync(p));
+  const bin = chromeBin();
   if (!bin) return null;
   return (url, extra = []) =>
     new Promise((resolve, reject) => {
@@ -1111,6 +1166,77 @@ async function chrome() {
         else resolve(stdout);
       });
     });
+}
+
+/**
+ * Opens [url] in headless Chrome and drives it over the DevTools protocol, with real wheel, touch,
+ * mouse and key input: what --dump-dom cannot do. Returns null without Chrome.
+ */
+async function drive(url, { width = 1440, height = 1000 } = {}) {
+  const bin = chromeBin();
+  if (!bin) return null;
+  const profile = mkdtempSync(join(tmpdir(), "relay-drive-"));
+  const args = ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", `--user-data-dir=${profile}`, "--remote-debugging-port=0", `--window-size=${width},${height}`, "about:blank"];
+  if (process.platform === "linux") args.unshift("--no-sandbox");
+  const proc = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"] });
+  const endpoint = await new Promise((resolve, reject) => {
+    let seen = "";
+    proc.stderr.on("data", (d) => {
+      seen += d;
+      const m = seen.match(/DevTools listening on (ws:\/\/\S+)/);
+      if (m) resolve(m[1]);
+    });
+    proc.on("exit", () => reject(new Error("Chrome exited before it listened")));
+  });
+  const target = await (await fetch(`http://127.0.0.1:${new URL(endpoint).port}/json/new?${encodeURIComponent(url)}`, { method: "PUT" })).json();
+  const sock = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve) => (sock.onopen = resolve));
+  let id = 0;
+  const waiting = new Map();
+  sock.onmessage = (m) => {
+    const msg = JSON.parse(m.data);
+    waiting.get(msg.id)?.(msg);
+    waiting.delete(msg.id);
+  };
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      waiting.set(++id, (msg) => (msg.error ? reject(new Error(`${method}: ${msg.error.message}`)) : resolve(msg.result)));
+      sock.send(JSON.stringify({ id, method, params }));
+    });
+  const evaluate = async (expression) => (await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result.value;
+  const center = (selector) => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  return {
+    evaluate,
+    async until(expression, ms = 20000) {
+      for (const t0 = Date.now(); Date.now() - t0 < ms; await new Promise((r) => setTimeout(r, 50))) if (await evaluate(expression)) return;
+      throw new Error(`timed out waiting for ${expression}`);
+    },
+    async wheel(selector, deltaY, deltaX = 0) {
+      const { x, y } = await center(selector);
+      await send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX, deltaY });
+    },
+    async swipe(selector, dx, dy, steps = 10) {
+      const { x, y } = await center(selector);
+      await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      for (let i = 1; i <= steps; i++) await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + (dx * i) / steps, y: y + (dy * i) / steps }] });
+      await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    },
+    async click(selector) {
+      const { x, y } = await center(selector);
+      for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+    },
+    async key(key) {
+      const code = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35 }[key];
+      for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code });
+    },
+    async close() {
+      sock.close();
+      const gone = new Promise((resolve) => proc.once("exit", resolve));
+      proc.kill();
+      await gone;
+      rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+    },
+  };
 }
 
 // A Position from FEN for perft: only the fields replay() keeps.

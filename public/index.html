@@ -37,13 +37,8 @@
     </div>
     <div class="viewer" id="viewer">
       <div>
-        <div class="frame" id="board" tabindex="0" role="group" aria-label="Board. Left and right arrows step through the Moves."></div>
+        <div class="frame" id="board" tabindex="0" role="slider" aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" aria-label="Replay. Arrow keys, scroll or swipe step through the Moves."></div>
         <div class="caps" id="captured"></div>
-        <div class="scrub">
-          <button type="button" id="prev" aria-label="Previous Move" disabled>&lsaquo;</button>
-          <input type="range" id="slider" min="0" max="0" value="0" aria-label="Move" disabled>
-          <button type="button" id="next" aria-label="Next Move" disabled>&rsaquo;</button>
-        </div>
         <div class="vstatus" id="status" aria-live="polite"></div>
       </div>
       <div class="moves" id="moves" aria-label="Moves"></div>

@@ -552,7 +552,7 @@ function sampleSwitch(current) {
 async function main() {
   tips($("tip"));
   const about = panel({ button: $("what"), panel: $("about"), scrim: $("scrim"), close: $("close") });
-  ui.viewer = viewer({ board: $("board"), slider: $("slider"), prev: $("prev"), next: $("next"), status: $("status"), moves: $("moves"), captured: $("captured") });
+  ui.viewer = viewer({ board: $("board"), status: $("status"), moves: $("moves"), captured: $("captured") });
   const params = new URLSearchParams(location.search);
   const asked = searchOf(location.href);
   if (asked.replace) history.replaceState(null, "", asked.replace);
