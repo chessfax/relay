@@ -175,7 +175,7 @@ export const V3: Record<NamesOf<3>, V3Route> = {
     body: true,
     parse: (o) => dayOf(o),
     run: (c, day) =>
-      cachedLogRead(community(c.request.url), { kind: "day", day }, async () => {
+      cachedLogRead(c.request.url, community(c.request.url), { kind: "day", day }, async () => {
         const served = await publicLog(c).day(day);
         return served ? ok(served) : fail("not_found", `No sealed log day ${day}`);
       }),
@@ -185,7 +185,7 @@ export const V3: Record<NamesOf<3>, V3Route> = {
     body: true,
     parse: (o) => ({ day: dayOf(o), h: hOf(o) }),
     run: (c, { day, h }) =>
-      cachedLogRead(community(c.request.url), { kind: "entry", day, h }, async () => {
+      cachedLogRead(c.request.url, community(c.request.url), { kind: "entry", day, h }, async () => {
         const proved = await publicLog(c).entry(day, h);
         return proved ? ok(proved) : fail("not_found", `No entry ${h} in a sealed log day ${day}`);
       }),
@@ -196,7 +196,7 @@ export const V3: Record<NamesOf<3>, V3Route> = {
     parse: (o) => parseFind(o),
     run: (c, q) => {
       const before = q.before ? `${q.before.day}:${q.before.h}` : undefined;
-      return cachedLogRead(community(c.request.url), { kind: "find", ...q.by, before }, async () => ok(await publicLog(c).find(q)));
+      return cachedLogRead(c.request.url, community(c.request.url), { kind: "find", ...q.by, before }, async () => ok(await publicLog(c).find(q)));
     },
   }),
   contact_invite_cancel: v3Route({

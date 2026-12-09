@@ -6,7 +6,7 @@ import { cacheKey } from "../../src/log-cache";
 import type { LogEntry, PublicLog } from "../../src/log";
 import { codeNumber } from "../../public/logcode.js";
 import { sha256Hex } from "../../src/secrets";
-import { call, freshIp, oneWindow } from "../helpers";
+import { ORIGIN, call, freshIp, oneWindow } from "../helpers";
 import { publicLog, resetLog, tc, utc } from "../v2/helpers";
 import { post3 } from "./helpers";
 
@@ -64,16 +64,25 @@ describe("the reads", () => {
     expect((await post3("/log/day", {})).json.error.code).toBe("bad_request");
   });
 
+  it("keeps each host's reads apart: staging and production share the account's cache", async () => {
+    const day = { kind: "day", day: D2 } as const;
+    expect(await cacheKey("https://staging.chessfax.com/v3/log/day", "commons", day)).not.toBe(await cacheKey("https://chessfax.com/v3/log/day", "commons", day));
+    expect(await cacheKey("https://ChessFax.com./x", "commons", day)).toBe(await cacheKey("https://chessfax.com/y", "commons", day));
+    expect((await post3("/log/day", { day: D2 })).status).toBe(200);
+    expect(await caches.default.match(await cacheKey(ORIGIN, "commons", day))).toBeDefined();
+    expect(await caches.default.match(await cacheKey("https://other-relay.test", "commons", day))).toBeUndefined();
+  });
+
   it("never stores a 404", async () => {
     expect((await post3("/log/day", { day: OPEN_DAY })).status).toBe(404);
-    expect(await caches.default.match(await cacheKey("commons", { kind: "day", day: OPEN_DAY }))).toBeUndefined();
+    expect(await caches.default.match(await cacheKey(ORIGIN, "commons", { kind: "day", day: OPEN_DAY }))).toBeUndefined();
   });
 
   it("answers a repeated read from the cache, whatever its v and unknown fields, with no Durable Object request", async () => {
     const target = d2[4]!;
     const h = await hOf(target);
     const first = await post3("/log/entry", { day: D2, h }, anyIp());
-    const stored = await caches.default.match(await cacheKey("commons", { kind: "entry", day: D2, h }));
+    const stored = await caches.default.match(await cacheKey(ORIGIN, "commons", { kind: "entry", day: D2, h }));
     expect(stored!.headers.get("Cache-Control")).toBe("max-age=300");
     await runInDurableObject(publicLog(), (instance: PublicLog) => instance.redact(h));
     expect((await call("GET", `/v2/log/${D2}/${h}`)).json.entry).toEqual({ h, redacted: true });

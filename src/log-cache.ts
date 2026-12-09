@@ -25,17 +25,23 @@ function canonical(x: unknown): string {
   return JSON.stringify(x);
 }
 
-/** `https://log-cache.invalid/<kind>/<sha256 of the canonical JSON of the community and the parsed fields>`. */
-export async function cacheKey(community: Community, { kind, ...fields }: LogRead): Promise<string> {
-  return `https://log-cache.invalid/${kind}/${await sha256Hex(canonical({ community, ...fields }))}`;
+/**
+ * `https://log-cache.invalid/<kind>/<sha256 of the canonical JSON of the host, the community and the
+ * parsed fields>`. The host is in the key because the Cache API is shared by every Worker of the
+ * account: without it, chessfax-staging and chessfax filled one entry for the same day, and
+ * chessfax.com served staging's record of 2026-12-08 (a day record from another log fails Check).
+ */
+export async function cacheKey(url: URL | string, community: Community, { kind, ...fields }: LogRead): Promise<string> {
+  const host = new URL(url).hostname.replace(/\.$/, "").toLowerCase();
+  return `https://log-cache.invalid/${kind}/${await sha256Hex(canonical({ host, community, ...fields }))}`;
 }
 
 /**
  * The answer to [read], from the cache or from [compute]. Only a 200 is stored, with
  * `Cache-Control: max-age=300`; the client's copy carries no Cache-Control, so no browser or proxy keeps it.
  */
-export async function cachedLogRead(community: Community, read: LogRead, compute: () => Promise<Reply>): Promise<Response> {
-  const key = new Request(await cacheKey(community, read));
+export async function cachedLogRead(url: URL | string, community: Community, read: LogRead, compute: () => Promise<Reply>): Promise<Response> {
+  const key = new Request(await cacheKey(url, community, read));
   const cache = caches.default;
   const hit = await cache.match(key);
   if (hit) return respond({ status: 200, body: await hit.json() });

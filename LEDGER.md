@@ -10,6 +10,14 @@
 - The Public Log's daily witness: the `log-witness` branch here carries the branch of the same name
   from light-chess (every day witnessed there, unchanged) and continues it.
 
+## The v3 log cache keyed by host, 2026-12-09
+
+The Workers Cache API is shared by every Worker of the account, and `src/log-cache.ts` keyed a v3
+log read only by community and fields, so chessfax-staging and chessfax filled the same entry:
+on 2026-12-09 `POST /v3/log/day` on chessfax.com answered staging's record of 2026-12-08 (16
+entries, another chain), and `verify-log.mjs` and the page's Check failed there. The `/v2/log`
+reads and the stored log were right throughout. The key now carries the request's host.
+
 ## Error words and client words in the counts, 2026-12-08 (decision log PV64)
 
 Each request point gains blob4, the error word (the protocol's error code, `other` or `-`), and blob5,
