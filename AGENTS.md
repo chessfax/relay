@@ -17,7 +17,8 @@ serves.
 
 ## Layout
 
-- `src/`: the Worker and its Durable Objects. `src/rules/`: the referee's boundary (`index.ts`), one
+- `src/`: the Worker and its Durable Objects. `migrations/feedback/`: the tables of the FEEDBACK D1
+  database (`src/feedback.ts`, docs/feedback.md). `src/rules/`: the referee's boundary (`index.ts`), one
   module per kind of Game (`chess.ts`, over `protocol/rules/chess.js`), and a synchronous SHA-256. The
   chess rules change only in chessfax/protocol, where they are held to the vectors and to random
   Games, and arrive with a new tag; `test/rules/` must pass. `test/`: tests in workerd (`npm test`).
@@ -26,7 +27,7 @@ serves.
 - `protocol/`: a copy of chessfax/protocol at the tag in `PROTOCOL_VERSION`. Never edit it here:
   change chessfax/protocol, tag it, and copy the tag in. `scripts/protocol-check.sh` guards it.
 - `scripts/`: `verify-log.mjs` (verifies the Public Log; the daily `log-witness` workflow runs it),
-  `relay-smoke.mjs` (checks a deployed Relay), `staging-access.mjs` (staging's Access headers), `relay-page-test.mjs` (the page's tests),
+  `relay-smoke.mjs` (checks a deployed Relay), `read-feedback.mjs` (the owner's reader of Beta feedback, docs/feedback.md), `staging-access.mjs` (staging's Access headers), `relay-page-test.mjs` (the page's tests),
   `relay-favicon.py`, `openings.mjs` (builds `public/openings.json` from the pinned Lichess opening
   list), `play-games.mjs`,
   `relay-v3-check.mjs` (checks a v3 Relay on staging), `board.mjs`, `dev-config.mjs`, `protocol-check.sh`, `public-files-check.sh`,
@@ -41,7 +42,8 @@ serves.
 `scripts/public-files-check.sh`, `node scripts/verify-log.mjs --self-test`, `node scripts/staging-access.mjs --self-test`, `node scripts/relay-page-test.mjs`,
 `node scripts/relay-page-test.mjs --samples --check`, `node scripts/openings.mjs --check`, `python3 scripts/relay-favicon.py --check`,
 `node scripts/bundle.mjs --self-test`, `node scripts/deploy.mjs --self-test`,
-`node scripts/running-check.mjs --self-test`, `node scripts/installs.mjs --self-test`.
+`node scripts/running-check.mjs --self-test`, `node scripts/installs.mjs --self-test`,
+`node scripts/read-feedback.mjs --self-test`.
 The `relay` workflow runs all of them on every pull request. Node 22 (`.node-version`).
 
 ## How changes land

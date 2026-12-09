@@ -877,3 +877,25 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   these are totals in Analytics Engine, not request logs, and Workers Logs and observability stay
   off. Why: launch counts showed 4xx but could not tell one error from another, or an old Tool from
   a new one.
+
+## Beta feedback on the relay (coordinator default, 2026-12-08; owner may override)
+- PV78 RULING (coordinator default, 2026-12-08): `POST /v3/feedback` takes a player's Beta feedback,
+  `{"message", "version", "features"}` and nothing else, answers 204, and keeps a row of the
+  message, the version, the beta features and the UTC day it arrived in the D1 database
+  `chessfax-feedback` (staging `chessfax-feedback-staging`); the daily cron deletes a row once its
+  day is more than 90 days old. It is not a protocol route: outside chessfax/protocol and the route
+  table in src/wire.ts, documented only in docs/feedback.md, which tells other clients not to build
+  on it. Limits: the per-minute limiters of every limited route (2 per address, 20 per /48), then
+  budgets of 3 an hour and 10 a day per address, 30 a day per /48 and 200 a day for the Relay,
+  counted under client keys (the Matchmaker's pattern, src/address-key.ts) and deleted the next
+  day. The owner reads it with `scripts/read-feedback.mjs` (`wrangler d1 execute`).
+  Why D1 and not a Durable Object or KV: the owner reads D1 with wrangler under their own Cloudflare
+  login, so the public Worker serves no read route and holds no reader secret; a Durable Object's
+  storage can be read only through the Worker. KV is eventually consistent, so it can't count a
+  budget, and lists every key's expiry to the second. D1 is in Workers Free (5 GB, 100,000 rows
+  written a day), and `relay-day` keeps a flood under 300 MB. wrangler.jsonc names the database, not
+  its id, and the daily check compares the binding by name. Limits of this choice: D1's Time Travel
+  keeps 7 days of history on Workers Free, in which a deleted row and a row's arrival within its day
+  can be restored by the account's owner; a client's budgets start again early when the AddressKey
+  object is evicted, while the per-minute limiters and `relay-day` hold. docs/privacy.md gains its
+  line in a separate change before this reaches production.

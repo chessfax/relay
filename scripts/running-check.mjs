@@ -113,7 +113,7 @@ export function headersFor(rules, path) {
 
 /** The bindings wrangler.jsonc's top level declares, in the API's shape, for comparison. */
 export function declaredBindings(config, commit) {
-  const known = new Set(["durable_objects", "analytics_engine_datasets", "assets", "ratelimits", "vars"]);
+  const known = new Set(["durable_objects", "analytics_engine_datasets", "assets", "ratelimits", "vars", "d1_databases"]);
   const bindingKeys = ["kv_namespaces", "r2_buckets", "d1_databases", "services", "queues", "hyperdrive", "vectorize",
     "ai", "browser", "workflows", "send_email", "mtls_certificates", "dispatch_namespaces", "secrets_store_secrets",
     "tail_consumers", "version_metadata", "images", "pipelines"];
@@ -126,6 +126,7 @@ export function declaredBindings(config, commit) {
   for (const b of config.analytics_engine_datasets ?? []) out.push({ type: "analytics_engine", name: b.binding, dataset: b.dataset });
   if (config.assets?.binding) out.push({ type: "assets", name: config.assets.binding });
   for (const b of config.ratelimits ?? []) out.push({ type: "ratelimit", name: b.name, namespace_id: String(b.namespace_id), simple: b.simple });
+  for (const b of config.d1_databases ?? []) out.push({ type: "d1", name: b.binding });
   for (const [name, value] of Object.entries(config.vars ?? {})) {
     out.push(typeof value === "string" ? { type: "plain_text", name, text: value } : { type: "json", name, json: value });
   }
@@ -133,7 +134,11 @@ export function declaredBindings(config, commit) {
   return out;
 }
 
-/** A running binding in the declared shape; ids Cloudflare assigns (namespace_id of a DO) are left out. */
+/**
+ * A running binding in the declared shape; ids Cloudflare assigns (namespace_id of a DO, a D1
+ * database's id) are left out. wrangler.jsonc names a D1 database, not its id, so only the binding's
+ * name is compared.
+ */
 function comparable(b, worker) {
   switch (b.type) {
     case "durable_object_namespace":
@@ -141,6 +146,7 @@ function comparable(b, worker) {
     case "analytics_engine":
       return { type: b.type, name: b.name, dataset: b.dataset };
     case "assets":
+    case "d1":
       return { type: b.type, name: b.name };
     case "ratelimit":
       return { type: b.type, name: b.name, namespace_id: String(b.namespace_id), simple: b.simple };
@@ -842,6 +848,7 @@ async function selfTest() {
     "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/health", "/v*"] },
     "durable_objects": { "bindings": [ { "name": "GAME", "class_name": "Game" }, ] },
     "ratelimits": [ { "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } } ],
+    "d1_databases": [ { "binding": "DB", "database_name": "db" } ],
     "migrations": [ { "tag": "v1" } ], "url": "https://x//y" }`);
   const headersFile = "# c\n/*\n  X-Frame-Options: DENY\n";
   const bindings = [
@@ -849,6 +856,7 @@ async function selfTest() {
     { type: "assets", name: "ASSETS" },
     { type: "plain_text", name: "RELAY_COMMIT", text: commit },
     { name: "LIMITER", namespace_id: "1001", simple: { period: 60, limit: 10 }, type: "ratelimit" },
+    { type: "d1", name: "DB", id: "00000000-0000-4000-8000-0000000000d1" },
   ];
   const deployment = { id: "d1", created_on: "2026-12-06T00:00:00Z", versions: [{ version_id: "v1", percentage: 100 }] };
   const good = {
@@ -912,8 +920,9 @@ async function selfTest() {
     ["a Durable Object of another Worker", api({ version: { ...good.api.version, bindings: [...bindings.slice(1), { ...bindings[0], script_name: "evil" }] } }), FAIL],
     ["a service binding", api({ version: { ...good.api.version, bindings: [...bindings, { type: "service", name: "S", service: "evil" }] } }), FAIL],
     ["a missing binding", api({ version: { ...good.api.version, bindings: bindings.slice(1) } }), FAIL],
-    ["a changed rate limit (simple.limit)", api({ version: { ...good.api.version, bindings: [...bindings.slice(0, 3), { ...bindings[3], simple: { limit: 1000, period: 60 } }] } }), FAIL],
-    ["RELAY_COMMIT not the commit", api({ version: { ...good.api.version, bindings: [...bindings.slice(0, 2), { ...bindings[2], text: "unknown" }] } }), FAIL],
+    ["a missing D1 database", api({ version: { ...good.api.version, bindings: bindings.slice(0, 4) } }), FAIL],
+    ["a changed rate limit (simple.limit)", api({ version: { ...good.api.version, bindings: [...bindings.slice(0, 3), { ...bindings[3], simple: { limit: 1000, period: 60 } }, ...bindings.slice(4)] } }), FAIL],
+    ["RELAY_COMMIT not the commit", api({ version: { ...good.api.version, bindings: [...bindings.slice(0, 2), { ...bindings[2], text: "unknown" }, ...bindings.slice(3)] } }), FAIL],
     ["another compatibility date", api({ settings: { ...good.api.settings, compatibility_date: "2025-01-01" } }), FAIL],
     ["a compatibility flag", api({ settings: { ...good.api.settings, compatibility_flags: ["nodejs_compat"] } }), FAIL],
     ["another cron", api({ schedules: [{ cron: "* * * * *" }] }), FAIL],

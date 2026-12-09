@@ -17,6 +17,17 @@ Move list steps the Moves, and the board is a focusable `role="slider"`. The Cap
 follows the Tool's DESIGN.md. Names wrap in full. Search matches opening and famous Game names. The
 panel describes the referee (PV67) and Contact keys (PV70), so it ships with or after their deploy.
 
+## Beta feedback, 2026-12-09 (decision log PV78)
+
+Draft PR, not deployed. `POST /v3/feedback` (docs/feedback.md; not a protocol route) stores the
+message, version, beta features and UTC day in the D1 database `chessfax-feedback` (binding
+`FEEDBACK`, tables in `migrations/feedback`), behind the per-minute limiters `FEEDBACK_LIMITER` and
+`FEEDBACK_WIDE_LIMITER` (1009/1010, staging 2009/2010) and daily budgets in the same database. The
+daily cron deletes rows past 90 days. The owner reads it with `scripts/read-feedback.mjs`. Before
+production: docs/privacy.md's line (relay #33), then per environment `wrangler d1 create` and
+`wrangler d1 migrations apply ... --remote` before the deploy (docs/feedback.md "Deploying it");
+staging first, arranged by the coordinator.
+
 ## The v3 log cache keyed by host, 2026-12-09
 
 The Workers Cache API is shared by every Worker of the account, and `src/log-cache.ts` keyed a v3

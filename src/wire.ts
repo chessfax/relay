@@ -29,7 +29,7 @@ export const WIRE = {
 } as const satisfies Record<string, Partial<Record<Major, string>>>;
 
 export type WireName = keyof typeof WIRE;
-export type RouteName = WireName | "health" | "page" | "unknown";
+export type RouteName = WireName | "health" | "feedback" | "page" | "unknown";
 /** The names major [M] routes. */
 export type NamesOf<M extends Major> = { [N in WireName]: M extends keyof (typeof WIRE)[N] ? N : never }[WireName];
 

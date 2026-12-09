@@ -72,8 +72,16 @@
     // /v3/find and /v3/log/entry together: a Cache API miss costs a Durable Object request ("The Public
     // Log (v3)").
     { "name": "LOG_LIMITER", "namespace_id": "1007", "simple": { "limit": 30, "period": 60 } },
-    { "name": "LOG_WIDE_LIMITER", "namespace_id": "1008", "simple": { "limit": 300, "period": 60 } }
+    { "name": "LOG_WIDE_LIMITER", "namespace_id": "1008", "simple": { "limit": 300, "period": 60 } },
+    // POST /v3/feedback, before its daily budgets in the FEEDBACK database (src/feedback.ts).
+    { "name": "FEEDBACK_LIMITER", "namespace_id": "1009", "simple": { "limit": 2, "period": 60 } },
+    { "name": "FEEDBACK_WIDE_LIMITER", "namespace_id": "1010", "simple": { "limit": 20, "period": 60 } }
   ],
+  // Beta feedback (docs/feedback.md, decision log PV78): kept 90 days, read by the owner with
+  // scripts/read-feedback.mjs. No database_id: wrangler finds the database by its name in the
+  // account it is logged in to. Its tables are migrations/feedback, applied with
+  // `wrangler d1 migrations apply chessfax-feedback --remote` before a deploy that needs them.
+  "d1_databases": [{ "binding": "FEEDBACK", "database_name": "chessfax-feedback", "migrations_dir": "migrations/feedback" }],
   "env": {
     // `wrangler deploy --env staging`: a second Worker, chessfax-staging, at
     // https://staging.chessfax.com, a custom domain bound in the dashboard (no routes here, like
@@ -117,8 +125,11 @@
         { "name": "MATCH_LIMITER", "namespace_id": "2005", "simple": { "limit": 10, "period": 60 } },
         { "name": "MATCH_WIDE_LIMITER", "namespace_id": "2006", "simple": { "limit": 100, "period": 60 } },
         { "name": "LOG_LIMITER", "namespace_id": "2007", "simple": { "limit": 30, "period": 60 } },
-        { "name": "LOG_WIDE_LIMITER", "namespace_id": "2008", "simple": { "limit": 300, "period": 60 } }
-      ]
+        { "name": "LOG_WIDE_LIMITER", "namespace_id": "2008", "simple": { "limit": 300, "period": 60 } },
+        { "name": "FEEDBACK_LIMITER", "namespace_id": "2009", "simple": { "limit": 2, "period": 60 } },
+        { "name": "FEEDBACK_WIDE_LIMITER", "namespace_id": "2010", "simple": { "limit": 20, "period": 60 } }
+      ],
+      "d1_databases": [{ "binding": "FEEDBACK", "database_name": "chessfax-feedback-staging", "migrations_dir": "migrations/feedback" }]
     }
   }
 }
