@@ -1,10 +1,11 @@
 // The web client's page (decision log PV60): Share or enter a code, then play the Game on a board.
-// Everything about the protocol is in client.js and every rule in ../chess.js; this file draws and
-// listens. The page reads the Relay every 10 seconds while it is visible and every 2 minutes while
-// hidden (a browser can't send the Seat secret on the live socket), and never in the background.
+// Everything about the protocol is in client.js and every rule in ../chess.js and rules.js; this file
+// draws and listens. The page reads the Relay every 10 seconds while it is visible and every 2 minutes
+// while hidden, and never in the background.
 
-import { Client, DAYS } from "./client.js";
-import { legalMoves, uciOf, inCheck, playMove } from "../chess.js";
+import { Client, DAYS, gameHash, inviteHash, route } from "./client.js";
+import { legalMoves, inCheck, playMove } from "../chess.js";
+import { uciOf } from "./rules.js";
 import { boardSvg } from "../board.js";
 import { WORDLIST_FILE, WORDLIST_SHA256, parseWordList, logCode } from "../logcode.js";
 
@@ -98,7 +99,7 @@ function renderHome() {
   for (const g of games) {
     const li = document.createElement("li");
     const a = document.createElement("a");
-    a.href = `#g/${g.gameId}`;
+    a.href = gameHash(g.gameId);
     const view = client.view(g.gameId);
     const side = document.createElement("b");
     side.textContent = g.side === "white" ? "White" : "Black";
@@ -125,7 +126,7 @@ $("createForm").addEventListener("submit", async (event) => {
   await act(async () => {
     const made = await client.create(side, days);
     if (made.refused) return note(refusal(made.refused));
-    location.hash = `g/${made.game.gameId}`;
+    location.hash = gameHash(made.game.gameId);
   });
 });
 
@@ -140,7 +141,7 @@ $("redeemForm").addEventListener("submit", async (event) => {
       return note(refusal(taken.refused));
     }
     $("code").value = "";
-    location.hash = `g/${taken.game.gameId}`;
+    location.hash = gameHash(taken.game.gameId);
   });
 });
 
@@ -196,6 +197,7 @@ function renderGame() {
 
   $("invite").hidden = !(g.status === "waiting" && g.inviteCode);
   $("inviteCode").textContent = g.inviteCode ?? "";
+  $("inviteLink").textContent = g.inviteCode ? `${location.origin}${location.pathname}${inviteHash(g.inviteCode)}` : "";
   $("promo").hidden = !promoFor;
 
   // The Moves, in pairs.
@@ -312,7 +314,7 @@ function renderActions(view) {
       Object.assign(document.createElement("p"), { className: "ask", textContent: "Rematch?" }),
       button("Accept", () => act(async () => {
         const taken = await client.acceptRematch(id);
-        if (taken.game) location.hash = `g/${taken.game.gameId}`;
+        if (taken.game) location.hash = gameHash(taken.game.gameId);
         return taken;
       })),
       button("Decline", () => act(() => client.declineRematch(id)), { ghost: true }),
@@ -321,7 +323,7 @@ function renderActions(view) {
     box.append(Object.assign(document.createElement("p"), { className: "soft", textContent: "Rematch sent" }));
   } else if (r.answer === "accept") {
     const a = document.createElement("a");
-    a.href = `#g/${r.gameId}`;
+    a.href = gameHash(r.gameId);
     a.textContent = "Open the rematch";
     if (client.game(r.gameId)) box.append(a);
     else box.append(Object.assign(document.createElement("p"), { className: "soft", textContent: "Rematch accepted" }));
@@ -397,10 +399,13 @@ async function act(f) {
   if (busy) return;
   busy = true;
   note("");
+  const id = current;
   try {
     const out = await client.run(f);
+    const notice = id && client.takeNotice(id);
     if (out?.refused) note(refusal(out.refused));
-    else if (out?.game?.rolledBack) note("The other side acted first, so your last action was not sent.");
+    else if (notice?.why === "refused") note("ChessFax refused your last action: its rules and this page's disagree. Nothing was sent.");
+    else if (notice) note("The other side acted first, so your last action was not sent.");
   } finally {
     busy = false;
     render();
@@ -408,8 +413,13 @@ async function act(f) {
 }
 
 function render() {
-  const m = location.hash.match(/^#g\/([0-9a-f]{64})$/);
-  const id = m ? m[1] : null;
+  const at = route(location.hash);
+  const id = at.gameId ?? null;
+  if (at.invite) {
+    // A shared link fills the code in; the player still chooses to join.
+    $("code").value = at.invite;
+    history.replaceState(null, "", location.pathname);
+  }
   if (id !== current) {
     selected = -1;
     picked = null;
@@ -432,7 +442,7 @@ async function tick() {
       await client.run(async () => {
         await client.syncSeats();
         if (current) await client.refresh(current);
-        else for (const g of client.games()) if (!g.halt && (g.status !== "closed" || !client.views.get(g.gameId))) await client.refresh(g.gameId);
+        else await client.sync(client.games().filter((g) => g.status !== "closed" || !client.views.get(g.gameId)).map((g) => g.gameId));
       });
     } finally {
       if (!busy) render();

@@ -882,8 +882,10 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
 - PV60 RULING (pending the owner's confirmation; first written as PV57 in yarosz/light-chess draft
   PR #81, renumbered here; the owner asked for the work, hidden, and the coordinator took the
   recommended option on each choice below while the owner was away): ChessFax gets a browser client
-  at https://chessfax.com/play (`public/play/`), for Correspondence Games over protocol v2 with no
-  protocol change. It is hidden: no link from any page, `noindex, nofollow` in the page and in
+  at https://chessfax.com/play (`public/play/`), for Correspondence Games with no protocol change:
+  first over protocol v2, and since 2026-12-09 over protocol v3 as the Relay serves it (every request
+  through `/v3/` with its ids in the body, the referee's `422` rolled back, routes in the fragment;
+  protocol/migration-v3.md "The web client"). It is hidden: no link from any page, `noindex, nofollow` in the page and in
   `X-Robots-Tag` (`public/_headers`), no `robots.txt` (a Disallow would publish the path, and a
   crawler that obeyed it would never see the `noindex`), not announced. In: Share or enter a code,
   Moves, "Send and offer draw", draw answers, resign, the Result of a Game lost on time
@@ -895,11 +897,12 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   - Seats in `localStorage` (key `chessfax-play`): a days-per-Move Game outlives a tab. Clearing site
     data loses the Seat, with no recovery (E6); the page says so where a Game starts. Alternative:
     `sessionStorage`, unfit for Correspondence.
-  - One browser rules module: `public/chess.js` (the Log page's, extended with the FEN reader,
-    canonical FEN, the digest, SAN, the automatic ends in the Tool's order and the Result on time).
-    ADR 0002 stays true for the Worker: `scripts/relay-play-test.mjs` fails if anything under `src/`
-    imports it or `public/play/`. The rules conformance vectors (chessfax/protocol#3) hold it to the
-    Tool's rules core. Alternative: a second copy in `play/`.
+  - One rules module: `public/chess.js`, the byte copy of chessfax/protocol's `rules/chess.js` that
+    the referee runs (PV71), with what the web client needs beyond it in `public/play/rules.js`, built
+    on its exports (UCI, the digest through Web Crypto, the automatic end and its Result).
+    `scripts/relay-play-test.mjs` fails if anything under `src/` imports `public/chess.js`,
+    `public/board.js` or `public/play/`: the Worker's rules come from `protocol/`. Alternative: the
+    old extended `public/chess.js`, which `scripts/protocol-check.sh` now refuses.
   - No third-party chess library; the code is this repository's own, under its licence; nothing loads
     from another host.
   - The notice before a Game, adapted from PV49 because the page isn't the Tool: "Online games are
