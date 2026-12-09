@@ -22,7 +22,7 @@ panel describes the referee (PV67) and Contact keys (PV70), so it ships with or 
 Draft PR, not deployed. `POST /v3/feedback` (docs/feedback.md; not a protocol route) stores the
 message, version, beta features and UTC day in the D1 database `chessfax-feedback` (binding
 `FEEDBACK`, tables in `migrations/feedback`), behind the per-minute limiters `FEEDBACK_LIMITER` and
-`FEEDBACK_WIDE_LIMITER` (1009/1010, staging 2009/2010) and daily budgets in the same database. The
+`FEEDBACK_WIDE_LIMITER` (1011/1012, staging 2011/2012) and daily budgets in the same database. The
 daily cron deletes rows past 90 days. The owner reads it with `scripts/read-feedback.mjs`. Before
 production: docs/privacy.md's line (relay #33), then per environment `wrangler d1 create` and
 `wrangler d1 migrations apply ... --remote` before the deploy (docs/feedback.md "Deploying it");
