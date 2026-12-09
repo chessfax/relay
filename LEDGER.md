@@ -36,9 +36,14 @@ scripts/note-play.mjs` plays one against `npm run dev`.
 Before production: the four note secrets on each Worker (README.md "The note secrets"), the
 privacy statement's text on ratings (chessfax/relay#33: what a note reveals, the 30-day settle window
 and the 211 days results are kept), a final v3.4 tag, and a staging run with the sample client.
-The deploy guard's refusal on production is untested: listing production's secret names was blocked.
-The first production deploy after #38 must show the guard refusing (no note secrets) or passing
-(after mint-note-secrets.sh production), and that output goes in this ledger.
+Production, 2026-12-09: the owner ran mint-note-secrets.sh production (kid 1, public key
+NHP-zbp8NXyUFjtmA4E_fYbR3EN12WSo3HCFcxpB3CQ), then `npm run deploy -- production` deployed 92153aa
+(protocol 3.5, with Cancel game) as version 951f530e. The deploy guard passed: its secret list
+found all four note secrets, it printed no refusal, and wrangler deployed. Its refusal on production
+stays untested outside the self-test (both Workers now have the secrets). After the deploy,
+/health names 92153aa and 3.5, GET /v3/note/keys lists kid 1 with that key, and a sealed day of the
+Public Log and its first Game read byte for byte as before. Rollback target: 0ba1310.
+Still before Chess ships ratings: the privacy text (#33) and the final v3.4 tag.
 
 ## The Public Log page: time by scroll, Captured Pieces, names, 2026-12-08
 
