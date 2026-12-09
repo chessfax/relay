@@ -72,7 +72,9 @@ export type AnalyticsEvent =
   | "note_retry"
   | "note_held"
   | `note_refused:${NoteRefusal}`
-  | `note_settled:${"rated" | "unrated"}`;
+  | `note_settled:${"rated" | "unrated"}`
+  // Protocol v3.5: names neither the Game nor its Seats.
+  | "game_cancelled";
 
 function write(env: Env, point: AnalyticsEngineDataPoint): void {
   try {

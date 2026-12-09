@@ -10,6 +10,16 @@
 - The Public Log's daily witness: the `log-witness` branch here carries the branch of the same name
   from light-chess (every day witnessed there, unchanged) and continues it.
 
+## A cancelled Game, protocol 3.5, 2026-12-09 (decision log PV81)
+
+Draft PR on `feat/cancel-game`, stacked on the rating note's PR (#38), not deployed. `POST /v3/games/cancel`
+ends a started Game before White's first Move with no Result; the Game's Durable Object keeps only a
+tombstone, answers `404 game_not_found` with `cancelled: true` for 30 days, and writes `unrated` for
+each token. Rated Games: only Black, from `opensAt`. `protocol/` is chessfax/protocol v3.5.0-rc.1
+(f66c192). Tests: `test/v3/cancel-vectors.test.ts` replays `protocol/vectors/cancel-v3.5.json` at its
+own Relay times (a faked Date); `test/v3/cancel.test.ts` sends a cancel and White's first Move at once.
+`relay-smoke.mjs --full` cancels a v3 Game on a Relay of 3.5 or later. Lands after #38.
+
 ## The rating note, protocol 3.4, 2026-12-09 (decision log PV74)
 
 Draft PR, not deployed. `protocol/` is chessfax/protocol v3.4.0-rc.2 (c0f4cf4, tagged;

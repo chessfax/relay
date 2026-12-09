@@ -29,6 +29,7 @@ export const WIRE = {
   note_settle: { 3: "POST /v3/note/settle" },
   note_renew: { 3: "POST /v3/note/renew" },
   note_keys: { 3: "GET /v3/note/keys" },
+  game_cancel: { 3: "POST /v3/games/cancel" },
 } as const satisfies Record<string, Partial<Record<Major, string>>>;
 
 export type WireName = keyof typeof WIRE;

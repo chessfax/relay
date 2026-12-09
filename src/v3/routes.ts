@@ -81,6 +81,12 @@ export const V3: Record<NamesOf<3>, V3Route> = {
     run: async (c, { code, v, seatSecret }) =>
       answer(c.env.GAME.getByName(`invite:${code}`).redeem(v, await sha256Hex(code), await sha256Hex(seatSecret))),
   }),
+  game_cancel: v3Route({
+    body: true,
+    parse: (o) => gameIdOf(o),
+    bearer: "seat",
+    run: (c, gameId, seat) => answer(gameStub(c.env, gameId).cancelGame(seat!)),
+  }),
   game_join: v3Route({
     body: true,
     parse: (o, d) => ({ gameId: gameIdOf(o), ...parseSeatRequest(o, d, true) }),

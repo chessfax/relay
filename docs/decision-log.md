@@ -947,3 +947,24 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   can be restored by the account's owner; a client's budgets start again early when the AddressKey
   object is evicted, while the per-minute limiters and `relay-day` hold. docs/privacy.md gains its
   line in a separate change before this reaches production.
+
+## A cancelled Game (protocol v3.5, 2026-12-09)
+- PV81 RULING (owner, 2026-12-09; chessfax/protocol#16, tag v3.5.0-rc.1): "Either player can use it,
+  it frees the slot for both, and neither gets a win or a loss." Either Seat of a started Game may
+  send `POST /v3/games/cancel` while its log is open and holds no Move. The Game ends with no Result,
+  never enters the Public Log (PV6), and each token it holds gets `unrated`. Rulings within it:
+  1. Rated Games (owner ruling, 2026-12-09, replacing the coordinator's default of half the
+     Deadline): White can't cancel (`403 cancel_not_allowed`); Black can once White has gone
+     min(24 h, half the first-move time) without moving, counted from the start, so 12 hours at 1 day
+     per Move and 24 hours at 3 or 7 days. Before then Black gets `409 cancel_too_early` with
+     `opensAt`. Both checks come after `move_played`. Unrated Games keep the rule above.
+  2. Built here (2026-12-09, the relay's choices within the spec): the Game's Durable Object drops
+     every table of the Game and keeps one `tombstone` row (when it was cancelled, when it goes, and
+     the sealed tokens still to be written), written in one transaction with its alarm before any
+     other call, so no Move is stored between the checks and the tombstone. The alarm retries the
+     `unrated` results every minute and deletes the tombstone 30 days on, once none waits. A create
+     or a Matchmaker's retry of `createMatched` on a tombstoned object makes nothing, so a retry can't
+     bring the Game back. A Contact Invite open, read or redeem that reaches a cancelled Game gets
+     `404 invite_not_found` with `cancelled: true`, as the spec says for a redeem.
+  Why: a player at the cap of five, with a Game whose Opponent never moved, could free the slot only
+  by resigning and taking a loss.
