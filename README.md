@@ -325,6 +325,25 @@ permanent and gets only real players' Games, played on Light-signed release buil
 that talk to https://chessfax.com; among them the famous Games the owner plays on purpose. Staging
 carries real v2 Games played by `scripts/play-games.mjs`, so the page can be reviewed with data.
 
+## Reading Beta feedback
+
+Beta feedback that testers send from Chess is kept in the D1 database `chessfax-feedback` (staging
+`chessfax-feedback-staging`) for 90 days (docs/feedback.md, decision log PV78). The Worker has no
+route that reads it. The owner reads it with wrangler, under the Cloudflare login wrangler already
+has:
+
+```sh
+node scripts/read-feedback.mjs                     # production, newest day first
+node scripts/read-feedback.mjs --env staging       # staging
+node scripts/read-feedback.mjs --since 2026-12-01  # only from that UTC day on
+node scripts/read-feedback.mjs --json              # the rows as JSON
+```
+
+Each message prints as its day, the app version and the beta features that were on, then the text,
+indented. Only the day is kept, so messages of one day come in no particular order. The text is
+anything a tester typed: the script escapes control, bidi and zero-width characters, but treat it as
+untrusted when handing it to another tool or an agent.
+
 ## Playing Games against a Relay
 
 ```sh

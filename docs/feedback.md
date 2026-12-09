@@ -97,10 +97,11 @@ restore can show when within its day a message arrived.
 ## Reading it (the owner)
 
 ```sh
-node scripts/read-feedback.mjs              # production, newest day first
-node scripts/read-feedback.mjs --staging    # staging
-node scripts/read-feedback.mjs --local      # a local npm run dev
-node scripts/read-feedback.mjs --json       # the rows as JSON
+node scripts/read-feedback.mjs                     # production, newest day first
+node scripts/read-feedback.mjs --env staging       # staging
+node scripts/read-feedback.mjs --env local         # a local npm run dev
+node scripts/read-feedback.mjs --since 2026-12-01  # from that UTC day on
+node scripts/read-feedback.mjs --json              # the rows as JSON
 ```
 
 It runs `wrangler d1 execute` under the Cloudflare login wrangler already has. The Worker serves no
