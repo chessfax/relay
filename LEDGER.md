@@ -14,8 +14,7 @@
 
 Draft PR #51 (`time-result-by-relay`), not deployed. Option B: the entry is sent at the close with
 the time rule's Result (`meta.timeRule`); `ended.result` and `timeResult` stay as PV36 has them, so
-Chess needs no change. Depends on chessfax/protocol#17 (v3.6, text only): once it is merged and tagged,
-copy the tag into `protocol/` and `PROTOCOL_VERSION` (`src/protocol.ts` already says "3.6").
+Chess needs no change. `protocol/` is chessfax/protocol v3.6.0-rc.1 (984691b, from #17, text only).
 Production deploy waits for the owner's word.
 
 ## A cancelled Game, protocol 3.5, 2026-12-09 (decision log PV81)
