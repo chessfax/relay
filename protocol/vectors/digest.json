@@ -1,5 +1,5 @@
 {
-  "about": "The digest two phones compare (docs/protocol.md): SHA-256, lowercase hex, of the first four fields of the canonical FEN, joined by single spaces. The canonical FEN keeps an en passant square only when an en passant capture is legal, and writes castling rights in KQkq order.",
+  "about": "The digest two phones compare (protocol.md): SHA-256, lowercase hex, of the first four fields of the canonical FEN, joined by single spaces. The canonical FEN keeps an en passant square only when an en passant capture is legal, and writes castling rights in KQkq order.",
   "cases": [
     {
       "name": "the start Position",

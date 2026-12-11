@@ -1,4 +1,4 @@
-# Relay protocol, v1.0, v2.0, v2.1, v3.0, v3.1, v3.2, v3.4 and v3.5
+# Relay protocol, v1.0, v2.0, v2.1, v3.0, v3.1, v3.2, v3.4, v3.5 and v3.6
 
 The contract between the Chess Tool and the Relay (ADR 0002). The Relay keeps each Correspondence
 Game's Game Events in order, stamps them with its own time, and passes them between the two Seats.
@@ -20,12 +20,14 @@ entry against the rules before it stores it (see "v3.1"); nothing a client sends
 by a Diffie-Hellman exchange, so a Relay that only passes on what it is sent can't compute the contact secret (see "v3.2"). v3.4 adds a rating for Games from Find an opponent,
 carried by the phone as a note the Relay signs, with no record per player on the Relay (see "v3.4");
 v3.3 is reserved. v3.5 lets either player cancel a Game before its
-first Move, with no Result (see "v3.5"). A Game keeps its pin whichever
+first Move, with no Result (see "v3.5"). v3.6 sends a Game lost on time that the referee judges to
+the Public Log at its close, with no wait for a `timeResult`; nothing a client sends or reads
+changes (see "v3.6"). A Game keeps its pin whichever
 major a request is sent on. The "Conventions", "Versions", "Errors" and "Endpoints" sections apply
 to all of them. The "v1.0" section is unchanged from the v1.0 spec. The "v2.0" section says what v2.0
 changes and adds, and the "v3.0" section what v3.0 changes.
 
-The implementation is `relay/` (a Cloudflare Worker with one SQLite-backed Durable Object per
+The implementation is chessfax/relay (a Cloudflare Worker with one SQLite-backed Durable Object per
 Game, and in v2.0 three singleton Durable Objects: `Heartbeat`, `Matchmaker` and `PublicLog`). The
 Kotlin client implements this document. Decision-log ids are cited in brackets.
 
@@ -222,12 +224,12 @@ keys it doesn't know.
 
 ### `GET /`: the public page
 
-The Relay serves a static page from Workers static assets (`relay/public/`). Its files are served
+The Relay serves a static page from Workers static assets (chessfax/relay `public/`). Its files are served
 without running the Worker (`assets.run_worker_first: ["/health", "/v*"]`), so a file needs no
 Worker request, and over plain HTTP it is served rather than refused: it carries no secret, and the
 page's own requests to `/health` and `/v2/log` still need HTTPS. Every file has the page's
 `Content-Security-Policy`, `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`
-(`relay/public/_headers`). `/health` and every `/v<n>/` path always run the Worker first, so no file
+(chessfax/relay `public/_headers`). `/health` and every `/v<n>/` path always run the Worker first, so no file
 can shadow the API. Because the files come first, a request with another method to a page file,
 such as a POST to `/` or `/page.js`, gets the platform's `405` with an empty body, not a JSON error.
 The page reads `/health` (for `commit`) and `/v2/log`; from v3, `/v3/log` and the v3 log reads,
@@ -1133,7 +1135,7 @@ With the creator's bearer seat secret. As v1's cancel: `200 { "cancelled": true,
 
 Every v2 Game with at least one Move enters the Public Log when its log closes, whatever the reason
 [PV6]; a Game closed by time enters it once its Result is known or the wait for it is over (see
-"Log Day and sealing"). A v2 Game that ends before White's first Move (resigned, or White ran out of
+"Log Day and sealing"), and from v3.6 at once if the Relay judges it (see "v3.6"). A v2 Game that ends before White's first Move (resigned, or White ran out of
 time) does not. The singleton `PublicLog` Durable Object (SQLite) holds it. v1 Games never enter it [PV5].
 
 **The restart [ADR 0007, PV47].** The log started again, on the deploy of ADR 0007, in a new
@@ -1193,7 +1195,8 @@ players met (code, Contact or Find an opponent), the rematch link, a `contact`, 
 - The Game Durable Object sends its entry to the `PublicLog` when its log closes. It retries, from its
   alarm, until the `PublicLog` acknowledges. The `PublicLog` stores one entry per `game`; a repeat is
   acknowledged and ignored [PV24].
-- A Game closed by time sends its entry when a `timeResult` is stored, or `TIME_RESULT_WAIT_MS`
+- A Game closed by time that the Relay does not judge (v3.6: a judged one sends its entry at the
+  close) sends its entry when a `timeResult` is stored, or `TIME_RESULT_WAIT_MS`
   (3 × 86,400,000 ms, counted from the close by time) after the close if none has been stored by
   then, whichever comes first [PV37]. `ending` stays `"time"` and `endDay` is still the day number of
   the close by time. A `timeResult` that arrives after the entry was sent is still accepted, once,
@@ -1201,9 +1204,9 @@ players met (code, Contact or Find an opponent), the rematch link, a `contact`, 
   is never deleted before its entry is acknowledged [PV24].
 - An entry's **Log Day** is the UTC date of the Game's end time [PV7] (for a Game closed by time,
   the date of the close, not of the send). If that day is already sealed, or is before `first`,
-  when the entry arrives, it goes in the earliest unsealed day [PV17]. A Game closed by time can wait
-  up to 3 days for its `timeResult`, so its entry often lands in a later Log Day than its end date;
-  the entry itself carries only day numbers.
+  when the entry arrives, it goes in the earliest unsealed day [PV17]. A Game closed by time that the
+  Relay does not judge can wait up to 3 days for its `timeResult`, so its entry often lands in a later
+  Log Day than its end date; the entry itself carries only day numbers.
 - The first Log Day, `first`, is written by the first heartbeat after the first v2 deploy: each run
   of the 5-minute Cron Trigger, after recording its beat, asks the `PublicLog` to write its
   `log_meta` row if it has none, with that beat's UTC date [PV31]. Until the row exists the
@@ -1239,8 +1242,8 @@ the root, leaf first, each in lowercase hex. It has at most ceil(log2(`count`)) 
 day of one entry. From `h`, `i`, `count` and the proof, a reader rebuilds `root` with the algorithm
 of RFC 9162 section 2.1.3.2 (the same check, written as steps), then the Fingerprint, without the
 rest of the day. RFC 6962's rules are used unchanged so that its published test vectors check an
-implementation. The Relay, the page and `scripts/verify-log.mjs` share one implementation,
-`relay/public/merkle.js`.
+implementation. The Relay, the page and chessfax/relay `scripts/verify-log.mjs` share one implementation,
+chessfax/relay `public/merkle.js`.
 
 #### Redaction
 
@@ -1327,7 +1330,7 @@ verifier runs outside a browser [PV25].
 
 #### Verifying
 
-A verifier (`scripts/verify-log.mjs`) needs only `GET /v2/log` and `GET /v2/log/{day}`:
+A verifier (chessfax/relay `scripts/verify-log.mjs`) needs only `GET /v2/log` and `GET /v2/log/{day}`:
 
 1. Read `GET /v2/log`. The days must run from `first` to `latest` with no date missing. For each
    listed day, `sha256hex` of its day record (`day`, `prev`, `count`, `root`) must be its
@@ -1372,7 +1375,7 @@ i, proof    = 0, []
 The empty day after it, `2026-12-06`, has `root` = `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`
 and Fingerprint `225d5a65f673b3953b61bac381ec6caf22f7d8534224897d6e1bc4ac317d446b`. For roots and
 audit paths of more entries, use RFC 6962's published test vectors (the Certificate Transparency
-code carries them; `relay/test/v2/merkle.test.ts` lists the ones the Relay passes).
+code carries them; chessfax/relay `test/v2/merkle.test.ts` lists the ones the Relay passes).
 
 #### Log code [PV39]
 
@@ -1389,7 +1392,7 @@ it changes no protocol version. It is a label, not a secret, and not a backup of
 - Word list: the EFF short word list 1 (eff.org, 2016), unchanged: 1,296 lines `dddd<TAB>word`, LF
   line endings, final LF; word i is line i+1's second field. Its SHA-256 is
   `8f5ca830b8bffb6fe39c9736c024a00a6a6411adb3f83a9be8bfeeb6e067ae69`. The list never changes once a
-  phone ships; English only. The phone ships it as `tool/src/main/assets/logcode/eff_short_wordlist_1.txt`
+  phone ships; English only. The phone ships it as yarosz/light-chess `tool/src/main/assets/logcode/eff_short_wordlist_1.txt`
   and shows no code if the bytes it reads have another SHA-256.
 - Matching (the page): normalise the input (trim, lowercase, any run of whitespace or punctuation is
   one separator), require 3 words in the list, compute `n`, and list every entry whose `game` gives
@@ -1784,7 +1787,7 @@ client with no WebSocket (the Playdate client) and a client behind a forwarder (
 carries requests and their answers, not sockets) poll `POST /v3/sync` and miss nothing but
 presence.
 
-Evidence, 2026-12-06, on a local HTTPS server that serves `relay/public/_headers` unchanged (so the
+Evidence, 2026-12-06, on a local HTTPS server that serves chessfax/relay `public/_headers` unchanged (so the
 page has its `Content-Security-Policy` with `connect-src 'self'`), Chromium 138, Firefox 139 and
 WebKit 18.5 under Playwright 1.53:
 
@@ -1892,7 +1895,7 @@ fragment, after `#`, never in the path or the query string. A browser never send
 In v3 two version numbers say different things, and the Relay keeps two separate lists.
 
 - The **request major** is the major in the path: how a request is sent. The Relay serves request
-  majors 1, 2 and 3, and `/health` lists them in `majors`: `[1, 2, 3]`, with `protocol` `"3.0"` (`"3.1"` from v3.1, `"3.2"` from v3.2, `"3.4"` from v3.4, `"3.5"` from v3.5).
+  majors 1, 2 and 3, and `/health` lists them in `majors`: `[1, 2, 3]`, with `protocol` `"3.0"` (`"3.1"` from v3.1, `"3.2"` from v3.2, `"3.4"` from v3.4, `"3.5"` from v3.5, `"3.6"` from v3.6).
   Retiring a request major removes it from this list ("Retiring a major").
 - The **pin** is a Game's `v`: what the Game is, its entry format and its rules. A Game may be pinned
   `"1.0"`, `"2.0"` or `"3.0"`. A Game pinned `"3.0"` has v2's entries and rules: v3.0 changes only
@@ -3103,3 +3106,42 @@ are (`blobs = [event]`, `doubles = [1]`, `indexes = [event]`). A cancelled Game 
 - Delete the Game's Contact key pair and any saved key with the Game.
 - Treat a `404 game_not_found` for a Game that holds a token as the Game's end, and settle the token as
   v3.4 says. A phone that speaks 3.4 needs this rule too once its Relay serves 3.5.
+
+## v3.6
+
+v3.6 sends a Game lost on time that the Relay judges to the Public Log at its close [PV86]. Until
+v3.6 every Game closed by time waited for a `timeResult`, or 3 days without one, before its entry was
+sent ("Log Day and sealing"), so its entry often landed on a later Log Day than the day it ended.
+Since v3.1 the entry of a judged Game already took its `result` from the time rule ("A Game closed by
+time with no timeResult (v3.1)"), so for such a Game the wait only delayed the entry.
+
+No request or answer changes shape. There is no new request, field, kind, pin, `v` or error code.
+`/health` says `protocol` `"3.6"`. A Relay that serves v3.6 serves every request of v3.5 too.
+
+### The close by time of a judged Game
+
+When a Game the Relay judges ("Which Games are judged") closes by time, the Relay takes the time rule's
+Result from the rules state at the Game's latest entry: the side that did not run out wins, or
+`"1/2-1/2"` if that side has only its king [PV68]. It sends the Game's Public Log entry with that
+`result` at once, by the same path as a Game closed any other way, so the entry's Log Day is the UTC
+date of the close unless that day is already sealed [PV17].
+
+Everything else about the close by time is v2's and v3.1's [PV36]:
+
+- `ended` is `{ "reason": "time", "side": … }`, with no `result` until a `timeResult` is stored.
+- Either phone appends its `timeResult` as before. The referee judges it: a `result` that is not the
+  time rule's gets `422 wrong_result`, so a stored `timeResult` always matches the entry already
+  sent. Once stored, its `result` is copied into `ended.result`, and another `timeResult` gets
+  `409 game_closed`.
+- The entry, once sent, never changes, and a `timeResult` stored after it sends nothing again.
+
+A Game the Relay does not judge (more than 150 Moves to rebuild, stored entries the rules refuse, or
+a rules module that fails at the close) keeps v2's wait: its entry is sent when a `timeResult` is
+stored, or 3 days after the close [PV37].
+
+### What the phone does with this (v3.6)
+
+Nothing changes. A phone reports a close by time and compares the stored `result` with its own as
+v2 says ("What the phone does with this (v2)"). The Public Log's entry for its Game may now be there
+before its `timeResult` is; as v2 already says, the phone does not compare it.
+

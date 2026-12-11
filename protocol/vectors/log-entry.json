@@ -1,5 +1,5 @@
 {
-  "about": "The Public Log's test vector (docs/protocol.md, v2, \"The Public Log\"; ADR 0007): a Log Entry, its canonical JSON and Entry Hash, then two Log Days, the one that holds it and an empty one after it. Each day gives its Entry Hashes (ascending), count, Merkle root (RFC 6962, SHA-256), canonical day record and Fingerprint. Every hash is SHA-256 in lowercase hex: of the UTF-8 bytes of the canonical JSON for h and the Fingerprint, of 0x00 followed by the Entry Hash's 32 bytes for a one-entry root, of no bytes for an empty day's root.",
+  "about": "The Public Log's test vector (protocol.md, v2, \"The Public Log\"; ADR 0007): a Log Entry, its canonical JSON and Entry Hash, then two Log Days, the one that holds it and an empty one after it. Each day gives its Entry Hashes (ascending), count, Merkle root (RFC 6962, SHA-256), canonical day record and Fingerprint. Every hash is SHA-256 in lowercase hex: of the UTF-8 bytes of the canonical JSON for h and the Fingerprint, of 0x00 followed by the Entry Hash's 32 bytes for a one-entry root, of no bytes for an empty day's root.",
   "gameId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "entry": {
     "game": "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb",

@@ -1,5 +1,5 @@
 {
-  "about": "The Log code (docs/protocol.md \"Log code\"): game is the Log Entry's game, SHA-256 of the gameId; n40 is its first 10 hex characters as a number; n is n40 modulo 1296^3; indices are n's three base-1296 digits, most significant first, each a line of the word list counted from 0; code is their words joined by single spaces.",
+  "about": "The Log code (protocol.md \"Log code\"): game is the Log Entry's game, SHA-256 of the gameId; n40 is its first 10 hex characters as a number; n is n40 modulo 1296^3; indices are n's three base-1296 digits, most significant first, each a line of the word list counted from 0; code is their words joined by single spaces.",
   "wordList": "eff_short_wordlist_1.txt",
   "wordListSha256": "8f5ca830b8bffb6fe39c9736c024a00a6a6411adb3f83a9be8bfeeb6e067ae69",
   "cases": [
