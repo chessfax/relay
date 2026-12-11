@@ -446,6 +446,10 @@ never as `npx wrangler` (which downloads the newest wrangler when `node_modules`
 Protocol v3.4's rating notes (`src/notes/`) need four Worker secrets on each Worker, production's and
 staging's each with their own values. A request that uses a note fails with a 500 while one is
 missing or malformed; nothing else needs them. They are never written to a Durable Object's storage.
+Their names, never their values, are listed in `wrangler.jsonc` as `secrets.required`, at the top
+level and in `env.staging`: `wrangler deploy` then fails if the Worker lacks one, `wrangler types`
+types them, and the daily check expects them ("The daily check", step 6). `NOTE_SECRETS` in
+`scripts/deploy.mjs` is the same list, and its self-test fails if the three differ.
 
 | Secret | Value |
 |---|---|
@@ -559,7 +563,9 @@ The steps:
    module's SHA-256 with the build.
 6. The deployed version's `RELAY_COMMIT` is the commit, and its bindings are exactly the ones the
    commit's `wrangler.jsonc` declares: no binding missing, none added, and no Durable Object or
-   service binding pointing at another Worker. Its compatibility date and flags, cron schedules,
+   service binding pointing at another Worker. The expected secrets are the names in that
+   `wrangler.jsonc`'s top-level `secrets.required`, each a `secret_text` binding; only names and the
+   type are compared, never a value. Its compatibility date and flags, cron schedules,
    `_headers`, `run_worker_first` and last migration tag are the commit's.
 7. The custom domains (`GET /accounts/{id}/workers/domains`): `chessfax.com` and
    `chess-relay.yarosz.com` belong to the Worker `chessfax` and are enabled, and no other enabled

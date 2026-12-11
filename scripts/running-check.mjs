@@ -130,6 +130,7 @@ export function declaredBindings(config, commit) {
   for (const [name, value] of Object.entries(config.vars ?? {})) {
     out.push(typeof value === "string" ? { type: "plain_text", name, text: value } : { type: "json", name, json: value });
   }
+  for (const name of config.secrets?.required ?? []) out.push({ type: "secret_text", name });
   out.push({ type: "plain_text", name: "RELAY_COMMIT", text: commit });
   return out;
 }
@@ -849,6 +850,7 @@ async function selfTest() {
     "durable_objects": { "bindings": [ { "name": "GAME", "class_name": "Game" }, ] },
     "ratelimits": [ { "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } } ],
     "d1_databases": [ { "binding": "DB", "database_name": "db" } ],
+    "secrets": { "required": ["NOTE_SIGNING_KEYS", "NOTE_ACCEPTED_KIDS", "NOTE_TOKEN_KEY", "NOTE_SEAL_SECRET"] },
     "migrations": [ { "tag": "v1" } ], "url": "https://x//y" }`);
   const headersFile = "# c\n/*\n  X-Frame-Options: DENY\n";
   const bindings = [
@@ -857,6 +859,7 @@ async function selfTest() {
     { type: "plain_text", name: "RELAY_COMMIT", text: commit },
     { name: "LIMITER", namespace_id: "1001", simple: { period: 60, limit: 10 }, type: "ratelimit" },
     { type: "d1", name: "DB", id: "00000000-0000-4000-8000-0000000000d1" },
+    ...config.secrets.required.map((name) => ({ type: "secret_text", name })),
   ];
   const deployment = { id: "d1", created_on: "2026-12-06T00:00:00Z", versions: [{ version_id: "v1", percentage: 100 }] };
   const good = {
@@ -920,7 +923,10 @@ async function selfTest() {
     ["a Durable Object of another Worker", api({ version: { ...good.api.version, bindings: [...bindings.slice(1), { ...bindings[0], script_name: "evil" }] } }), FAIL],
     ["a service binding", api({ version: { ...good.api.version, bindings: [...bindings, { type: "service", name: "S", service: "evil" }] } }), FAIL],
     ["a missing binding", api({ version: { ...good.api.version, bindings: bindings.slice(1) } }), FAIL],
-    ["a missing D1 database", api({ version: { ...good.api.version, bindings: bindings.slice(0, 4) } }), FAIL],
+    ["a missing D1 database", api({ version: { ...good.api.version, bindings: bindings.filter((b) => b.type !== "d1") } }), FAIL],
+    ["a declared secret not running", api({ version: { ...good.api.version, bindings: bindings.filter((b) => b.name !== "NOTE_TOKEN_KEY") } }), FAIL],
+    ["a running secret not declared", api({ version: { ...good.api.version, bindings: [...bindings, { type: "secret_text", name: "OTHER" }] } }), FAIL],
+    ["a declared secret running as plain text", api({ version: { ...good.api.version, bindings: [...bindings.filter((b) => b.name !== "NOTE_TOKEN_KEY"), { type: "plain_text", name: "NOTE_TOKEN_KEY", text: "x" }] } }), FAIL],
     ["a changed rate limit (simple.limit)", api({ version: { ...good.api.version, bindings: [...bindings.slice(0, 3), { ...bindings[3], simple: { limit: 1000, period: 60 } }, ...bindings.slice(4)] } }), FAIL],
     ["RELAY_COMMIT not the commit", api({ version: { ...good.api.version, bindings: [...bindings.slice(0, 2), { ...bindings[2], text: "unknown" }, ...bindings.slice(3)] } }), FAIL],
     ["another compatibility date", api({ settings: { ...good.api.settings, compatibility_date: "2025-01-01" } }), FAIL],
