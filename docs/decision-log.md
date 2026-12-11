@@ -991,6 +991,26 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   that and slipped every remaining Game one day). The emulators are always there, and the Log reads
   the same, since entries name no players or devices.
 
+## Matchmaking reads (owner, 2026-12-11)
+- PV85 RULING (owner, 2026-12-11; under PV64): Find an opponent's points in Analytics Engine say
+  which Time Control each Ticket asked for and how long it waited, in fixed words only:
+  1. `match_waiting`, `match_paired` and `match_switched` gain blob2, the Time Control word:
+     `corr-1d`, `corr-3d` or `corr-7d` (`other` for any other Time Control, which the protocol
+     refuses today). `match_waiting` carries the Ticket's own, the other two the Game's. Blob1 and
+     index1 are unchanged, so counts since launch keep their columns.
+  2. A new point, index `ticket_ended`, once per Ticket when it stops waiting: blob2 the Time
+     Control word it was opened with, blob3 the outcome (`paired`, `switched` for the Ticket that
+     switched, `cancelled` by its player, `expired` unpaired after 7 days, `retired` when the request
+     major it was last heard on is retired), blob4 the wait bucket (`<1m`, `<10m`, `<1h`, `<6h`,
+     `<24h`, `24h+`). A pairing writes two, one per Ticket. An expired Ticket is counted when a later
+     request or alarm finds it, with the wait it had at its expiry.
+  Every word comes from a closed set in src/analytics.ts. No point names a Seat, a Game, a Ticket, a
+  source or an address, and none holds a time stamp or an exact duration: the wait is one of six
+  buckets. A point's own write time is all Analytics Engine adds, as for every point since PV64, so
+  docs/privacy.md's "count totals" clause stays true unchanged, and C6, H8 and PV26 stand.
+  Why: through 2026-12-10, 76 of 262 Tickets (29%) were never paired, and the counts could not say
+  at which Time Control or after how long a wait.
+
 ## A judged Game lost on time enters the Public Log at its close (protocol v3.6, 2026-12-11)
 - PV86 RULING (owner's question "is this something we can have the relay claim for the player now
   that ... we added a referee?", 2026-12-11; the coordinators chose this form, "Option B"; AMENDS

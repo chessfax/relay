@@ -11,7 +11,9 @@
 //
 // It also counts Tickets per source for the daily summary. A source is the client key from
 // src/address-key.ts, an HMAC of the client's grouped address under a key that is never stored, so
-// these counts hold no address. The day's counts are deleted once its summary is written.
+// these counts hold no address. The day's counts are deleted once its summary is written. Each
+// Ticket is counted once more when it stops waiting, by its Time Control, how it ended and a bucket
+// of how long it waited (PV85).
 //
 // From protocol 3.4 a Ticket may be opened with a note ("Using a note once"): the store of notes holds
 // the note and hands over the Ticket's token, which the Ticket keeps sealed with the numbers the note
@@ -23,7 +25,7 @@
 // that ends it, and retried by the alarm until it is written.
 
 import { DurableObject } from "cloudflare:workers";
-import { recordEvent, recordMatchmakerDay } from "./analytics";
+import { recordMatch, recordMatchmakerDay, recordTicketEnded, timeControlWord, waitBucket, type TicketOutcome } from "./analytics";
 import { utcDay } from "./log";
 import { servedOf } from "./majors";
 import { seal, unseal } from "./notes/keys";
@@ -155,6 +157,11 @@ export class Matchmaker extends DurableObject<Env> {
     return offerOrder(waiting, (JSON.parse(ticket.tc) as TimeControl).days).map((w) => w.tc);
   }
 
+  /** Counts [ticket] as no longer waiting: the Time Control it was opened with, [outcome], and its wait until [at]. */
+  private ended(ticket: Pick<TicketRow, "tc" | "created_at">, outcome: TicketOutcome, at: number): void {
+    recordTicketEnded(this.env, timeControlWord(JSON.parse(ticket.tc) as TimeControl), outcome, waitBucket(at - ticket.created_at));
+  }
+
   /** Records the request major a Ticket was opened, read or switched on, writing only a change. */
   private heard(ticket: TicketRow, major: number): void {
     if (ticket.major === major) return;
@@ -170,6 +177,16 @@ export class Matchmaker extends DurableObject<Env> {
   private async purge(now: number): Promise<void> {
     const served = servedOf(this.env).list.join(", ");
     const ended = `(game_ready = 0 AND expires_at <= ?) OR (game_id IS NULL AND COALESCE(major, 2) NOT IN (${served}))`;
+    const unpaired = this.sql
+      .exec<{ tc: string; created_at: number; expires_at: number }>(
+        `SELECT tc, created_at, expires_at FROM tickets WHERE game_id IS NULL AND (expires_at <= ? OR COALESCE(major, 2) NOT IN (${served}))`,
+        now,
+      )
+      .toArray();
+    for (const t of unpaired) {
+      if (t.expires_at <= now) this.ended(t, "expired", t.expires_at);
+      else this.ended(t, "retired", now);
+    }
     const noted = this.sql.exec(`INSERT OR IGNORE INTO unpaired (key, sealed) SELECT note_key, note_sealed FROM tickets WHERE note_key IS NOT NULL AND (${ended})`, now);
     this.sql.exec("DELETE FROM tickets WHERE expires_at <= ?", now);
     this.sql.exec(`DELETE FROM tickets WHERE game_id IS NULL AND COALESCE(major, 2) NOT IN (${served})`);
@@ -249,11 +266,14 @@ export class Matchmaker extends DurableObject<Env> {
     const partner = this.sql
       .exec<TicketRow>("SELECT * FROM tickets WHERE game_id IS NULL AND tc = ? AND seat_hash != ? ORDER BY created_at, rowid LIMIT 1", tc, seatHash)
       .toArray()[0];
+    const word = timeControlWord(timeControl);
     if (partner) {
       this.pair(partner.seat_hash, seatHash, tc, now);
-      recordEvent(this.env, "match_paired");
+      recordMatch(this.env, "match_paired", word);
+      this.ended(partner, "paired", now);
+      this.ended({ tc, created_at: now }, "paired", now);
     } else {
-      recordEvent(this.env, "match_waiting");
+      recordMatch(this.env, "match_waiting", word);
     }
     return { opened: true, reply: await this.answer(this.ticket(seatHash)!, now) };
   }
@@ -299,8 +319,11 @@ export class Matchmaker extends DurableObject<Env> {
     if (!partner) return fail("no_ticket_waiting", "No Ticket waits at that Time Control");
 
     this.pair(partner.seat_hash, seatHash, tc, now);
-    recordEvent(this.env, "match_paired");
-    recordEvent(this.env, "match_switched");
+    const word = timeControlWord(timeControl);
+    recordMatch(this.env, "match_paired", word);
+    recordMatch(this.env, "match_switched", word);
+    this.ended(partner, "paired", now);
+    this.ended(ticket, "switched", now);
     return this.answer(this.ticket(seatHash)!, now);
   }
 
@@ -327,6 +350,7 @@ export class Matchmaker extends DurableObject<Env> {
     if (ticket.game_id === null) {
       if (ticket.note_key) this.sql.exec("INSERT OR IGNORE INTO unpaired (key, sealed) VALUES (?, ?)", ticket.note_key, ticket.note_sealed);
       this.sql.exec("DELETE FROM tickets WHERE seat_hash = ?", seatHash);
+      this.ended(ticket, "cancelled", now);
       await this.settleNotes();
       return ok({ cancelled: true });
     }

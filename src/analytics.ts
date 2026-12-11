@@ -1,20 +1,28 @@
 // Counts written to Workers Analytics Engine (binding ANALYTICS). Every blob here is a fixed word, a
-// route name, a status class, an error word, a client word or a UTC day: never an address, a Seat, a
-// Game, a Ticket, a contact, an error message or a client's own text (decision log PV64).
+// route name, a status class, an error word, a client word, a Time Control word, a wait bucket or a
+// UTC day: never an address, a Seat, a Game, a Ticket, a contact, a time stamp, an error message or
+// a client's own text (decision log PV64, PV85).
 // A write that fails is dropped, never surfaced: counting must not cost a phone its request.
 //
 // The columns of each kind of point. A request point and a refusal point share blob1, blob2, blob4
 // and blob5, so one query counts both by error word and client word. Points written before PV64 have
 // only blob1 to blob3; their blob4 and blob5 read as ''.
 //
-// | kind       | index1      | blob1    | blob2 | blob3        | blob4      | blob5       | double1 |
-// | request    | route       | major    | route | status class | error word | client word | 1       |
-// | refusal    | "refusal"   | major    | route | refusal kind | error word | client word | 1       |
-// | event      | event       | event    |       |              |            |             | 1       |
+// | kind       | index1         | blob1          | blob2 | blob3        | blob4      | blob5       | double1 |
+// | request    | route          | major          | route | status class | error word | client word | 1       |
+// | refusal    | "refusal"      | major          | route | refusal kind | error word | client word | 1       |
+// | event      | event          | event          |       |              |            |             | 1       |
+// | match      | event          | event          | tc    |              |            |             | 1       |
+// | ticket end | "ticket_ended" | "ticket_ended" | tc    | outcome      | wait       |             | 1       |
+//
+// A match point is match_waiting, match_paired or match_switched; its blob2 is the Time Control
+// word of the Ticket opened (match_waiting) or of the Game paired. A ticket end point is written once per
+// Ticket, when it stops waiting: its Time Control word is the one it was opened with. Match points
+// written before PV85 have no blob2; it reads as ''.
 //
 // The matchmaker_daily and seat_major points are described on their functions below.
 
-import { ERROR_CODES, type EndReason, type ErrorCode } from "./protocol";
+import { ERROR_CODES, type EndReason, type ErrorCode, type TimeControl } from "./protocol";
 import type { NoteRefusal } from "./notes/store";
 import type { RefusalCode } from "./rules";
 import type { RouteName } from "./wire";
@@ -54,12 +62,40 @@ export function clientWord(userAgent: string | null): ClientWord {
 
 export type { RouteName };
 
+/** A Time Control as a fixed word: `corr-<days>d` for the days the protocol allows, `other` for anything else. */
+export type TimeControlWord = "corr-1d" | "corr-3d" | "corr-7d" | "other";
+
+const TC_WORDS: Readonly<Record<number, TimeControlWord>> = { 1: "corr-1d", 3: "corr-3d", 7: "corr-7d" };
+
+export const timeControlWord = (tc: TimeControl): TimeControlWord =>
+  (tc.kind === "correspondence" && TC_WORDS[tc.days]) || "other";
+
+/** How long a Ticket waited, as one of six buckets: never a time stamp or an exact duration. */
+export type WaitBucket = "<1m" | "<10m" | "<1h" | "<6h" | "<24h" | "24h+";
+
+const MINUTE_MS = 60_000;
+const WAIT_BUCKETS: readonly [number, WaitBucket][] = [
+  [MINUTE_MS, "<1m"],
+  [10 * MINUTE_MS, "<10m"],
+  [60 * MINUTE_MS, "<1h"],
+  [6 * 60 * MINUTE_MS, "<6h"],
+  [24 * 60 * MINUTE_MS, "<24h"],
+];
+
+export const waitBucket = (ms: number): WaitBucket => WAIT_BUCKETS.find(([limit]) => ms < limit)?.[1] ?? "24h+";
+
+/**
+ * How a Ticket stopped waiting: paired at its own Time Control, `switched` to another one's older
+ * Ticket, `cancelled` by its player, `expired` unpaired, or `retired` with the request major it was
+ * last heard on.
+ */
+export type TicketOutcome = "paired" | "switched" | "cancelled" | "expired" | "retired";
+
+export type MatchEvent = "match_waiting" | "match_paired" | "match_switched";
+
 export type AnalyticsEvent =
   | "game_created"
   | "invite_redeemed"
-  | "match_waiting"
-  | "match_paired"
-  | "match_switched"
   | `game_ended:${EndReason}`
   | "log_day_sealed"
   | "feedback_relay_full"
@@ -96,6 +132,16 @@ export function recordRefusal(env: Env, major: RequestMajor, route: RouteName, k
 
 export function recordEvent(env: Env, event: AnalyticsEvent): void {
   write(env, { blobs: [event], doubles: [1], indexes: [event] });
+}
+
+/** A Ticket opened (`match_waiting` or `match_paired`) or switched (`match_switched`), with its Game's or its own Time Control word. */
+export function recordMatch(env: Env, event: MatchEvent, tc: TimeControlWord): void {
+  write(env, { blobs: [event, tc], doubles: [1], indexes: [event] });
+}
+
+/** A Ticket that stopped waiting: the Time Control it was opened with, how it ended, and how long it waited. */
+export function recordTicketEnded(env: Env, tc: TimeControlWord, outcome: TicketOutcome, wait: WaitBucket): void {
+  write(env, { blobs: ["ticket_ended", tc, outcome, wait], doubles: [1], indexes: ["ticket_ended"] });
 }
 
 /** The Matchmaker's day: Tickets opened, distinct sources, and the busiest source's share of the Tickets. */

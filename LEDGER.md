@@ -10,9 +10,16 @@
 - The Public Log's daily witness: the `log-witness` branch here carries the branch of the same name
   from light-chess (every day witnessed there, unchanged) and continues it.
 
+## Matchmaking reads, 2026-12-11 (decision log PV85)
+
+PR #50, approved by the owner after the privacy review (PV85 as written); not on production. The three `match_*`
+events carry the Time Control word in blob2, and a new `ticket_ended` point counts each Ticket once
+when it stops waiting: Time Control word, outcome, wait bucket (README.md "Matchmaking (PV85)").
+Tests: `test/v2/analytics.test.ts` "matchmaking points (PV85)".
+
 ## A judged Game lost on time enters the Public Log at its close, 2026-12-11 (decision log PV86)
 
-Draft PR #51 (`time-result-by-relay`), not deployed. Option B: the entry is sent at the close with
+PR #51 merged (f2c1c88); on staging from `staging/main-play`, not on production. Option B: the entry is sent at the close with
 the time rule's Result (`meta.timeRule`); `ended.result` and `timeResult` stay as PV36 has them, so
 Chess needs no change. `protocol/` is chessfax/protocol v3.6.0-rc.1 (984691b, from #17, text only).
 Production deploy waits for the owner's word.
