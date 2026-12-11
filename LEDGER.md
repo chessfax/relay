@@ -10,6 +10,14 @@
 - The Public Log's daily witness: the `log-witness` branch here carries the branch of the same name
   from light-chess (every day witnessed there, unchanged) and continues it.
 
+## The Relay settles a Game lost on time, 2026-12-11 (decision log PV86)
+
+Draft PR #51 (`time-result-by-relay`), not deployed, blocked. A judged Game closed by time takes the
+time rule's Result into `ended.result` at the close and is published at once. Chess on main freezes such a
+Game as "Out of sync" (`Correspondence.kt` `disagreement()` compares `ended.result` with a `timeResult`
+entry that no longer exists), so the coordinator is choosing: a Chess change first, or publish at the close
+and leave `ended.result` to the phone's report (no Chess change). The protocol v3.6 text PR waits on that.
+
 ## A cancelled Game, protocol 3.5, 2026-12-09 (decision log PV81)
 
 Draft PR on `feat/cancel-game`, stacked on the rating note's PR (#38), not deployed. `POST /v3/games/cancel`
