@@ -67,4 +67,26 @@ describe("the referee's CPU", () => {
     console.warn(`referee CPU to rebuild 150 Moves (ms): ${JSON.stringify(report)}`);
     expect(report.median).toBeLessThan(20);
   });
+
+  it("takes the time rule's Result at a close by time from the stored state (PV86)", () => {
+    // What a close by time adds when the rules row is current, as it is after every judged append:
+    // one timeResult() on the state at the latest entry. A missing or stale row costs the rebuild above,
+    // once per Game, since the state rebuilt is kept.
+    const times: number[] = [];
+    for (const g of games) {
+      let state = chess.start();
+      for (const entry of entriesOf(g)) {
+        const verdict = chess.judge(state, entry);
+        if (!verdict.ok) throw new Error(JSON.stringify(verdict));
+        state = verdict.state;
+        const t = performance.now();
+        for (let i = 0; i < REPEAT; i++) chess.timeResult(state);
+        times.push((performance.now() - t) / REPEAT);
+      }
+    }
+    times.sort((a, b) => a - b);
+    const report = { positions: times.length, p50: round(quantile(times, 0.5)), p99: round(quantile(times, 0.99)), max: round(times.at(-1)!) };
+    console.warn(`time rule CPU at a close (ms): ${JSON.stringify(report)}`);
+    expect(report.p99).toBeLessThan(3);
+  });
 });

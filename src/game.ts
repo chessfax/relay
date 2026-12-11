@@ -114,6 +114,11 @@ interface Meta {
   published?: boolean;
   /** When the alarm next sends the unpublished Game to the Public Log. */
   publishAt?: number | null;
+  /**
+   * The time rule's Result, taken when a Game the referee judges closes by time (PV86): its Public Log
+   * entry carries it and is sent at once. `ended.result` still waits for a phone's `timeResult` (PV36).
+   */
+  timeRule?: Result | null;
   // The fields below exist on Games paired from at least one Ticket opened with a note (protocol 3.4).
   /** Each Seat's NoteSeat (its token and the numbers its note showed), sealed; null for a Seat without a note. */
   notes?: Record<Side, string | null>;
@@ -366,10 +371,11 @@ export class CorrespondenceGame extends DurableObject<Env> {
   }
 
   /**
-   * The time rule's Result for a Game closed by time with no `timeResult` (PV68), from the rules state
-   * at the Game's latest entry, rebuilt as the referee would when the row is missing or stale. Null for
-   * a Game marked not judged, one too long to rebuild, or a module that fails: the side that ran out
-   * loses, as before.
+   * The time rule's Result for a Game closed by time with no `timeResult` (PV68, PV86), from the rules state
+   * at the Game's latest entry, rebuilt as the referee would when the row is missing or stale. A state
+   * rebuilt is kept as the row at the latest entry, as judge() keeps one, so an append in the same
+   * request (a `timeResult` past the Deadline) doesn't replay the Game again. Null for a Game marked
+   * not judged, one too long to rebuild, or a module that fails: the side that ran out loses, as before.
    */
   private projectedTimeResult(meta: Meta): Result | null {
     const stored = this.readRules();
@@ -377,8 +383,10 @@ export class CorrespondenceGame extends DurableObject<Env> {
     if (!isGameKind(kind)) return null;
     try {
       const module = RULES[kind];
-      const state = stored !== null && stored.seq === meta.latestSeq ? stored.state : this.rebuild(meta, module);
+      const current = stored !== null && stored.seq === meta.latestSeq;
+      const state = current ? stored.state : this.rebuild(meta, module);
       if (state === null) return null;
+      if (!current) this.writeRules({ kind, seq: meta.latestSeq, state });
       const result = module.timeResult(state);
       return result === "1-0" || result === "0-1" || result === "1/2-1/2" ? result : null;
     } catch {
@@ -994,7 +1002,8 @@ export class CorrespondenceGame extends DurableObject<Env> {
 
   /**
    * Marks a v2 Game ended; the caller writes [meta] and arms the alarm, which sends the Game to the
-   * Public Log. Only a Game with a Move goes there. A Game closed by time waits for a `timeResult`,
+   * Public Log. Only a Game with a Move goes there. A Game closed by time that the referee judges is
+   * sent at once with the time rule's Result (PV86); one it does not judge waits for a `timeResult`,
    * or TIME_RESULT_WAIT_MS without one (PV37).
    */
   private end(meta: Meta, ended: Ended, now: number): void {
@@ -1002,7 +1011,8 @@ export class CorrespondenceGame extends DurableObject<Env> {
     meta.endedAt = now;
     meta.timeCheckAt = null;
     meta.published = meta.latestPly === 0;
-    meta.publishAt = meta.published ? null : ended.reason === "time" ? now + TIME_RESULT_WAIT_MS : now;
+    meta.timeRule = ended.reason === "time" && !meta.published ? this.projectedTimeResult(meta) : null;
+    meta.publishAt = meta.published ? null : ended.reason === "time" && !meta.timeRule ? now + TIME_RESULT_WAIT_MS : now;
     recordEvent(this.env, `game_ended:${ended.reason}`);
     if (meta.notes) {
       meta.rating = this.rated(meta, ended);
@@ -1020,7 +1030,8 @@ export class CorrespondenceGame extends DurableObject<Env> {
    */
   private rated(meta: Meta, ended: Ended): NonNullable<Meta["rating"]> {
     const rated = meta.notes!.white !== null && meta.notes!.black !== null && meta.latestPly >= 1 && !meta.unjudged;
-    const result = resultOf(ended, () => this.projectedTimeResult(meta));
+    // end() has just taken the time rule's Result (PV86): no second rebuild for a rated Game.
+    const result = resultOf(ended, () => meta.timeRule ?? null);
     const white = result === "1-0" ? 2 : result === "0-1" ? 0 : 1;
     const conduct = { white: 0, black: 0 } as Record<Side, 0 | 1>;
     if (ended.reason === "time" && ended.side) {
@@ -1095,7 +1106,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
   private async publish(): Promise<void> {
     const meta = this.readMeta();
     if (meta?.published !== false || !meta.ended || meta.endedAt == null) return;
-    if (awaitingTimeResult(meta.ended, meta.endedAt, Date.now())) return;
+    if (!meta.timeRule && awaitingTimeResult(meta.ended, meta.endedAt, Date.now())) return;
     let acknowledged = false;
     try {
       const moves = this.sql
@@ -1110,7 +1121,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
           meta.endedAt,
         ),
         ending: meta.ended.reason,
-        result: resultOf(meta.ended, () => this.projectedTimeResult(meta)),
+        result: resultOf(meta.ended, () => meta.timeRule ?? this.projectedTimeResult(meta)),
       };
       // Every Game is in the Commons today (src/community.ts); a Game in a tenant would keep its
       // community in its meta and publish to that community's log.

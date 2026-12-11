@@ -224,17 +224,16 @@ describe("the alarm", () => {
     expect(await alarmOf()).toBe(Math.min((await meta(game.gameId)).lastMoveAt + 3 * DAY, nextUtcMidnight(Date.now())));
   });
 
-  it("closes an abandoned Game by time with no request, and the Game enters the Public Log 3 days later (PV37)", async () => {
+  it("closes an abandoned Game by time with no request, and the same alarm sends the judged Game to the Public Log (PV86)", async () => {
     const game = await start2(1);
     await play2(game, ["e2e4", "e7e5", "g1f3"]);
     await age(game.gameId, DAY + MINUTE);
     expect(await runDurableObjectAlarm(stub(game.gameId))).toBe(true);
     const closed = await meta(game.gameId);
-    expect(closed).toMatchObject({ closed: true, ended: { reason: "time", side: "black" }, published: false, publishAt: closed.endedAt + 3 * DAY });
+    // ended.result still waits for a phone's timeResult (PV36); the log entry doesn't (PV86).
+    expect(closed).toMatchObject({ closed: true, ended: { reason: "time", side: "black" }, timeRule: "1-0", published: true, publishAt: null });
     // Retention runs from the close by time (PV27).
     expect(closed.deleteAt).toBeGreaterThanOrEqual(closed.endedAt + 30 * DAY);
-    await age(game.gameId, 3 * DAY);
-    await publishNow(game.gameId);
     const h = await sha256Hex(game.gameId);
     const json = await runInDurableObject(publicLog(), (_i, state) =>
       state.storage.sql.exec<{ json: string }>("SELECT json FROM entries WHERE game = ?", h).one().json,

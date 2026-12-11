@@ -31,6 +31,10 @@ side loses on time. Nobody claims (the owner's option B, LEDGER.md "Time running
 - The Public Log waits for that report: a Game closed by time is published when its `timeResult`
   is stored, or 3 days after the close if none comes, with the plain projection (the side that did
   not run out wins) (PV37).
+- AMENDED by the referee (PV67, PV68) and PV86: a Game the Relay judges is published at the close
+  with the time rule's Result. The phones still report it, and `ended.result` still waits for that
+  report; the referee refuses a report that differs. The wait above holds only for a Game the Relay
+  does not judge.
 
 **Outage Grace.** A scheduled trigger records a **Heartbeat** every 5 minutes in the `Heartbeat`
 Durable Object. Two consecutive beats more than 15 minutes apart are a gap. A Deadline is extended

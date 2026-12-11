@@ -404,7 +404,8 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   earliest unsealed day if that date is sealed), so a 3-day wait often lands the entry on a later
   Log Day. Decided by the orchestrator from the owner's "a few days"; confirmed by the owner,
   2026-12-04. Why: long enough for a phone that is off for a weekend to read the close and report;
-  short enough that the log is not held open for long.
+  short enough that the log is not held open for long. AMENDED by PV86: a Game the Relay judges
+  is sent at the close with the time rule's Result; the wait holds for the others.
 - PV38 RULING (owner, 2026-12-04): docs/privacy.md stops promising that published Games are kept
   indefinitely and stops pointing to a channel for requests about a published Game (AMENDS PV4; the
   Security tab stays, for security problems); a Game appears "as early as the day after it ends"
@@ -989,3 +990,24 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   Why: the phones were not always plugged in on the day (Rotlewi–Rubinstein missed 2026-12-10 for
   that and slipped every remaining Game one day). The emulators are always there, and the Log reads
   the same, since entries name no players or devices.
+
+## A judged Game lost on time enters the Public Log at its close (protocol v3.6, 2026-12-11)
+- PV86 RULING (owner's question "is this something we can have the relay claim for the player now
+  that ... we added a referee?", 2026-12-11; the coordinators chose this form, "Option B"; AMENDS
+  PV37 for judged Games; protocol v3.6, text only): when a Game the Relay judges (PV67: a rules state
+  at its latest entry, rebuilt as the referee would when it is missing or stale) closes by time, the
+  Relay takes the time rule's Result at the close (PV68) and sends the Public Log entry with it at
+  once, by the normal path, so it lands on the Log Day of the close (PV17). Nothing else changes:
+  `ended` carries no `result` until a phone's `timeResult` is stored, the phones report and compare
+  as PV36 has them, and a second `timeResult` gets `409 game_closed`. The referee refuses a
+  `timeResult` that is not the time rule's (`422 wrong_result`, PV67), so a stored one always
+  matches the entry already sent, and storing it sends nothing again. A Game the Relay does not
+  judge (more than 150 Moves to rebuild, entries the rules refuse, marked not judged, or a module
+  that fails at the close) keeps PV37's wait. No new field, kind or error code; `/health` says
+  `"3.6"`; analytics unchanged; Chess unchanged.
+  Rejected, "Option A": setting `ended.result` at the close and answering the phone's `timeResult`
+  with `game_closed`. Chess on main compares `ended.result` with the `timeResult` entry in its own
+  log (`Correspondence.kt` `disagreement()`, `GameLog.timeResult`), so every judged time loss would
+  freeze as "Out of sync" on phones already in the field.
+  Why: since the referee (PV68) the entry's `result` was already the rules' for a judged Game, so
+  the wait only put the entry on a later Log Day.

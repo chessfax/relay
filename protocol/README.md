@@ -5,13 +5,17 @@ through it. The relay ([chessfax/relay](https://github.com/chessfax/relay)) and 
 this repository; none of them reads another's code.
 
 The protocol itself is [`protocol.md`](protocol.md). Ids in brackets in it, such as [PV42] or [W11],
-are rulings: PV, W and the other relay ids are in chessfax/relay's `docs/decision-log.md`, and the
-rest are in [yarosz/light-chess](https://github.com/yarosz/light-chess)'s
-`docs/design/decision-log.md`.
+are rulings, kept in two decision logs. chessfax/relay's `docs/decision-log.md` copied the PV
+rulings, W1 and W7 to W11, and the Relay's own sections from
+[yarosz/light-chess](https://github.com/yarosz/light-chess)'s `docs/design/decision-log.md` on
+2026-12-06 (its header lists what it copied); light-chess's log holds every ruling made before then.
+A later ruling may be in one log only: ChessFax's own, such as PV59, PV68 and PV70, are in
+chessfax/relay's, and the phone's and some protocol rulings, such as PV65, are in light-chess's.
+Paths such as `src/` or `public/` are chessfax/relay's.
 
 | File | What it holds |
 |---|---|
-| `protocol.md` | The protocol: v1.0, v2.0, v2.1, v3.0, v3.1, v3.2, v3.4 and v3.5, their endpoints, errors and the Public Log. |
+| `protocol.md` | The protocol: v1.0, v2.0, v2.1, v3.0, v3.1, v3.2, v3.4, v3.5 and v3.6, their endpoints, errors and the Public Log. |
 | `migration-v3.md` | What the Relay and each client change to move to v3.0, and in what order. |
 | `eff_short_wordlist_1.txt` | The EFF short word list 1 (CC BY 4.0, NOTICE), unchanged: the source of the Log code's words. A client that shows Log codes ships these bytes. |
 | `vectors/digest.json` | FENs, their canonical FEN and the digest two clients compare. |
