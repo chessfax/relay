@@ -664,6 +664,8 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   of our famous games easter egg?" Production's Public Log on chessfax.com is permanent (ADR 0005),
   so it gets only real players' Games and the famous Games the owner plays on purpose, on Light-signed
   release builds.
+  AMENDED by PV84 (2026-12-11): the remaining famous Games play on the two Chess emulators, still on
+  Light's signed release build, paired by friend code.
   - Staging's address is `https://staging.chessfax.com`, a custom domain bound in the Cloudflare
     dashboard to the `chessfax-staging` Worker, like chessfax.com (wrangler.jsonc keeps no routes).
     The owner chose it over committing the workers.dev address, which carries the account name, and
@@ -968,3 +970,22 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
      `404 invite_not_found` with `cancelled: true`, as the spec says for a redeem.
   Why: a player at the cap of five, with a Game whose Opponent never moved, could free the slot only
   by resigning and taking a loss.
+
+## Famous Games on the Chess emulators (owner, 2026-12-11)
+- PV84 RULING (owner, 2026-12-11; AMENDS PV58): "on emulators from here on out". Every famous Game
+  still to come plays on the two Chess emulators, not on Light Phone IIIs, against production's
+  Relay. The owner allowed the emulators for one Game first (Rotlewi–Rubinstein, Log Day 2026-12-11),
+  then for the rest.
+  - The build is Light's signed release, as PV58 requires: before first use the APK is checked to be
+    signed by Light's per-Tool certificate with Light's source stamp, its `light-trust.json` names the
+    release tag's commit, its `versionName` is the release's, and it names production's Relay and no
+    staging address or Access token. Rotlewi–Rubinstein ran on a locally built release of the same tag,
+    with the same Relay checks; the Games after it use Light's APK.
+  - The two sides pair by friend code (Create code on one, Join game on the other), never Find an
+    opponent: a stranger searching at the same days per Move could take a seat in a Game whose Moves
+    are scripted. The coordinator set this on 2026-12-11; it holds for any famous Game on any device.
+  - Each emulator's test build and its data are put back after the Game, so test work there keeps
+    talking to staging (PV58).
+  Why: the phones were not always plugged in on the day (Rotlewi–Rubinstein missed 2026-12-10 for
+  that and slipped every remaining Game one day). The emulators are always there, and the Log reads
+  the same, since entries name no players or devices.
