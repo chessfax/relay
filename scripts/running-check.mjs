@@ -111,8 +111,19 @@ export function headersFor(rules, path) {
   return out;
 }
 
-/** The bindings wrangler.jsonc's top level declares, in the API's shape, for comparison. */
-export function declaredBindings(config, commit) {
+/**
+ * The secret names a wrangler.jsonc's top-level `secrets.required` lists. The check takes them from
+ * the checker's own commit on main, not the deployed one: secrets are installed with `wrangler secret
+ * put`, outside any deploy, so which ones must exist is main's policy.
+ */
+export function requiredSecrets(config) {
+  const names = config.secrets?.required ?? [];
+  if (!Array.isArray(names) || !names.every((n) => typeof n === "string")) throw new CouldNotCheck("the checker's wrangler.jsonc secrets.required is not a list of names");
+  return names;
+}
+
+/** The bindings wrangler.jsonc's top level declares, plus [secrets] as secret_text, in the API's shape. */
+export function declaredBindings(config, commit, secrets) {
   const known = new Set(["durable_objects", "analytics_engine_datasets", "assets", "ratelimits", "vars", "d1_databases"]);
   const bindingKeys = ["kv_namespaces", "r2_buckets", "d1_databases", "services", "queues", "hyperdrive", "vectorize",
     "ai", "browser", "workflows", "send_email", "mtls_certificates", "dispatch_namespaces", "secrets_store_secrets",
@@ -130,7 +141,7 @@ export function declaredBindings(config, commit) {
   for (const [name, value] of Object.entries(config.vars ?? {})) {
     out.push(typeof value === "string" ? { type: "plain_text", name, text: value } : { type: "json", name, json: value });
   }
-  for (const name of config.secrets?.required ?? []) out.push({ type: "secret_text", name });
+  for (const name of secrets) out.push({ type: "secret_text", name });
   out.push({ type: "plain_text", name: "RELAY_COMMIT", text: commit });
   return out;
 }
@@ -298,7 +309,8 @@ export function judge(facts) {
 
   guard("The deployed version's bindings are the ones wrangler.jsonc declares", () => {
     const running = need(api.version?.bindings, "the version's bindings").map((b) => comparable(b, facts.worker));
-    const declared = declaredBindings(facts.config, facts.commit);
+    if (!Array.isArray(facts.secrets)) throw new CouldNotCheck("the checker's list of required secrets was not read");
+    const declared = declaredBindings(facts.config, facts.commit, facts.secrets);
     const want = declared.map(canon);
     const have = running.map(canon);
     const missing = declared.filter((b, i) => !have.includes(want[i]));
@@ -752,6 +764,14 @@ const arg = (argv, name, fallback) => {
   return i >= 0 ? argv[i + 1] : fallback;
 };
 
+const checkerRoot = resolve(fileURLToPath(import.meta.url), "..", "..");
+
+/** requiredSecrets of wrangler.jsonc at the checker's own commit, read with git, never run. */
+function checkerSecrets() {
+  const checker = gitRepo(checkerRoot);
+  return requiredSecrets(parseJsonc(checker.file(checker.head(), "wrangler.jsonc").toString("utf8")));
+}
+
 async function runOnce(argv, opts) {
   const { url, worker, hostnames, noApi } = opts;
   const repoDir = noApi ? resolve(arg(argv, "--root", ".")) : resolve(".");
@@ -763,6 +783,7 @@ async function runOnce(argv, opts) {
   if (!facts.onMain) return facts;
 
   facts.config = parseJsonc(repo.file(before, "wrangler.jsonc").toString("utf8"));
+  facts.secrets = checkerSecrets();
   facts.headersFile = repo.file(before, "public/_headers").toString("utf8");
   facts.hasRedirects = repo.files(before, "public/_redirects").length > 0;
   if (noApi) {
@@ -816,7 +837,7 @@ async function main(argv) {
   const stamp = {
     checked_at: new Date().toISOString(),
     run_url: process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : null,
-    checker_commit: gitRepo(resolve(fileURLToPath(import.meta.url), "..", "..")).head(),
+    checker_commit: gitRepo(checkerRoot).head(),
     mode: noApi ? "public half (--no-api)" : arg(argv, "--api-answers") ? "replayed API answers" : "API",
   };
 
@@ -850,8 +871,8 @@ async function selfTest() {
     "durable_objects": { "bindings": [ { "name": "GAME", "class_name": "Game" }, ] },
     "ratelimits": [ { "name": "LIMITER", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } } ],
     "d1_databases": [ { "binding": "DB", "database_name": "db" } ],
-    "secrets": { "required": ["NOTE_SIGNING_KEYS", "NOTE_ACCEPTED_KIDS", "NOTE_TOKEN_KEY", "NOTE_SEAL_SECRET"] },
     "migrations": [ { "tag": "v1" } ], "url": "https://x//y" }`);
+  const secrets = requiredSecrets(parseJsonc(`{ "secrets": { "required": ["NOTE_SIGNING_KEYS", "NOTE_ACCEPTED_KIDS", "NOTE_TOKEN_KEY", "NOTE_SEAL_SECRET"] } }`));
   const headersFile = "# c\n/*\n  X-Frame-Options: DENY\n";
   const bindings = [
     { type: "durable_object_namespace", name: "GAME", class_name: "Game", namespace_id: "n" },
@@ -859,13 +880,13 @@ async function selfTest() {
     { type: "plain_text", name: "RELAY_COMMIT", text: commit },
     { name: "LIMITER", namespace_id: "1001", simple: { period: 60, limit: 10 }, type: "ratelimit" },
     { type: "d1", name: "DB", id: "00000000-0000-4000-8000-0000000000d1" },
-    ...config.secrets.required.map((name) => ({ type: "secret_text", name })),
+    ...secrets.map((name) => ({ type: "secret_text", name })),
   ];
   const deployment = { id: "d1", created_on: "2026-12-06T00:00:00Z", versions: [{ version_id: "v1", percentage: 100 }] };
   const good = {
     url: "https://relay.example", worker: "w", hostnames: ["relay.example", "old.example"], commit, onMain: true,
     built: { commit, modules: { "index.js": "a".repeat(64) }, toolchain: { wrangler: "w", esbuild: "e", node: "n" } },
-    health: { before: commit, after: commit }, config, headersFile,
+    health: { before: commit, after: commit }, config, secrets, headersFile,
     assets: [{ path: "index.html", local: "1", served: "1", headers: { "x-frame-options": "DENY" } }],
     previous: { checked_at: "2026-12-05T00:00:00Z", verified_version: "v0" },
     api: {
@@ -927,6 +948,9 @@ async function selfTest() {
     ["a declared secret not running", api({ version: { ...good.api.version, bindings: bindings.filter((b) => b.name !== "NOTE_TOKEN_KEY") } }), FAIL],
     ["a running secret not declared", api({ version: { ...good.api.version, bindings: [...bindings, { type: "secret_text", name: "OTHER" }] } }), FAIL],
     ["a declared secret running as plain text", api({ version: { ...good.api.version, bindings: [...bindings.filter((b) => b.name !== "NOTE_TOKEN_KEY"), { type: "plain_text", name: "NOTE_TOKEN_KEY", text: "x" }] } }), FAIL],
+    ["the deployed wrangler.jsonc lists no secrets, main's lists the four, the four run", { ...api({ logpush: { account: [], zones: {} } }), config: without(config, "secrets") }, PASS],
+    ["the deployed wrangler.jsonc lists a secret main's does not, the four run", { ...api({ logpush: { account: [], zones: {} } }), config: { ...config, secrets: { required: ["OTHER"] } } }, PASS],
+    ["main's list of secrets not read", { ...good, secrets: undefined }, COULD_NOT],
     ["a changed rate limit (simple.limit)", api({ version: { ...good.api.version, bindings: [...bindings.slice(0, 3), { ...bindings[3], simple: { limit: 1000, period: 60 } }, ...bindings.slice(4)] } }), FAIL],
     ["RELAY_COMMIT not the commit", api({ version: { ...good.api.version, bindings: [...bindings.slice(0, 2), { ...bindings[2], text: "unknown" }, ...bindings.slice(3)] } }), FAIL],
     ["another compatibility date", api({ settings: { ...good.api.settings, compatibility_date: "2025-01-01" } }), FAIL],
@@ -1001,6 +1025,18 @@ async function selfTest() {
   const jsonc = config.url === "https://x//y" && config.durable_objects.bindings.length === 1;
   if (!jsonc) failed++;
   console.log(`${jsonc ? "ok  " : "FAIL"} wrangler.jsonc comments and trailing commas are read, "//" inside a string kept`);
+  const own = checkerSecrets();
+  const ownOk = own.length > 0 && own.every((n) => /^[A-Z][A-Z0-9_]*$/.test(n));
+  if (!ownOk) failed++;
+  console.log(`${ownOk ? "ok  " : "FAIL"} the checker's own wrangler.jsonc lists required secrets: ${own.join(", ")}`);
+  let badList = false;
+  try {
+    requiredSecrets({ secrets: { required: "NOTE_TOKEN_KEY" } });
+  } catch (e) {
+    badList = e instanceof CouldNotCheck;
+  }
+  if (!badList) failed++;
+  console.log(`${badList ? "ok  " : "FAIL"} a secrets.required that is not a list of names is "could not check"`);
 
   const nested = canon({ b: { y: [1, { d: 2, c: 3 }], x: 2 }, a: 1 }) === canon({ a: 1, b: { x: 2, y: [1, { c: 3, d: 2 }] } }) &&
     canon({ simple: { limit: 10, period: 60 } }) !== canon({ simple: { limit: 1000, period: 60 } });
@@ -1056,7 +1092,7 @@ async function selfTest() {
   const replayed = await readApi(replayClient(fixture), { account: fixture.account, worker: fixture.worker, hostnames: fixture.hostnames, previous: fixture.previous });
   const fromFixture = {
     url: "https://relay.example", worker: fixture.worker, hostnames: fixture.hostnames, commit: fixture.commit, onMain: true,
-    built: fixture.built, health: { before: fixture.commit, after: fixture.commit }, config: fixtureConfig, headersFile: fixture.headers_file,
+    built: fixture.built, health: { before: fixture.commit, after: fixture.commit }, config: fixtureConfig, secrets: [], headersFile: fixture.headers_file,
     assets: [], previous: fixture.previous, api: replayed,
     commits: commitsNamed(stubRepo(() => true, fixture.headers_file), replayed, fixture.previous, { ...parseBuiltPast(fixture.past_builds), [fixture.commit]: fixture.built }),
   };

@@ -89,7 +89,7 @@
   // `wrangler d1 migrations apply chessfax-feedback --remote` before a deploy that needs them.
   "d1_databases": [{ "binding": "FEEDBACK", "database_name": "chessfax-feedback", "migrations_dir": "migrations/feedback" }],
   // The note secrets of protocol v3.4 (README.md "The note secrets"), by name only; the owner sets
-  // their values with `wrangler secret put`. Declared here, the daily check expects them as running
+  // their values with `wrangler secret put`. The daily check expects main's list as running
   // secret_text bindings, and `wrangler deploy` fails if the Worker lacks one. Keep env.staging's
   // copy, and NOTE_SECRETS in scripts/deploy.mjs, the same.
   "secrets": { "required": ["NOTE_SIGNING_KEYS", "NOTE_ACCEPTED_KIDS", "NOTE_TOKEN_KEY", "NOTE_SEAL_SECRET"] },
