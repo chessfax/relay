@@ -88,6 +88,11 @@
   // account it is logged in to. Its tables are migrations/feedback, applied with
   // `wrangler d1 migrations apply chessfax-feedback --remote` before a deploy that needs them.
   "d1_databases": [{ "binding": "FEEDBACK", "database_name": "chessfax-feedback", "migrations_dir": "migrations/feedback" }],
+  // The note secrets of protocol v3.4 (README.md "The note secrets"), by name only; the owner sets
+  // their values with `wrangler secret put`. The daily check expects main's list as running
+  // secret_text bindings, and `wrangler deploy` fails if the Worker lacks one. Keep env.staging's
+  // copy, and NOTE_SECRETS in scripts/deploy.mjs, the same.
+  "secrets": { "required": ["NOTE_SIGNING_KEYS", "NOTE_ACCEPTED_KIDS", "NOTE_TOKEN_KEY", "NOTE_SEAL_SECRET"] },
   "env": {
     // `wrangler deploy --env staging`: a second Worker, chessfax-staging, at
     // https://staging.chessfax.com, a custom domain bound in the dashboard (no routes here, like
@@ -139,7 +144,8 @@
         { "name": "FEEDBACK_LIMITER", "namespace_id": "2011", "simple": { "limit": 2, "period": 60 } },
         { "name": "FEEDBACK_WIDE_LIMITER", "namespace_id": "2012", "simple": { "limit": 20, "period": 60 } }
       ],
-      "d1_databases": [{ "binding": "FEEDBACK", "database_name": "chessfax-feedback-staging", "migrations_dir": "migrations/feedback" }]
+      "d1_databases": [{ "binding": "FEEDBACK", "database_name": "chessfax-feedback-staging", "migrations_dir": "migrations/feedback" }],
+      "secrets": { "required": ["NOTE_SIGNING_KEYS", "NOTE_ACCEPTED_KIDS", "NOTE_TOKEN_KEY", "NOTE_SEAL_SECRET"] }
     }
   }
 }

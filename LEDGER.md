@@ -183,6 +183,14 @@ as verified when its code equals a clean build of the main commit its `RELAY_COM
 A record carries a verified version only when step 12 passed or was not checked, so a run never
 skips a deployment that an earlier run could not check.
 
+2026-12-10: runs from 15:55Z fail step 6 on one item: production's four note secrets run as
+`secret_text` bindings that wrangler.jsonc did not declare. wrangler.jsonc now lists their names as
+`secrets.required` (top level and `env.staging`), and step 6 expects them. Step 6 takes the secret
+names from the checker's own wrangler.jsonc on main, and every other binding from the deployed
+commit's: secrets are installed out of band, so which ones must exist is main's policy. The check
+passes once this is on main, with no deploy. A deploy of a commit with the list also sends the four
+as `inherit` bindings, so wrangler refuses it if the Worker lacks one.
+
 ## Protocol v3, 2026-12-07 and 2026-12-08 (merged, not deployed to production)
 
 The stack (#13 to #16, then #21 with `POST /v3/match/switch`) is merged to main as 88c0f87, with

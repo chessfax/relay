@@ -23,6 +23,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { minimalEnv, toolchainOf } from "./bundle.mjs";
+import { parseJsonc } from "./running-check.mjs";
 
 const ENVS = { staging: "staging", production: "", "workers-builds": "" };
 
@@ -100,6 +101,12 @@ function selfTest() {
     const pass = JSON.stringify(got) === JSON.stringify(want);
     if (!pass) failed++;
     console.log(`${pass ? "ok  " : "FAIL"} ${name}: ${got === null ? "refused, unreadable" : got.length ? `refused, missing ${got.join(", ")}` : "allowed"}`);
+  }
+  const config = parseJsonc(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
+  for (const [where, required] of [["its top level", config.secrets?.required], ["env.staging", config.env?.staging?.secrets?.required]]) {
+    const same = JSON.stringify(required) === JSON.stringify(NOTE_SECRETS);
+    if (!same) failed++;
+    console.log(`${same ? "ok  " : "FAIL"} wrangler.jsonc's secrets.required in ${where} is NOTE_SECRETS`);
   }
   if (failed) process.exitCode = 1;
 }
