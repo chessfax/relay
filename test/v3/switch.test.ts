@@ -164,7 +164,7 @@ describe("POST /v3/match/switch", () => {
     const spy = vi.spyOn(env.ANALYTICS!, "writeDataPoint");
     await switch3(a, tc(7));
     const points = spy.mock.calls.map(([p]) => p!);
-    const events = points.filter((p) => p.blobs!.length === 1).map((p) => p.blobs![0]);
+    const events = points.filter((p) => p.indexes![0] === p.blobs![0]).map((p) => p.blobs![0]);
     expect(events).toEqual(expect.arrayContaining(["match_paired", "match_switched"]));
     expect(points.filter((p) => p.blobs!.length === 5 && p.indexes![0] === p.blobs![1]).map((p) => [p.blobs![0], p.blobs![1]])).toEqual([["v3", "match_switch"]]);
     spy.mockRestore();

@@ -268,6 +268,34 @@ ORDER BY count DESC
 `index1 = 'refusal'` keeps only the refusals inside a sync answer or a live socket; `index1 !=
 'refusal'` keeps only refused requests.
 
+### Matchmaking (PV85)
+
+`match_waiting`, `match_paired` and `match_switched` carry the Time Control word in `blob2`
+(`corr-1d`, `corr-3d`, `corr-7d`, or `other`). A `ticket_ended` point is written once per Ticket
+when it stops waiting:
+
+| Column | `ticket_ended` |
+| --- | --- |
+| `index1`, `blob1` | `ticket_ended` |
+| `blob2` | the Time Control word the Ticket was opened with |
+| `blob3` | the outcome: `paired`, `switched`, `cancelled`, `expired` or `retired` |
+| `blob4` | the wait: `<1m`, `<10m`, `<1h`, `<6h`, `<24h` or `24h+` |
+| `double1` | 1 |
+
+A pairing writes one per Ticket, so a Ticket that paired on arrival counts as `paired`, `<1m`. Match
+points from before PV85 have `blob2` empty. Outcomes by Time Control, and how long the paired
+Tickets waited, over the last week:
+
+```sql
+SELECT blob2 AS tc, blob3 AS outcome, blob4 AS wait, SUM(_sample_interval * double1) AS count
+FROM chessfax
+WHERE timestamp > NOW() - INTERVAL '7' DAY AND index1 = 'ticket_ended'
+GROUP BY tc, outcome, wait
+ORDER BY tc, outcome, wait
+```
+
+An expired Ticket is counted when the next request or alarm finds it, not at the moment it expired.
+
 ### Installs per version
 
 `scripts/installs.mjs` prints requests per client version per day from the dataset, one line per

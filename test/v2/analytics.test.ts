@@ -3,7 +3,7 @@
 // words (PV64).
 import { SELF, createScheduledController, env, runInDurableObject } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clientWord, errorWord } from "../../src/analytics";
+import { clientWord, errorWord, timeControlWord, waitBucket } from "../../src/analytics";
 import worker from "../../src/index";
 import { PublicLog, utcDay } from "../../src/log";
 import { Matchmaker } from "../../src/matchmaker";
@@ -11,7 +11,7 @@ import { clientKey } from "../../src/limits";
 import { newToken, sha256Hex } from "../../src/secrets";
 import { ORIGIN, call, freshIp } from "../helpers";
 import { post3 } from "../v3/helpers";
-import { DAY, append2, create2, events2, matchmaker, play2, redeem2, resetMatchmaker, start2, tc, utc } from "./helpers";
+import { DAY, HOUR, MINUTE, append2, create2, events2, matchmaker, play2, redeem2, resetMatchmaker, start2, tc, utc } from "./helpers";
 
 const record = () => vi.spyOn(env.ANALYTICS!, "writeDataPoint");
 type Spy = ReturnType<typeof record>;
@@ -20,7 +20,10 @@ const index = (p: AnalyticsEngineDataPoint) => p.indexes![0] as string;
 /** A request point is indexed by its route (blob2); a refusal point by "refusal"; an event by itself. */
 const requestPoints = (spy: Spy) => points(spy).filter((p) => p.blobs!.length === 5 && index(p) === p.blobs![1]);
 const refusalPoints = (spy: Spy) => points(spy).filter((p) => index(p) === "refusal");
-const eventPoints = (spy: Spy) => points(spy).filter((p) => p.blobs!.length === 1 && index(p) === p.blobs![0] && index(p) !== "seat_major");
+/** An event point, or a match point (an event with its Time Control word). */
+const eventPoints = (spy: Spy) => points(spy).filter((p) => p.blobs!.length <= 2 && index(p) === p.blobs![0] && !["seat_major", "matchmaker_daily"].includes(index(p)));
+const matchPoints = (spy: Spy) => points(spy).filter((p) => index(p).startsWith("match_") && index(p) !== "match_switch" && index(p) === p.blobs![0]);
+const ticketEnds = (spy: Spy) => points(spy).filter((p) => index(p) === "ticket_ended");
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -247,6 +250,72 @@ describe("a failed write", () => {
     expect((await call("GET", "/health")).status).toBe(200);
     const created = await create2();
     expect(created.gameId).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
+describe("matchmaking points (PV85)", () => {
+  const open = (secret: string, days: number) => call("POST", "/v2/match", { ip: freshIp(), body: { v: "2.0", timeControl: tc(days), seatSecret: secret } });
+  const set = async (secret: string, column: "created_at" | "expires_at" | "major", value: number) => {
+    const hash = await sha256Hex(secret);
+    await runInDurableObject(matchmaker(), (_i, state) => state.storage.sql.exec(`UPDATE tickets SET ${column} = ? WHERE seat_hash = ?`, value, hash));
+  };
+  const ended = (tc: string, outcome: string, wait: string) => ({ blobs: ["ticket_ended", tc, outcome, wait], doubles: [1], indexes: ["ticket_ended"] });
+
+  it("count a waiting and a paired Ticket by Time Control, and end both with how long each waited", async () => {
+    await resetMatchmaker();
+    const spy = record();
+    const a = newToken();
+    await open(a, 3);
+    await set(a, "created_at", Date.now() - 2 * HOUR);
+    await open(newToken(), 3);
+    expect(matchPoints(spy)).toEqual([
+      { blobs: ["match_waiting", "corr-3d"], doubles: [1], indexes: ["match_waiting"] },
+      { blobs: ["match_paired", "corr-3d"], doubles: [1], indexes: ["match_paired"] },
+    ]);
+    expect(ticketEnds(spy)).toEqual([ended("corr-3d", "paired", "<6h"), ended("corr-3d", "paired", "<1m")]);
+  });
+
+  it("end a cancelled Ticket, an expired one and one on a retired major, once each", async () => {
+    await resetMatchmaker();
+    const [cancelled, expired, retired] = [newToken(), newToken(), newToken()];
+    await open(cancelled, 1);
+    await open(expired, 7);
+    await open(retired, 3);
+    await set(cancelled, "created_at", Date.now() - 30 * MINUTE);
+    await set(expired, "created_at", Date.now() - 7 * DAY - 1);
+    await set(expired, "expires_at", Date.now() - 1);
+    await set(retired, "created_at", Date.now() - 12 * HOUR);
+    await set(retired, "major", 9);
+    const spy = record();
+    await call("DELETE", "/v2/match", { secret: cancelled });
+    await call("GET", "/v2/match", { secret: expired });
+    await call("GET", "/v2/match", { secret: retired });
+    const ends = ticketEnds(spy);
+    expect(ends).toHaveLength(3);
+    expect(ends).toEqual(expect.arrayContaining([ended("corr-7d", "expired", "24h+"), ended("corr-3d", "retired", "<24h"), ended("corr-1d", "cancelled", "<1h")]));
+    expect(matchPoints(spy)).toEqual([]);
+  });
+
+  it("end a switched Ticket at the Time Control it asked for, and count the pairing at the one it joined", async () => {
+    await resetMatchmaker();
+    const older = newToken();
+    await open(older, 7);
+    await set(older, "created_at", Date.now() - 3 * MINUTE);
+    const a = newToken();
+    await open(a, 1);
+    const spy = record();
+    await call("POST", "/v2/match/switch", { secret: a, body: { v: "2.1", timeControl: tc(7) } });
+    expect(matchPoints(spy).map((p) => p.blobs)).toEqual([
+      ["match_paired", "corr-7d"],
+      ["match_switched", "corr-7d"],
+    ]);
+    expect(ticketEnds(spy)).toEqual([ended("corr-7d", "paired", "<10m"), ended("corr-1d", "switched", "<1m")]);
+  });
+
+  it("are words from closed sets: six wait buckets and the protocol's Time Controls", () => {
+    const waits = [0, MINUTE - 1, MINUTE, 10 * MINUTE - 1, 10 * MINUTE, HOUR, 6 * HOUR, DAY - 1, DAY, 7 * DAY];
+    expect(waits.map(waitBucket)).toEqual(["<1m", "<1m", "<10m", "<10m", "<1h", "<6h", "<24h", "<24h", "24h+", "24h+"]);
+    expect([1, 3, 7, 2].map((days) => timeControlWord({ kind: "correspondence", days }))).toEqual(["corr-1d", "corr-3d", "corr-7d", "other"]);
   });
 });
 
