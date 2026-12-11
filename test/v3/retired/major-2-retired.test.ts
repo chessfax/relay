@@ -10,7 +10,7 @@ import { append3, create3, post3, read3, redeem3 } from "../helpers";
 
 describe("with major 2 retired", () => {
   it("lists majors 1 and 3", async () => {
-    expect((await call("GET", "/health")).json).toMatchObject({ protocol: "3.5", majors: [1, 3] });
+    expect((await call("GET", "/health")).json).toMatchObject({ protocol: "3.6", majors: [1, 3] });
   });
 
   it("refuses every /v2/ request on any Game (v2_after_retirement)", async () => {

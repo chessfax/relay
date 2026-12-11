@@ -89,15 +89,7 @@ describe("referee-v3.1.json through the append path", () => {
     it(`${c.name}: ${c.expect.status} ${String(c.expect.error?.code ?? "")}`, async () => {
       const game = await startGame(c.pin);
       await play(game, c.entries);
-      if (c.closedByTime && c.append.kind === "timeResult") {
-        // A judged Game takes the time rule's Result at the close, and a timeResult then gets
-        // game_closed (PV86). The referee still judges one that reaches it: a Game whose rules module
-        // failed at the close (PV67 rule 5), as here, where the close finds no module for its kind.
-        await sql(game.gameId, (s) => s.exec("UPDATE rules SET kind = 'none'"));
-        await age(game.gameId, 3 * DAY + MINUTE);
-        await latestSeq(game);
-        await sql(game.gameId, (s) => s.exec("UPDATE rules SET kind = 'chess'"));
-      } else if (c.closedByTime) await age(game.gameId, 3 * DAY + MINUTE);
+      if (c.closedByTime) await age(game.gameId, 3 * DAY + MINUTE);
       const res = await send(game, c.append);
       expect(res.status, JSON.stringify(res.json)).toBe(c.expect.status);
       if (c.expect.error) {

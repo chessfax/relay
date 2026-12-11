@@ -114,6 +114,11 @@ interface Meta {
   published?: boolean;
   /** When the alarm next sends the unpublished Game to the Public Log. */
   publishAt?: number | null;
+  /**
+   * The time rule's Result, taken when a Game the referee judges closes by time (PV86): its Public Log
+   * entry carries it and is sent at once. `ended.result` still waits for a phone's `timeResult` (PV36).
+   */
+  timeRule?: Result | null;
   // The fields below exist on Games paired from at least one Ticket opened with a note (protocol 3.4).
   /** Each Seat's NoteSeat (its token and the numbers its note showed), sealed; null for a Seat without a note. */
   notes?: Record<Side, string | null>;
@@ -366,7 +371,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
   }
 
   /**
-   * The time rule's Result for a Game closed by time (PV68, PV86), from the rules state
+   * The time rule's Result for a Game closed by time with no `timeResult` (PV68, PV86), from the rules state
    * at the Game's latest entry, rebuilt as the referee would when the row is missing or stale. Null for
    * a Game marked not judged, one too long to rebuild, or a module that fails: the side that ran out
    * loses, as before.
@@ -994,21 +999,17 @@ export class CorrespondenceGame extends DurableObject<Env> {
 
   /**
    * Marks a v2 Game ended; the caller writes [meta] and arms the alarm, which sends the Game to the
-   * Public Log. Only a Game with a Move goes there. A Game closed by time that the referee judges
-   * takes the time rule's Result at once and is sent at once (PV86), so a later `timeResult` gets
-   * `game_closed`; one it does not judge waits for a `timeResult`, or TIME_RESULT_WAIT_MS without one
-   * (PV37).
+   * Public Log. Only a Game with a Move goes there. A Game closed by time that the referee judges is
+   * sent at once with the time rule's Result (PV86); one it does not judge waits for a `timeResult`,
+   * or TIME_RESULT_WAIT_MS without one (PV37).
    */
   private end(meta: Meta, ended: Ended, now: number): void {
-    if (ended.reason === "time" && !ended.result) {
-      const result = this.projectedTimeResult(meta);
-      if (result) ended = { ...ended, result };
-    }
     meta.ended = ended;
     meta.endedAt = now;
     meta.timeCheckAt = null;
     meta.published = meta.latestPly === 0;
-    meta.publishAt = meta.published ? null : awaitingTimeResult(ended, now, now) ? now + TIME_RESULT_WAIT_MS : now;
+    meta.timeRule = ended.reason === "time" && !meta.published ? this.projectedTimeResult(meta) : null;
+    meta.publishAt = meta.published ? null : ended.reason === "time" && !meta.timeRule ? now + TIME_RESULT_WAIT_MS : now;
     recordEvent(this.env, `game_ended:${ended.reason}`);
     if (meta.notes) {
       meta.rating = this.rated(meta, ended);
@@ -1101,7 +1102,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
   private async publish(): Promise<void> {
     const meta = this.readMeta();
     if (meta?.published !== false || !meta.ended || meta.endedAt == null) return;
-    if (awaitingTimeResult(meta.ended, meta.endedAt, Date.now())) return;
+    if (!meta.timeRule && awaitingTimeResult(meta.ended, meta.endedAt, Date.now())) return;
     let acknowledged = false;
     try {
       const moves = this.sql
@@ -1116,7 +1117,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
           meta.endedAt,
         ),
         ending: meta.ended.reason,
-        result: resultOf(meta.ended, () => this.projectedTimeResult(meta)),
+        result: resultOf(meta.ended, () => meta.timeRule ?? this.projectedTimeResult(meta)),
       };
       // Every Game is in the Commons today (src/community.ts); a Game in a tenant would keep its
       // community in its meta and publish to that community's log.

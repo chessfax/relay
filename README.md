@@ -13,9 +13,9 @@ It serves three majors. v1 is the protocol of Chess 0.6.x and stays exactly as i
 Time Control, losing on time without a claim (the Relay decides when a Deadline has passed, with
 Outage Grace from a Heartbeat, and a phone then supplies the Result with `timeResult`), `result` and
 `ended`, Find an opponent, Contacts, and the Public Log of finished v2 Games. A Game closed by time
-that the referee judges takes the time rule's Result at the close and enters the Public Log at once
-(PV86); one it does not judge enters it once a `timeResult` is stored, or 3 days after the close with
-the projected Result (PV37). Each Game is pinned to the major it was created with. v3 changes the requests, not the Game:
+that the referee judges enters the Public Log at the close with the time rule's Result (PV86); one it
+does not judge enters it once a `timeResult` is stored, or 3 days after the close with the projected
+Result (PV37). Each Game is pinned to the major it was created with. v3 changes the requests, not the Game:
 fixed paths with every id in the body, a one-use ticket for the live socket, and the Public Log read
 by `POST`, so the path of a v3 request names no Game. A v3 request acts on a Game of any pin, and a
 Game keeps its pin (protocol.md "Versions in v3").

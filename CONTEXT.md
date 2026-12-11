@@ -180,8 +180,7 @@ _Avoid_: clock, flag
 How a v2 Correspondence Game ends when the side to move's Deadline passes: the Relay refuses any
 further Move (`time_up`) and closes the Game. No one claims it. The other side wins on time, unless
 it has only its king left: then the Game is drawn, as with a Timeout Claim. The Relay decides only
-that time ran out; the rules module works out the Result at the close (PV86), and for a Game the
-Relay does not judge a phone works it out and reports it (`timeResult`).
+that time ran out; a phone works out the Result and reports it (`timeResult`).
 _Avoid_: flag, flagged, timeout (alone)
 
 **Heartbeat**:
