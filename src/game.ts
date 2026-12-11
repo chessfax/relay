@@ -366,7 +366,7 @@ export class CorrespondenceGame extends DurableObject<Env> {
   }
 
   /**
-   * The time rule's Result for a Game closed by time with no `timeResult` (PV68), from the rules state
+   * The time rule's Result for a Game closed by time (PV68, PV86), from the rules state
    * at the Game's latest entry, rebuilt as the referee would when the row is missing or stale. Null for
    * a Game marked not judged, one too long to rebuild, or a module that fails: the side that ran out
    * loses, as before.
@@ -994,15 +994,21 @@ export class CorrespondenceGame extends DurableObject<Env> {
 
   /**
    * Marks a v2 Game ended; the caller writes [meta] and arms the alarm, which sends the Game to the
-   * Public Log. Only a Game with a Move goes there. A Game closed by time waits for a `timeResult`,
-   * or TIME_RESULT_WAIT_MS without one (PV37).
+   * Public Log. Only a Game with a Move goes there. A Game closed by time that the referee judges
+   * takes the time rule's Result at once and is sent at once (PV86), so a later `timeResult` gets
+   * `game_closed`; one it does not judge waits for a `timeResult`, or TIME_RESULT_WAIT_MS without one
+   * (PV37).
    */
   private end(meta: Meta, ended: Ended, now: number): void {
+    if (ended.reason === "time" && !ended.result) {
+      const result = this.projectedTimeResult(meta);
+      if (result) ended = { ...ended, result };
+    }
     meta.ended = ended;
     meta.endedAt = now;
     meta.timeCheckAt = null;
     meta.published = meta.latestPly === 0;
-    meta.publishAt = meta.published ? null : ended.reason === "time" ? now + TIME_RESULT_WAIT_MS : now;
+    meta.publishAt = meta.published ? null : awaitingTimeResult(ended, now, now) ? now + TIME_RESULT_WAIT_MS : now;
     recordEvent(this.env, `game_ended:${ended.reason}`);
     if (meta.notes) {
       meta.rating = this.rated(meta, ended);

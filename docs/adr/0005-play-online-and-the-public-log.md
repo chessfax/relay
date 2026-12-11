@@ -30,8 +30,8 @@ players met. The log is published one UTC day at a time:
 
 An entry holds a hash of the Game's id, its Time Control, its Moves in UCI, a day number for each
 Move counted from the first Move's day, the end's day number, how it ended, and the Result that
-ending implies (for a loss on time, the Result a phone reported, or the plain projection if none did
-within 3 days: ADR 0006, PV36, PV37). An entry never holds a time of day, a Seat, which phone played which side, how the
+ending implies (for a loss on time, the time rule's Result when the Relay judges the Game (PV86), else the
+Result a phone reported, or the plain projection if none did within 3 days: ADR 0006, PV36, PV37). An entry never holds a time of day, a Seat, which phone played which side, how the
 players met, a rematch link, a Contact, or draw offers. Nothing finer than a whole UTC day leaves the
 Relay publicly. The Relay's own copy of a Game, with its Seats and times, is still deleted 30 days
 after the last thing either phone sent it, or 30 days after the Relay closed it on time if that is

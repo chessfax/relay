@@ -82,7 +82,7 @@ describe("time_up", () => {
     expect(await settle(deadline - 1)).toBe(deadline);
     expect((await meta(game.gameId)).closed).toBe(false);
     expect(await settle(deadline)).toBeNull();
-    expect((await meta(game.gameId)).ended).toEqual({ reason: "time", side: "black" });
+    expect((await meta(game.gameId)).ended).toEqual({ reason: "time", side: "black", result: "1-0" });
     expect((await meta(game.gameId)).timeUpDeadline).toBe(deadline);
   });
 
@@ -93,7 +93,7 @@ describe("time_up", () => {
     const retry = await append2(game.gameId, game.black, { seq: 2, ply: 2, kind: "move", uci: "e7e5" });
     expect(retry.status).toBe(200);
     expect(retry.json.entry.uci).toBe("e7e5");
-    expect((await events2(game.gameId, game.black)).json.ended).toEqual({ reason: "time", side: "white" });
+    expect((await events2(game.gameId, game.black)).json.ended).toEqual({ reason: "time", side: "white", result: "0-1" });
   });
 
   it("spares the rematch kinds and contactOffer", async () => {
@@ -102,7 +102,7 @@ describe("time_up", () => {
     await age(game.gameId, 2 * DAY);
     const contact = await append2(game.gameId, game.white, { seq: 2, ply: 1, kind: "contactOffer", contact: "c".repeat(43) });
     expect(contact.status).toBe(201);
-    expect((await events2(game.gameId, game.white)).json.ended).toEqual({ reason: "time", side: "black" });
+    expect((await events2(game.gameId, game.white)).json.ended).toEqual({ reason: "time", side: "black", result: "1-0" });
     const offer = await append2(game.gameId, game.white, { seq: 3, ply: 1, kind: "rematchOffer", rematch: { gameId: "f".repeat(64), joinToken: "t".repeat(43) } });
     expect(offer.status).toBe(201);
   });
@@ -224,17 +224,16 @@ describe("the alarm", () => {
     expect(await alarmOf()).toBe(Math.min((await meta(game.gameId)).lastMoveAt + 3 * DAY, nextUtcMidnight(Date.now())));
   });
 
-  it("closes an abandoned Game by time with no request, and the Game enters the Public Log 3 days later (PV37)", async () => {
+  it("closes an abandoned Game by time with no request, and the judged Game enters the Public Log at once (PV86)", async () => {
     const game = await start2(1);
     await play2(game, ["e2e4", "e7e5", "g1f3"]);
     await age(game.gameId, DAY + MINUTE);
     expect(await runDurableObjectAlarm(stub(game.gameId))).toBe(true);
     const closed = await meta(game.gameId);
-    expect(closed).toMatchObject({ closed: true, ended: { reason: "time", side: "black" }, published: false, publishAt: closed.endedAt + 3 * DAY });
+    // The same alarm that closes it sends it, with the time rule's Result: no wait for a timeResult.
+    expect(closed).toMatchObject({ closed: true, ended: { reason: "time", side: "black", result: "1-0" }, published: true, publishAt: null });
     // Retention runs from the close by time (PV27).
     expect(closed.deleteAt).toBeGreaterThanOrEqual(closed.endedAt + 30 * DAY);
-    await age(game.gameId, 3 * DAY);
-    await publishNow(game.gameId);
     const h = await sha256Hex(game.gameId);
     const json = await runInDurableObject(publicLog(), (_i, state) =>
       state.storage.sql.exec<{ json: string }>("SELECT json FROM entries WHERE game = ?", h).one().json,
