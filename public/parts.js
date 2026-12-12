@@ -317,15 +317,29 @@ export function scrubber(el, onStep, active) {
  * slider (role="slider" in index.html), so a screen reader hears each step.
  */
 export function viewer({ board, status, moves, captured }) {
-  let cur = null, curCode = null, ply = 0, idle = "Pick a Game to replay it.", jump = false;
+  let cur = null, curCode = null, ply = 0, idle = "Pick a Game to replay it.", jump = false, sprite = "pieces.svg";
+  // Safari revalidates an external sprite for every new <use> (pieces.svg is served max-age=0,
+  // must-revalidate) and paints the pieces empty until the answer comes: every piece blinks out
+  // while stepping fast. The sprite in the page itself is never fetched again.
+  fetch(sprite)
+    .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
+    .then((text) => {
+      const holder = document.createElement("div");
+      holder.hidden = true;
+      holder.innerHTML = text;
+      document.body.append(holder);
+      sprite = "";
+      draw();
+    })
+    .catch(() => {});
   const days = () => cur && cur.kind === "correspondence";
   const span = (s) => `<span>${s}</span>`;
   const draw = () => {
     const plies = cur ? cur.game.plies : [{ pos: startPosition() }];
     const p = plies[ply];
     const check = inCheck(p.pos) ? p.pos.board.indexOf(p.pos.white ? "K" : "k") : -1;
-    board.innerHTML = boardSvg({ board: p.pos.board, lastMove: ply ? p : null, check, label: ply ? `Position after ${plural(ply, "Move")}` : "The start Position" });
-    captured.innerHTML = capturedSvg(capturedPieces(plies, ply));
+    board.innerHTML = boardSvg({ board: p.pos.board, lastMove: ply ? p : null, check, label: ply ? `Position after ${plural(ply, "Move")}` : "The start Position", sprite });
+    captured.innerHTML = capturedSvg(capturedPieces(plies, ply), sprite);
     board.setAttribute("aria-valuemax", String(plies.length - 1));
     board.setAttribute("aria-valuenow", String(ply));
     board.setAttribute("aria-valuetext", !cur ? idle : ply === 0 ? "Start" : `Move ${Math.ceil(ply / 2)}, ${ply % 2 ? "White" : "Black"}: ${p.san}`);

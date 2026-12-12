@@ -1184,6 +1184,22 @@ async function test() {
     }
   });
 
+  await check("(browser) the replay draws its pieces from the sprite in the page, not asked for again per step (Safari blanked them while revalidating)", async () => {
+    const server = await serve("famous", 0, true);
+    const d = await drive(`http://127.0.0.1:${server.address().port}/#2026-12-06`);
+    try {
+      await d.until(`document.querySelector("#board use")?.getAttribute("href").startsWith("#")`);
+      assert.ok(await d.evaluate(`[...document.querySelectorAll("#board use, #captured use")].every((u) => /^#geometric-/.test(u.getAttribute("href")) && document.getElementById(u.getAttribute("href").slice(1)))`), "every piece names a symbol in the page");
+      const asked = () => server.seen.filter((u) => u === "/pieces.svg").length;
+      const before = asked();
+      for (let i = 0; i < 20; i++) await d.wheel("#board", -100);
+      assert.equal(asked(), before, "stepping asks for pieces.svg no more");
+    } finally {
+      await d.close();
+      server.close();
+    }
+  });
+
   await check("(browser) a long name is read in full in the Game list, on a desktop and a phone", async () => {
     const server = await serve("famous-all", 0, true);
     const d = await drive(`http://127.0.0.1:${server.address().port}/#2026-12-08`);
