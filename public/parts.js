@@ -3,7 +3,7 @@
 // the log itself; page.js passes each its data, so a layout can use any subset of them.
 
 import { inCheck, startPosition } from "./chess.js";
-import { boardSvg, capturedSvg } from "./board.js";
+import { boardSvg, capturedSvg, CELL } from "./board.js";
 import { capturedPieces } from "./log.js";
 
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -301,6 +301,29 @@ export function scrubber(el, onStep, active) {
 
 /* ---------- The replay, on the Tool's board. ---------- */
 /**
+ * The pieces that travel when the replay steps from ply [from] to ply [to] of [plies], each
+ * {piece, from, to} in squares: the piece moved, and the rook too when the king castles. Backwards
+ * each travels the other way. A promoted piece travels from the pawn's square; a captured piece,
+ * en passant too, just goes or comes back. Nothing travels on a jump of more than one ply.
+ */
+export function glides(plies, from, to) {
+  if (Math.abs(to - from) !== 1) return [];
+  const move = plies[Math.max(from, to)], before = plies[Math.min(from, to)].pos.board;
+  const forward = to > from;
+  const out = [{ piece: forward ? move.pos.board[move.to] : before[move.from], from: move.from, to: move.to }];
+  if (before[move.from].toUpperCase() === "K" && Math.abs(move.to - move.from) === 2) {
+    const rook = move.to > move.from ? move.from + 3 : move.from - 4;
+    out.push({ piece: before[rook], from: rook, to: (move.from + move.to) / 2 });
+  }
+  return forward ? out : out.map((g) => ({ ...g, from: g.to, to: g.from }));
+}
+
+// Just long enough to see the piece travel, short enough to read as part of the step: about the
+// 0.1 s perceptual cycle (Card, Moran and Newell 1983; Nielsen 1993).
+const GLIDE_MS = 120;
+const still = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : { matches: true };
+
+/**
  * Day labels show only for correspondence Games: the log has no timing for any other kind. The
  * caption at the start and at the end carries the time control and the Game's Log code, labelled.
  * The Move shown is one number, [ply]: the keys and the scrubber over the board, and a click on a
@@ -363,10 +386,30 @@ export function viewer({ board, status, moves, captured }) {
     if (top < moves.scrollTop) moves.scrollTo({ top });
     else if (bottom > moves.scrollTop + moves.clientHeight) moves.scrollTo({ top: bottom - moves.clientHeight });
   };
+  let stepAt = -Infinity;
+  /**
+   * The pieces of a one-ply step glide from their old squares to the drawn Position. A step that
+   * comes within a glide of the last lands at once, and the redrawn board drops any glide under
+   * way, so a fast scroll or a held key never waits for one.
+   */
+  const glide = (was) => {
+    const now = performance.now(), quick = now - stepAt < GLIDE_MS;
+    stepAt = now;
+    if (quick || still.matches) return;
+    for (const g of glides(cur.game.plies, was, ply)) {
+      const use = board.querySelector(`use[data-sq="${g.to}"]`);
+      if (!use?.animate) continue;
+      use.parentNode.append(use);
+      const dx = ((g.from % 8) - (g.to % 8)) * CELL, dy = (Math.floor(g.to / 8) - Math.floor(g.from / 8)) * CELL;
+      use.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: GLIDE_MS, easing: "ease-out" });
+    }
+  };
   const go = (k) => {
     if (!cur) return;
+    const was = ply;
     ply = Math.max(0, Math.min(cur.game.plies.length - 1, k));
     draw();
+    glide(was);
     reveal(false);
   };
   scrubber(board, (dir) => go(ply + dir), () => Boolean(cur));

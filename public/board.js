@@ -38,10 +38,10 @@ const n = (v) => Number(v.toFixed(3));
 /** The sprite id of [piece] ("K", "p", ...) in pieces.svg. */
 export const pieceId = (piece) => `${PIECE_SET}-${piece === piece.toUpperCase() ? "w" : "b"}${piece.toUpperCase()}`;
 
-/** Draws one piece as the Tool's drawPiece does: the square less PIECE_INSET on every side. */
-export function pieceUse(piece, x, y, size = CELL, sprite = "pieces.svg") {
+/** Draws one piece as the Tool's drawPiece does: the square less PIECE_INSET on every side; [sq] names its square. */
+export function pieceUse(piece, x, y, size = CELL, sprite = "pieces.svg", sq = -1) {
   const inset = size * MARKS.PIECE_INSET;
-  return `<use href="${sprite}#${pieceId(piece)}" x="${n(x + inset)}" y="${n(y + inset)}" width="${n(size - 2 * inset)}" height="${n(size - 2 * inset)}"/>`;
+  return `<use href="${sprite}#${pieceId(piece)}"${sq >= 0 ? ` data-sq="${sq}"` : ""} x="${n(x + inset)}" y="${n(y + inset)}" width="${n(size - 2 * inset)}" height="${n(size - 2 * inset)}"/>`;
 }
 
 /** Four L-shaped corner marks inside a last-move square, as PositionView.drawCorners. */
@@ -78,7 +78,7 @@ export function boardSvg({ board, lastMove = null, selected = -1, check = -1, sp
         if (col === 0) coords.push(`<text x="${n(x + inset)}" y="${n(y + size * 0.92)}" fill="${fill}">${squareName(sq)[1]}</text>`);
         if (row === 7) coords.push(`<text x="${n(x + CELL - inset)}" y="${n(y + CELL - size * 0.2)}" fill="${fill}" text-anchor="end">${squareName(sq)[0]}</text>`);
       }
-      if (board[sq]) pieces.push(pieceUse(board[sq], x, y, CELL, sprite));
+      if (board[sq]) pieces.push(pieceUse(board[sq], x, y, CELL, sprite, sq));
     }
   }
   const topLeft = (sq) => [(sq % 8) * CELL, (7 - Math.floor(sq / 8)) * CELL];

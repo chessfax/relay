@@ -49,7 +49,7 @@ const FOLLOWS = [
   { id: "theory", moves: ["e2e4","e7e5","g1f3","d7d6","d2d4","b8d7","f1c4","c7c6","e1g1","g8f6"], ending: "resignation", result: "1-0" },
 ];
 const { boardSvg, capturedSvg, capturedLabel } = await import(join(PUBLIC, "board.js"));
-const { num } = await import(join(PUBLIC, "parts.js"));
+const { num, glides } = await import(join(PUBLIC, "parts.js"));
 const { latestHeading, figureList, searchKind, readHash, logFailure, dayFailure, parseSan, findByMoves, findByName, searchesNames, findByCodeStart, moveStart, findByMoveStart, SAMPLES, FILE_SAMPLES, showsSampleSwitch, sampleHref, sampleOf, searchOf, searchHash } = await import(join(PUBLIC, "page.js"));
 const { hugeSample } = await import(join(PUBLIC, "sample.js"));
 const { WORDLIST_FILE, WORDLIST_SHA256, parseWordList, logCode, codeNumber, digits, readCode, readCodeStart, suggest, SPACE } = await import(join(PUBLIC, "logcode.js"));
@@ -753,6 +753,29 @@ async function test() {
     assert.equal((svg.match(/<use /g) ?? []).length, 32);
   });
 
+  await check("a step glides the piece moved: the rook too when castling, the pawn's square for a promotion, backwards in reverse", () => {
+    const sq = (name) => "abcdefgh".indexOf(name[0]) + 8 * (Number(name[1]) - 1);
+    const g = (piece, from, to) => ({ piece, from: sq(from), to: sq(to) });
+    const plies = (uci) => replay(uci).plies;
+    const opening = plies(["e2e4"]);
+    assert.deepEqual(glides(opening, 0, 1), [g("P", "e2", "e4")], "a Move");
+    assert.deepEqual(glides(opening, 1, 0), [g("P", "e4", "e2")], "backwards, the same piece the other way");
+    const castle = plies(["e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "g8f6", "e1g1"]);
+    assert.deepEqual(glides(castle, 6, 7), [g("K", "e1", "g1"), g("R", "h1", "f1")], "castling moves the rook too");
+    assert.deepEqual(glides(castle, 7, 6), [g("K", "g1", "e1"), g("R", "f1", "h1")]);
+    const long = plies(["d2d4", "d7d5", "b1c3", "b8c6", "c1f4", "c8f5", "d1d2", "d8d7", "e1c1", "e8c8"]);
+    assert.deepEqual(glides(long, 8, 9), [g("K", "e1", "c1"), g("R", "a1", "d1")], "castling long");
+    assert.deepEqual(glides(long, 9, 10), [g("k", "e8", "c8"), g("r", "a8", "d8")]);
+    const promotion = plies(["a2a4", "b7b5", "a4b5", "a7a6", "b5a6", "c8b7", "a6b7", "g8f6", "b7a8q"]);
+    assert.deepEqual(glides(promotion, 8, 9), [g("Q", "b7", "a8")], "the queen comes from the pawn's square; the rook taken just goes");
+    assert.deepEqual(glides(promotion, 9, 8), [g("P", "a8", "b7")], "backwards it is a pawn again");
+    const passant = plies(["e2e4", "a7a6", "e4e5", "d7d5", "e5d6"]);
+    assert.deepEqual(glides(passant, 4, 5), [g("P", "e5", "d6")], "en passant: the pawn taken just goes");
+    assert.deepEqual(glides(passant, 5, 4), [g("P", "d6", "e5")]);
+    assert.deepEqual(glides(castle, 0, 7), [], "nothing glides on a jump");
+    assert.deepEqual(glides(castle, 3, 3), []);
+  });
+
   const words = parseWordList(await readFile(join(PUBLIC, WORDLIST_FILE), "utf8"));
 
   await check("the word list is the EFF short list 1, byte for byte", async () => {
@@ -1221,6 +1244,25 @@ async function test() {
     }
   });
 
+  await check("(browser) a single step glides its piece; a step hard on another's heels and reduced motion do not", async () => {
+    const server = await serve("famous", 0, true);
+    const d = await drive(`http://127.0.0.1:${server.address().port}/#2026-12-06`);
+    try {
+      await d.until(`document.querySelector("#board use")?.getAttribute("href").startsWith("#")`);
+      const step = (keys) => d.evaluate(`(() => { const b = document.getElementById("board"); for (const key of ${JSON.stringify(keys)}) b.dispatchEvent(new KeyboardEvent("keydown", { key })); return document.getAnimations().map((a) => a.effect.target.dataset.sq); })()`);
+      const pause = () => new Promise((r) => setTimeout(r, 300));
+      assert.deepEqual(await step(["ArrowLeft"]), ["43"], "back from 23.Be7#: the bishop glides from e7 to d6");
+      await pause();
+      assert.deepEqual(await step(["ArrowLeft", "ArrowLeft"]), [], "two steps at once: no glide");
+      await pause();
+      await d.media([{ name: "prefers-reduced-motion", value: "reduce" }]);
+      assert.deepEqual(await step(["ArrowRight"]), [], "no glide under reduced motion");
+    } finally {
+      await d.close();
+      server.close();
+    }
+  });
+
   await check("(browser) a long name is read in full in the Game list, on a desktop and a phone", async () => {
     const server = await serve("famous-all", 0, true);
     const d = await drive(`http://127.0.0.1:${server.address().port}/#2026-12-08`);
@@ -1338,6 +1380,10 @@ async function drive(url, { width = 1440, height = 1000 } = {}) {
     async key(key) {
       const code = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35 }[key];
       for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code });
+    },
+    /** Emulates CSS media [features], as [{name: "prefers-reduced-motion", value: "reduce"}]. */
+    async media(features) {
+      await send("Emulation.setEmulatedMedia", { features });
     },
     /** Lays the page out at [width] by [height] CSS pixels, as a phone does below 600. */
     async viewport(width, height) {
