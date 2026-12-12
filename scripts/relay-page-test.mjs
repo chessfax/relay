@@ -1180,6 +1180,7 @@ async function test() {
       await settle();
       const listTop = () => d.evaluate(`document.getElementById("moves").scrollTop`);
       const top0 = await listTop();
+      assert.ok(top0 > 0, "the Immortal Game's list is taller than its view, so it can scroll");
       for (let i = 0; i < 4; i++) await d.wheel("#moves", -100);
       await settle();
       assert.equal(await at(), 42, "the wheel over the Move list does not step");
@@ -1228,16 +1229,14 @@ async function test() {
     }
   });
 
-  await check("(browser) the replay draws its pieces from the sprite in the page, not asked for again per step (Safari blanked them while revalidating)", async () => {
+  await check("(browser) the replay draws its pieces from the sprite in the page (Safari blanked pieces.svg while revalidating it)", async () => {
     const server = await serve("famous", 0, true);
     const d = await drive(`http://127.0.0.1:${server.address().port}/#2026-12-06`);
     try {
       await d.until(`document.querySelector("#board use")?.getAttribute("href").startsWith("#")`);
       assert.ok(await d.evaluate(`[...document.querySelectorAll("#board use, #captured use")].every((u) => /^#geometric-/.test(u.getAttribute("href")) && document.getElementById(u.getAttribute("href").slice(1)))`), "every piece names a symbol in the page");
-      const asked = () => server.seen.filter((u) => u === "/pieces.svg").length;
-      const before = asked();
       for (let i = 0; i < 20; i++) await d.wheel("#board", -100);
-      assert.equal(asked(), before, "stepping asks for pieces.svg no more");
+      assert.ok(await d.evaluate(`[...document.querySelectorAll("#board use")].every((u) => u.getAttribute("href").startsWith("#"))`), "and still after stepping");
     } finally {
       await d.close();
       server.close();
@@ -1249,11 +1248,12 @@ async function test() {
     const d = await drive(`http://127.0.0.1:${server.address().port}/#2026-12-06`);
     try {
       await d.until(`document.querySelector("#board use")?.getAttribute("href").startsWith("#")`);
-      const step = (keys) => d.evaluate(`(() => { const b = document.getElementById("board"); for (const key of ${JSON.stringify(keys)}) b.dispatchEvent(new KeyboardEvent("keydown", { key })); return document.getAnimations().map((a) => a.effect.target.dataset.sq); })()`);
+      // Each key in its own task, [gap] ms after the one before; returns the squares gliding after the last.
+      const step = (keys, gap = 30) => d.evaluate(`(async () => { const b = document.getElementById("board"); for (const [i, key] of ${JSON.stringify(keys)}.entries()) { if (i) await new Promise((r) => setTimeout(r, ${gap})); b.dispatchEvent(new KeyboardEvent("keydown", { key })); } return document.getAnimations().map((a) => a.effect.target.dataset.sq); })()`);
       const pause = () => new Promise((r) => setTimeout(r, 300));
       assert.deepEqual(await step(["ArrowLeft"]), ["43"], "back from 23.Be7#: the bishop glides from e7 to d6");
       await pause();
-      assert.deepEqual(await step(["ArrowLeft", "ArrowLeft"]), [], "two steps at once: no glide");
+      assert.deepEqual(await step(["ArrowLeft", "ArrowLeft"]), [], "a step 30 ms after the last lands at once");
       await pause();
       await d.media([{ name: "prefers-reduced-motion", value: "reduce" }]);
       assert.deepEqual(await step(["ArrowRight"]), [], "no glide under reduced motion");

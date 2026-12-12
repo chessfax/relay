@@ -266,4 +266,3 @@ body.open .about { transform: none; visibility: visible; }
   .bar h1 small { display: none; }
   .about { padding: 18px 16px 36px; }
 }
-@media (prefers-reduced-motion: no-preference) { .moves { scroll-behavior: smooth; } }

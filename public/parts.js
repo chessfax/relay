@@ -341,6 +341,7 @@ export function viewer({ board, status, moves, captured }) {
       const holder = document.createElement("div");
       holder.hidden = true;
       holder.innerHTML = text;
+      if (!holder.querySelector("symbol")) return;
       document.body.append(holder);
       sprite = "";
       draw();
@@ -376,15 +377,16 @@ export function viewer({ board, status, moves, captured }) {
   };
   /**
    * Brings the Move shown into the list's view when the Move changes, never otherwise, so it does
-   * not fight the reader's own scrolling: by as little as it can for a step, to the middle at once
-   * for a new Game (.moves is positioned, so offsetTop is inside it).
+   * not fight the reader's own scrolling: by as little as it can for a step, to the middle for a
+   * new Game, at once, so the next step measures where the list really is (.moves is positioned,
+   * so offsetTop is inside it).
    */
   const reveal = (middle) => {
     const on = moves.querySelector('button[aria-current="true"]');
     const top = on ? on.offsetTop : 0, bottom = on ? top + on.offsetHeight : 0;
     if (middle) return moves.scrollTo({ top: on ? top - (moves.clientHeight - on.offsetHeight) / 2 : 0, behavior: "instant" });
-    if (top < moves.scrollTop) moves.scrollTo({ top });
-    else if (bottom > moves.scrollTop + moves.clientHeight) moves.scrollTo({ top: bottom - moves.clientHeight });
+    if (top < moves.scrollTop) moves.scrollTo({ top, behavior: "instant" });
+    else if (bottom > moves.scrollTop + moves.clientHeight) moves.scrollTo({ top: bottom - moves.clientHeight, behavior: "instant" });
   };
   let stepAt = -Infinity;
   /**
@@ -399,6 +401,7 @@ export function viewer({ board, status, moves, captured }) {
     for (const g of glides(cur.game.plies, was, ply)) {
       const use = board.querySelector(`use[data-sq="${g.to}"]`);
       if (!use?.animate) continue;
+      // Last drawn, so it passes over the pieces on its way.
       use.parentNode.append(use);
       const dx = ((g.from % 8) - (g.to % 8)) * CELL, dy = (Math.floor(g.to / 8) - Math.floor(g.from / 8)) * CELL;
       use.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: GLIDE_MS, easing: "ease-out" });
@@ -408,6 +411,7 @@ export function viewer({ board, status, moves, captured }) {
     if (!cur) return;
     const was = ply;
     ply = Math.max(0, Math.min(cur.game.plies.length - 1, k));
+    if (ply === was) return;
     draw();
     glide(was);
     reveal(false);
