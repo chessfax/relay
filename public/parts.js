@@ -344,7 +344,7 @@ export function viewer({ board, status, moves, captured }) {
       if (!holder.querySelector("symbol")) return;
       document.body.append(holder);
       sprite = "";
-      draw();
+      for (const u of [...board.querySelectorAll("use"), ...captured.querySelectorAll("use")]) u.setAttribute("href", u.getAttribute("href").replace(/^[^#]*/, ""));
     })
     .catch(() => {});
   const days = () => cur && cur.kind === "correspondence";

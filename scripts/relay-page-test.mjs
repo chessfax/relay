@@ -1233,7 +1233,7 @@ async function test() {
     const server = await serve("famous", 0, true);
     const d = await drive(`http://127.0.0.1:${server.address().port}/#2026-12-06`);
     try {
-      await d.until(`document.querySelector("#board use")?.getAttribute("href").startsWith("#")`);
+      await d.until(`document.querySelector("#moves button[data-k]") && document.querySelector("#board use")?.getAttribute("href").startsWith("#")`);
       assert.ok(await d.evaluate(`[...document.querySelectorAll("#board use, #captured use")].every((u) => /^#geometric-/.test(u.getAttribute("href")) && document.getElementById(u.getAttribute("href").slice(1)))`), "every piece names a symbol in the page");
       for (let i = 0; i < 20; i++) await d.wheel("#board", -100);
       assert.ok(await d.evaluate(`[...document.querySelectorAll("#board use")].every((u) => u.getAttribute("href").startsWith("#"))`), "and still after stepping");
@@ -1247,7 +1247,7 @@ async function test() {
     const server = await serve("famous", 0, true);
     const d = await drive(`http://127.0.0.1:${server.address().port}/#2026-12-06`);
     try {
-      await d.until(`document.querySelector("#board use")?.getAttribute("href").startsWith("#")`);
+      await d.until(`document.querySelector("#moves button[data-k]") && document.querySelector("#board use")?.getAttribute("href").startsWith("#")`);
       // Each key in its own task, [gap] ms after the one before; returns the squares gliding after the last.
       const step = (keys, gap = 30) => d.evaluate(`(async () => { const b = document.getElementById("board"); for (const [i, key] of ${JSON.stringify(keys)}.entries()) { if (i) await new Promise((r) => setTimeout(r, ${gap})); b.dispatchEvent(new KeyboardEvent("keydown", { key })); } return document.getAnimations().map((a) => a.effect.target.dataset.sq); })()`);
       const pause = () => new Promise((r) => setTimeout(r, 300));
