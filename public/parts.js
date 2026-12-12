@@ -267,7 +267,7 @@ const WHEEL_STEP = 40, TOUCH_STEP = 24, LINE = 16;
  * active (the caller sets `touch-action: none` on it then, page.css .scrubs).
  */
 export function scrubber(el, onStep, active) {
-  let acc = 0, last = null, moved = 0;
+  let acc = 0, last = null;
   const add = (d, per) => {
     if (Math.sign(d) !== Math.sign(acc)) acc = 0;
     acc += d;
@@ -286,7 +286,6 @@ export function scrubber(el, onStep, active) {
     add(Math.max(-WHEEL_STEP, Math.min(WHEEL_STEP, d)), WHEEL_STEP);
   }, { passive: false });
   el.addEventListener("pointerdown", (ev) => {
-    moved = 0;
     if (ev.pointerType === "mouse" || !active()) return;
     last = { x: ev.clientX, y: ev.clientY };
     acc = 0;
@@ -295,29 +294,21 @@ export function scrubber(el, onStep, active) {
     if (!last || ev.pointerType === "mouse") return;
     const dx = last.x - ev.clientX, dy = last.y - ev.clientY;
     last = { x: ev.clientX, y: ev.clientY };
-    moved += Math.abs(dx) + Math.abs(dy);
     add(major(dx, dy), TOUCH_STEP);
   });
   for (const type of ["pointerup", "pointercancel"]) el.addEventListener(type, () => (last = null));
-  // A drag that ends on the Move it started on is a scrub, not a tap on that Move.
-  el.addEventListener("click", (ev) => {
-    if (moved > 8) {
-      ev.stopPropagation();
-      ev.preventDefault();
-    }
-  }, true);
 }
 
 /* ---------- The replay, on the Tool's board. ---------- */
 /**
  * Day labels show only for correspondence Games: the log has no timing for any other kind. The
  * caption at the start and at the end carries the time control and the Game's Log code, labelled.
- * The Move shown is one number, [ply]: the keys and the scrubber over the board and over the Move
- * list, and a click on a Move or a Move number, all go through go(). The board is the keyboard's
+ * The Move shown is one number, [ply]: the keys and the scrubber over the board, and a click on a
+ * Move or a Move number, all go through go(). The Move list scrolls as any list does. The board is the keyboard's
  * slider (role="slider" in index.html), so a screen reader hears each step.
  */
 export function viewer({ board, status, moves, captured }) {
-  let cur = null, curCode = null, ply = 0, idle = "Pick a Game to replay it.", jump = false, sprite = "pieces.svg";
+  let cur = null, curCode = null, ply = 0, idle = "Pick a Game to replay it.", sprite = "pieces.svg";
   // Safari revalidates an external sprite for every new <use> (pieces.svg is served max-age=0,
   // must-revalidate) and paints the pieces empty until the answer comes: every piece blinks out
   // while stepping fast. The sprite in the page itself is never fetched again.
@@ -343,7 +334,7 @@ export function viewer({ board, status, moves, captured }) {
     board.setAttribute("aria-valuemax", String(plies.length - 1));
     board.setAttribute("aria-valuenow", String(ply));
     board.setAttribute("aria-valuetext", !cur ? idle : ply === 0 ? "Start" : `Move ${Math.ceil(ply / 2)}, ${ply % 2 ? "White" : "Black"}: ${p.san}`);
-    for (const el of [board, moves]) el.classList.toggle("scrubs", Boolean(cur));
+    board.classList.toggle("scrubs", Boolean(cur));
     if (!cur) {
       status.innerHTML = span(esc(idle));
       moves.innerHTML = "";
@@ -358,22 +349,27 @@ export function viewer({ board, status, moves, captured }) {
         : ply === 0
           ? (cur.famous ? span(`<b class="famous-c">${esc(cur.famous)}</b>`) : cur.follows ? span(`<b class="follows-c">${esc(cur.follows.label)}</b>`) : "") + span(esc(cur.opening)) + span(plural(n, "Move")) + span(esc(cur.timeControl)) + code + stop
           : span(`Move ${Math.ceil(ply / 2)}, ${ply % 2 ? "White" : "Black"}: <b>${esc(p.san)}</b>`) + (days() ? span(`day ${cur.days[ply - 1]}`) : "") + (cur.follows?.at + 1 === ply ? span(`<span class="leaves-c">${esc(cur.follows.leaves)}</span>`) : "");
-    let on = null;
-    for (const b of moves.querySelectorAll("button[data-k]")) {
-      const active = Number(b.dataset.k) === ply;
-      b.setAttribute("aria-current", String(active));
-      if (active) on = b;
-    }
-    // The Move shown stays in the middle of the list (.moves is positioned, so offsetTop is inside it).
-    moves.scrollTo({ top: on ? on.offsetTop - (moves.clientHeight - on.offsetHeight) / 2 : 0, behavior: jump ? "instant" : "auto" });
-    jump = false;
+    for (const b of moves.querySelectorAll("button[data-k]")) b.setAttribute("aria-current", String(Number(b.dataset.k) === ply));
+  };
+  /**
+   * Brings the Move shown into the list's view when the Move changes, never otherwise, so it does
+   * not fight the reader's own scrolling: by as little as it can for a step, to the middle at once
+   * for a new Game (.moves is positioned, so offsetTop is inside it).
+   */
+  const reveal = (middle) => {
+    const on = moves.querySelector('button[aria-current="true"]');
+    const top = on ? on.offsetTop : 0, bottom = on ? top + on.offsetHeight : 0;
+    if (middle) return moves.scrollTo({ top: on ? top - (moves.clientHeight - on.offsetHeight) / 2 : 0, behavior: "instant" });
+    if (top < moves.scrollTop) moves.scrollTo({ top });
+    else if (bottom > moves.scrollTop + moves.clientHeight) moves.scrollTo({ top: bottom - moves.clientHeight });
   };
   const go = (k) => {
     if (!cur) return;
     ply = Math.max(0, Math.min(cur.game.plies.length - 1, k));
     draw();
+    reveal(false);
   };
-  for (const el of [board, moves]) scrubber(el, (dir) => go(ply + dir), () => Boolean(cur));
+  scrubber(board, (dir) => go(ply + dir), () => Boolean(cur));
   board.addEventListener("keydown", (ev) => {
     const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[ev.key];
     const jump = { Home: 0, End: 1e6 }[ev.key];
@@ -400,9 +396,9 @@ export function viewer({ board, status, moves, captured }) {
         rows += `<div class="mrow"><button type="button" class="num" data-to="${k}" aria-label="Move ${(k + 1) / 2}">${(k + 1) / 2}</button>${cell(k)}${cell(k + 1)}</div>`;
       }
       moves.innerHTML = rows;
-      jump = true;
       ply = at ?? pl.length - 1;
       draw();
+      reveal(true);
     },
     /** What the caption says with no Game shown; [none] says the log has no Game to replay. */
     idle(text, none = false) {

@@ -1131,7 +1131,7 @@ async function test() {
     assert.match(html, /<button type="button" data-k="\d+" class="leaves" title="Leaves [^"]+ here"/, "the replay marks the Move that leaves it");
   });
 
-  await check("(browser) one way through time: wheel, trackpad and finger on the board and the Move list, clicks and keys", async () => {
+  await check("(browser) one way through time: wheel, trackpad and finger on the board, clicks and keys; the Move list scrolls as a list", async () => {
     const server = await serve("famous", 0, true);
     const d = await drive(`http://127.0.0.1:${server.address().port}/#2026-12-06`);
     try {
@@ -1152,16 +1152,36 @@ async function test() {
       assert.equal(await d.evaluate("scrollY"), scrollY, "the page did not scroll");
       for (let i = 0; i < 10; i++) await d.wheel("#board", -12);
       assert.equal(await at(), 42, "a trackpad's 120 px is three steps of 40, not ten");
-      for (let i = 0; i < 4; i++) await d.wheel("#moves", -100);
-      assert.equal(await at(), 38, "the wheel over the Move list steps too");
-      assert.equal(await d.evaluate(`document.querySelector('#moves [aria-current="true"]').dataset.k`), "38", "and the list highlights the Move shown");
+      assert.equal(await d.evaluate(`document.querySelector('#moves [aria-current="true"]').dataset.k`), "42", "the list highlights the Move shown");
       assert.notEqual(await captured(), "Captured by White: three pawns. Captured by Black: two pawns, a bishop, two rooks, a queen. Black is ahead by 21.", "the captured row follows the Move shown");
+      await settle();
+      const listTop = () => d.evaluate(`document.getElementById("moves").scrollTop`);
+      const top0 = await listTop();
+      for (let i = 0; i < 4; i++) await d.wheel("#moves", -100);
+      await settle();
+      assert.equal(await at(), 42, "the wheel over the Move list does not step");
+      assert.ok((await listTop()) < top0, "it scrolls the list");
+      assert.equal(await d.evaluate(`document.getElementById("moves").classList.contains("scrubs")`), false, "the list keeps the browser's own touch scrolling");
       await d.swipe("#board", 0, 120);
-      assert.equal(await at(), 33, "a finger dragged down the board goes back, 24 px a step");
+      assert.equal(await at(), 37, "a finger dragged down the board goes back, 24 px a step");
       await d.swipe("#moves", 48, 0);
-      assert.equal(await at(), 31, "a finger dragged right on the Move list goes back too");
       await d.swipe("#moves", 0, -96);
-      assert.equal(await at(), 35, "a finger dragged up the Move list goes forward, as a page scrolls");
+      assert.equal(await at(), 37, "a finger on the Move list does not step");
+      // The swipe's fling ends before the wheel takes over.
+      await new Promise((r) => setTimeout(r, 1500));
+      for (let i = 0; i < 20; i++) await d.wheel("#moves", -100);
+      await settle();
+      assert.equal(await listTop(), 0, "the list scrolled to its top");
+      await d.wheel("#board", 100);
+      await settle();
+      const view = () => d.evaluate(`(() => { const m = document.getElementById("moves"), b = m.querySelector('[aria-current="true"]'); return { top: b.offsetTop - m.scrollTop, bottom: m.scrollTop + m.clientHeight - b.offsetTop - b.offsetHeight }; })()`);
+      const v = await view();
+      assert.ok(v.top >= 0 && v.bottom >= -1 && v.bottom < 2, `a step brings the Move shown just into view at the list's foot, no further (${JSON.stringify(v)})`);
+      const shown = await listTop();
+      await d.wheel("#board", -100);
+      await settle();
+      assert.equal(await at(), 37);
+      assert.equal(await listTop(), shown, "a step to a Move already in view leaves the list where it is");
       await d.evaluate(`document.getElementById("board").focus(), 0`);
       await d.key("Home");
       assert.equal(await at(), 0, "Home on the focused board goes to the start");
@@ -1173,11 +1193,12 @@ async function test() {
       assert.equal(await at(), 5, "a Move number jumps to its row's White Move");
       await d.click('#moves button[data-k="8"]');
       assert.equal(await at(), 8, "a Move jumps to itself");
+      await d.evaluate(`document.getElementById("board").focus(), 0`);
       await d.key("End");
-      await settle();
-      const offCenter = await d.evaluate(`(() => { const m = document.getElementById("moves"), b = m.querySelector('[aria-current="true"]'); return Math.abs(b.offsetTop + b.offsetHeight / 2 - m.scrollTop - m.clientHeight / 2); })()`);
-      const atBottom = await d.evaluate(`(() => { const m = document.getElementById("moves"); return m.scrollHeight - m.clientHeight - m.scrollTop < 2; })()`);
-      assert.ok(offCenter < 30 || atBottom, "the Move shown is in the middle of the list, or the list is at its end");
+      assert.equal(await at(), 45, "End on the board goes to the last Move");
+      await new Promise((r) => setTimeout(r, 1200));
+      const end2 = await view();
+      assert.ok(end2.top >= 0 && end2.bottom >= -1, `End brings the last Move into the list's view (${JSON.stringify(end2)})`);
     } finally {
       await d.close();
       server.close();
