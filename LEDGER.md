@@ -10,6 +10,16 @@
 - The Public Log's daily witness: the `log-witness` branch here carries the branch of the same name
   from light-chess (every day witnessed there, unchanged) and continues it.
 
+## The replay's Move list, pieces and glide, 2026-12-12 (decision log PV102)
+
+Branch `page-move-list-glide`, not merged, not deployed. The Move list scrolls natively and a tap
+goes to a Move; only the board steps. The pieces come from the sprite placed in the page once
+(Safari blanked them at a fast scroll while revalidating `pieces.svg`). A one-ply step glides its
+piece(s) for 120 ms (`parts.js` `glides`). `board.js` only adds `data-sq` to each piece; relay#17
+also edits `boardSvg` and merges cleanly with it. Tests: `scripts/relay-page-test.mjs` "a step
+glides the piece moved", "(browser) one way through time", "(browser) the replay draws its pieces
+from the sprite in the page", "(browser) a single step glides its piece".
+
 ## Matchmaking reads, 2026-12-11 (decision log PV85)
 
 PR #50, approved by the owner after the privacy review (PV85 as written); not on production. The three `match_*`

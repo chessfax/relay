@@ -1031,3 +1031,23 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   freeze as "Out of sync" on phones already in the field.
   Why: since the referee (PV68) the entry's `result` was already the rules' for a judged Game, so
   the wait only put the entry on a later Log Day.
+
+## The replay's Move list, its pieces and a short glide (owner, 2026-12-12)
+- PV102 RULING (owner, 2026-12-12): "the relay page should change the move history scroll to a basic
+  scroll + tap to go to move. the board can keep the scroll the game." Also: pieces must not vanish
+  for a moment at a fast scroll, and a piece may travel to its square. Now:
+  - The Move list scrolls as any list does (wheel, trackpad, finger). A click or tap on a Move or a
+    Move number goes to it. The board alone steps through time (wheel, trackpad, finger, keys). The
+    list moves only when the Move changes, by as little as brings the Move into view; opening a Game
+    still lands on its Move at once.
+  - The pieces come from pieces.svg's symbols placed in the page once, not from the file per piece.
+    Safari asked for pieces.svg again for every new piece (it is served `max-age=0,
+    must-revalidate`) and drew the board without pieces until the answer came: 105 of 135 frames
+    empty at a fast scroll before, none after.
+  - A step of one ply glides the piece moved from its old square in 120 ms, ease-out: the rook too
+    when castling, a promoted piece from the pawn's square, the reverse when stepping back. A captured
+    piece just goes. A step within 120 ms of the last lands at once, so a fast scroll or a held key
+    never waits. None under `prefers-reduced-motion: reduce`.
+  Why 120 ms: about the 0.1 s perceptual processing cycle under which a change reads as instant (Card,
+  Moran and Newell 1983; Card, Robertson and Mackinlay 1991; Nielsen 1993). Just over it, the travel
+  shows without slowing a reader down.
