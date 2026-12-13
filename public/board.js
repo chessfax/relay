@@ -44,6 +44,28 @@ export function pieceUse(piece, x, y, size = CELL, sprite = "pieces.svg", sq = -
   return `<use href="${sprite}#${pieceId(piece)}"${sq >= 0 ? ` data-sq="${sq}"` : ""} x="${n(x + inset)}" y="${n(y + inset)}" width="${n(size - 2 * inset)}" height="${n(size - 2 * inset)}"/>`;
 }
 
+/**
+ * Safari revalidates an external sprite for every new <use> (pieces.svg is served max-age=0,
+ * must-revalidate) and paints the pieces empty until the answer comes: every piece blinks out while
+ * stepping fast. This fetches [url] once and puts its symbols in a hidden element in the page, which
+ * is never fetched again. Only if they arrived, it calls [onReady] (from then on draw with sprite "")
+ * and re-points the pieces already drawn under [roots] at the page's own symbols.
+ */
+export function spriteInPage(url, roots, onReady) {
+  return fetch(url)
+    .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
+    .then((text) => {
+      const holder = document.createElement("div");
+      holder.hidden = true;
+      holder.innerHTML = text;
+      if (!holder.querySelector("symbol")) return;
+      document.body.append(holder);
+      onReady();
+      for (const root of roots) for (const u of root.querySelectorAll("use")) u.setAttribute("href", u.getAttribute("href").replace(/^[^#]*/, ""));
+    })
+    .catch(() => {});
+}
+
 /** Four L-shaped corner marks inside a last-move square, as PositionView.drawCorners. */
 function corners(x0, y0) {
   const w = CELL * MARKS.CORNER_STROKE, l = CELL * MARKS.CORNER_LENGTH;

@@ -8,7 +8,7 @@ import { Client, DAYS, gameHash, inviteHash, route } from "./client.js";
 import { legalMoves, inCheck, playMove } from "../chess.js";
 import { LiveSocket } from "./live.js";
 import { uciOf } from "./rules.js";
-import { boardSvg } from "../board.js";
+import { boardSvg, spriteInPage } from "../board.js";
 import { WORDLIST_FILE, WORDLIST_SHA256, parseWordList, logCode } from "../logcode.js";
 
 const VISIBLE_MS = 10_000;
@@ -28,6 +28,8 @@ let picked = null; // { uci } chosen on the board, waiting for Send
 let promoFor = null; // { from, to } waiting for a promotion piece
 let resignArmed = false;
 let busy = false;
+let sprite = "../pieces.svg";
+spriteInPage(sprite, [$("board")], () => { sprite = ""; });
 let words = null;
 let live = null; // the LiveSocket of the Game on screen
 
@@ -177,7 +179,7 @@ function renderGame() {
   const board = pos?.board ?? Array(64).fill("");
   const check = pos && inCheck(pos) ? pos.board.indexOf(pos.white ? "K" : "k") : -1;
   const frame = $("board");
-  frame.innerHTML = boardSvg({ board, lastMove: last, selected, check, sprite: "../pieces.svg", label: "Board", flip });
+  frame.innerHTML = boardSvg({ board, lastMove: last, selected, check, sprite, label: "Board", flip });
   const grid = document.createElement("div");
   grid.className = "hits";
   const canPick = Boolean(log && view.yourMove && !picked && !view.halt && !promoFor);

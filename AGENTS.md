@@ -32,7 +32,7 @@ serves.
 - `protocol/`: a copy of chessfax/protocol at the tag in `PROTOCOL_VERSION`. Never edit it here:
   change chessfax/protocol, tag it, and copy the tag in. `scripts/protocol-check.sh` guards it.
 - `scripts/`: `verify-log.mjs` (verifies the Public Log; the daily `log-witness` workflow runs it),
-  `relay-smoke.mjs` (checks a deployed Relay), `read-feedback.mjs` (the owner's reader of Beta feedback, docs/feedback.md), `staging-access.mjs` (staging's Access headers), `relay-page-test.mjs` (the page's tests),
+  `relay-smoke.mjs` (checks a deployed Relay), `read-feedback.mjs` (the owner's reader of Beta feedback, docs/feedback.md), `staging-access.mjs` (staging's Access headers), `relay-page-test.mjs` (the page's tests), `chrome-drive.mjs` (headless Chrome for the page's and the web client's tests),
   `relay-favicon.py`, `openings.mjs` (builds `public/openings.json` from the pinned Lichess opening
   list), `play-games.mjs` (`--web`: the web client plays one Seat), `note-play.mjs` (one rated Game
   against `npm run dev`), `relay-play-test.mjs` (the web client's tests),

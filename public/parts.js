@@ -3,7 +3,7 @@
 // the log itself; page.js passes each its data, so a layout can use any subset of them.
 
 import { inCheck, startPosition } from "./chess.js";
-import { boardSvg, capturedSvg, CELL } from "./board.js";
+import { boardSvg, capturedSvg, CELL, spriteInPage } from "./board.js";
 import { capturedPieces } from "./log.js";
 
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -332,21 +332,7 @@ const still = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-mo
  */
 export function viewer({ board, status, moves, captured }) {
   let cur = null, curCode = null, ply = 0, idle = "Pick a Game to replay it.", sprite = "pieces.svg";
-  // Safari revalidates an external sprite for every new <use> (pieces.svg is served max-age=0,
-  // must-revalidate) and paints the pieces empty until the answer comes: every piece blinks out
-  // while stepping fast. The sprite in the page itself is never fetched again.
-  fetch(sprite)
-    .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
-    .then((text) => {
-      const holder = document.createElement("div");
-      holder.hidden = true;
-      holder.innerHTML = text;
-      if (!holder.querySelector("symbol")) return;
-      document.body.append(holder);
-      sprite = "";
-      for (const u of [...board.querySelectorAll("use"), ...captured.querySelectorAll("use")]) u.setAttribute("href", u.getAttribute("href").replace(/^[^#]*/, ""));
-    })
-    .catch(() => {});
+  spriteInPage(sprite, [board, captured], () => { sprite = ""; });
   const days = () => cur && cur.kind === "correspondence";
   const span = (s) => `<span>${s}</span>`;
   const draw = () => {

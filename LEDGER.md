@@ -174,6 +174,10 @@ are `public/chess.js` (protocol/'s copy) and `public/play/rules.js`. README.md "
 deployed anywhere: checked against a local `wrangler dev` only (`scripts/play-games.mjs --web`).
 Waiting on the owner: the choices in PV60 (the live socket with polling, `localStorage`, one rules
 module, Find an opponent left out, the notice, how it stays hidden) and the privacy paragraph to add before any announcement.
+Its board draws its pieces from the sprite placed in the page once, as the Log page does since PV102
+(`board.js` `spriteInPage`, shared); Safari blanked them on each redraw while revalidating
+`pieces.svg`. Test: `scripts/relay-play-test.mjs` "(browser) the board draws its pieces from the sprite
+in the page", in headless Chrome through `scripts/chrome-drive.mjs` (shared with the page's tests).
 
 ## IP addresses, phase 1, 2026-12-06 (decision log PV59)
 

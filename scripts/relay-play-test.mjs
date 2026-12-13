@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Tests the web client at /play (public/play, decision log PV60) without a browser:
+// Tests the web client at /play (public/play, decision log PV60), in Node but for one check:
 //
 //   node scripts/relay-play-test.mjs
 //
@@ -14,7 +14,8 @@
 // - the page's own URLs against requests-v3.json's `page`;
 // - that the page stays hidden: noindex in the page and in _headers, no link from the Log page, no
 //   robots.txt, nothing loaded from another host;
-// - that the Worker never imports the page's code (ADR 0002): its rules come from protocol/.
+// - that the Worker never imports the page's code (ADR 0002): its rules come from protocol/;
+// - in headless Chrome, when there is one: the board draws its pieces from the sprite in the page.
 //
 // A whole Game against a real local Relay: scripts/play-games.mjs --web <url>.
 
@@ -22,8 +23,10 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { join, dirname } from "node:path";
+import { createServer } from "node:http";
+import { join, dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { chromeBin, drive } from "./chrome-drive.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLIC = join(ROOT, "public");
@@ -745,6 +748,65 @@ await check("URLs: the page's routes are in the fragment, as requests-v3.json's 
   assert.doesNotMatch(play, /[?&](code|invite|game|g)=/, "play.js writes no query string");
   assert.doesNotMatch(play, /location\.hash = `/, "play.js writes its routes through gameHash and inviteHash");
 });
+
+// ---- In a browser ------------------------------------------------------------------------------
+
+/** Serves public/ and hands /v3/ to [relay] (a fakeRelay), as one origin, the way the Relay serves /play. */
+function servePlay(relay) {
+  const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".txt": "text/plain; charset=utf-8", ".json": "application/json" };
+  return new Promise((resolve) => {
+    const server = createServer(async (req, res) => {
+      const path = new URL(req.url, "http://x").pathname;
+      try {
+        if (path.startsWith("/v3/")) {
+          let body = "";
+          for await (const c of req) body += c;
+          const headers = req.headers.authorization ? { Authorization: req.headers.authorization } : {};
+          const answer = await relay.fetch(`https://chessfax.test${path}`, { method: req.method, headers, body: body || undefined });
+          res.writeHead(answer.status, { "content-type": "application/json" });
+          return res.end(JSON.stringify(await answer.json()));
+        }
+        const file = path.endsWith("/") ? path.slice(1) + "index.html" : path.slice(1);
+        if (file.includes("..") || !TYPES[extname(file)]) throw new Error("not a page file");
+        const read = await readFile(join(PUBLIC, file));
+        res.writeHead(200, { "content-type": TYPES[extname(file)] });
+        res.end(read);
+      } catch {
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end('{"error":{"code":"not_found"}}');
+      }
+    });
+    server.listen(0, "127.0.0.1", () => resolve(server));
+  });
+}
+
+if (!chromeBin()) console.log("skip - (browser) checks: no Chrome or Chromium (set CHROME)");
+else
+  await check("(browser) the board draws its pieces from the sprite in the page, before and after a Move (Safari blanked pieces.svg while revalidating it, PV102)", async () => {
+    const { relay, white, black, id } = await twoPlayers();
+    await white.move(id, "e2e4");
+    await black.refresh(id);
+    await black.move(id, "e7e5");
+    const server = await servePlay(relay);
+    const d = await drive(`http://127.0.0.1:${server.address().port}/pieces.svg`);
+    try {
+      await d.until(`location.pathname === "/pieces.svg" && document.readyState === "complete"`);
+      await d.evaluate(`(localStorage.setItem("chessfax-play", ${JSON.stringify(white.store.storage.getItem("chessfax-play"))}), location.href = ${JSON.stringify("/play/" + gameHash(id))}, 0)`);
+      const inPage = `(() => { const u = [...document.querySelectorAll("#board use")]; return u.length > 0 && u.every((e) => /^#geometric-/.test(e.getAttribute("href")) && document.getElementById(e.getAttribute("href").slice(1))); })()`;
+      await d.until(`document.querySelector("#board use[data-sq='36']") && ${inPage}`);
+      assert.equal(await d.evaluate(`document.querySelectorAll("#board use").length`), 32, "the Position after 1. e4 e5");
+      await white.refresh(id);
+      await white.move(id, "g1f3");
+      await black.refresh(id);
+      await black.move(id, "b8c6");
+      await d.evaluate(`(dispatchEvent(new HashChangeEvent("hashchange")), 0)`);
+      await d.until(`document.querySelector("#board use[data-sq='42']") && document.querySelector("#board use[data-sq='21']")`);
+      assert.ok(await d.evaluate(inPage), "every piece names a symbol in the page after the redraw");
+    } finally {
+      await d.close();
+      server.close();
+    }
+  });
 
 // ---- Hidden ------------------------------------------------------------------------------------------
 
