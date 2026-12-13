@@ -22,17 +22,27 @@ from the sprite in the page", "(browser) a single step glides its piece".
 
 ## Matchmaking reads, 2026-12-11 (decision log PV85)
 
-PR #50, approved by the owner after the privacy review (PV85 as written); not on production. The three `match_*`
+PR #50, approved by the owner after the privacy review (PV85 as written); on production since
+2026-12-13 (7d08469, below). The three `match_*`
 events carry the Time Control word in blob2, and a new `ticket_ended` point counts each Ticket once
 when it stops waiting: Time Control word, outcome, wait bucket (README.md "Matchmaking (PV85)").
 Tests: `test/v2/analytics.test.ts` "matchmaking points (PV85)".
 
 ## A judged Game lost on time enters the Public Log at its close, 2026-12-11 (decision log PV86)
 
-PR #51 merged (f2c1c88); on staging from `staging/main-play`, not on production. Option B: the entry is sent at the close with
+PR #51 merged (f2c1c88); on staging from `staging/main-play`, and on production since 2026-12-13. Option B: the entry is sent at the close with
 the time rule's Result (`meta.timeRule`); `ended.result` and `timeResult` stay as PV36 has them, so
 Chess needs no change. `protocol/` is chessfax/protocol v3.6.0-rc.1 (984691b, from #17, text only).
-Production deploy waits for the owner's word.
+Production, 2026-12-13: on the owner's word, conditional on staging, which passed. The 1-day staging
+Game 16eb89fa lost on time; at 00:14Z its entry read from the sealed 2026-12-12 staging log with
+ending "time" and result "1-0", while the Game's view kept `ended` without a result (PV36). Then
+`npm run deploy -- production` deployed main 7d08469 (#51 and #50) at 00:15Z as version 6005b0bc;
+the deploy guard passed. After it, /health names 7d08469 and 3.6, GET /v3/note/keys lists kid 1 as
+before, a sealed day of the Public Log and its first Game read byte for byte as before, relay-smoke
+(production mode, no --full) passed and running-check passed. Rollback target: 92153aa. #50's
+match points: none yet at 00:3xZ (no Tickets opened); the read is still to repeat.
+f89f571 (#52, page only, PV102) deployed 2026-12-13 ~03:05Z, version ab98757d, same checks passed;
+rollback 7d08469.
 
 ## A cancelled Game, protocol 3.5, 2026-12-09 (decision log PV81)
 
