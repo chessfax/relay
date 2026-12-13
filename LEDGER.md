@@ -41,6 +41,8 @@ the deploy guard passed. After it, /health names 7d08469 and 3.6, GET /v3/note/k
 before, a sealed day of the Public Log and its first Game read byte for byte as before, relay-smoke
 (production mode, no --full) passed and running-check passed. Rollback target: 92153aa. #50's
 match points: none yet at 00:3xZ (no Tickets opened); the read is still to repeat.
+f89f571 (#52, page only, PV102) deployed 2026-12-13 ~03:05Z, version ab98757d, same checks passed;
+rollback 7d08469.
 
 ## A cancelled Game, protocol 3.5, 2026-12-09 (decision log PV81)
 
