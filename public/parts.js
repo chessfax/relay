@@ -3,7 +3,7 @@
 // the log itself; page.js passes each its data, so a layout can use any subset of them.
 
 import { inCheck, startPosition } from "./chess.js";
-import { boardSvg, capturedSvg } from "./board.js";
+import { boardSvg, capturedSvg, CELL } from "./board.js";
 import { capturedPieces } from "./log.js";
 
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -267,7 +267,7 @@ const WHEEL_STEP = 40, TOUCH_STEP = 24, LINE = 16;
  * active (the caller sets `touch-action: none` on it then, page.css .scrubs).
  */
 export function scrubber(el, onStep, active) {
-  let acc = 0, last = null, moved = 0;
+  let acc = 0, last = null;
   const add = (d, per) => {
     if (Math.sign(d) !== Math.sign(acc)) acc = 0;
     acc += d;
@@ -286,7 +286,6 @@ export function scrubber(el, onStep, active) {
     add(Math.max(-WHEEL_STEP, Math.min(WHEEL_STEP, d)), WHEEL_STEP);
   }, { passive: false });
   el.addEventListener("pointerdown", (ev) => {
-    moved = 0;
     if (ev.pointerType === "mouse" || !active()) return;
     last = { x: ev.clientX, y: ev.clientY };
     acc = 0;
@@ -295,41 +294,71 @@ export function scrubber(el, onStep, active) {
     if (!last || ev.pointerType === "mouse") return;
     const dx = last.x - ev.clientX, dy = last.y - ev.clientY;
     last = { x: ev.clientX, y: ev.clientY };
-    moved += Math.abs(dx) + Math.abs(dy);
     add(major(dx, dy), TOUCH_STEP);
   });
   for (const type of ["pointerup", "pointercancel"]) el.addEventListener(type, () => (last = null));
-  // A drag that ends on the Move it started on is a scrub, not a tap on that Move.
-  el.addEventListener("click", (ev) => {
-    if (moved > 8) {
-      ev.stopPropagation();
-      ev.preventDefault();
-    }
-  }, true);
 }
 
 /* ---------- The replay, on the Tool's board. ---------- */
 /**
+ * The pieces that travel when the replay steps from ply [from] to ply [to] of [plies], each
+ * {piece, from, to} in squares: the piece moved, and the rook too when the king castles. Backwards
+ * each travels the other way. A promoted piece travels from the pawn's square; a captured piece,
+ * en passant too, just goes or comes back. Nothing travels on a jump of more than one ply.
+ */
+export function glides(plies, from, to) {
+  if (Math.abs(to - from) !== 1) return [];
+  const move = plies[Math.max(from, to)], before = plies[Math.min(from, to)].pos.board;
+  const forward = to > from;
+  const out = [{ piece: forward ? move.pos.board[move.to] : before[move.from], from: move.from, to: move.to }];
+  if (before[move.from].toUpperCase() === "K" && Math.abs(move.to - move.from) === 2) {
+    const rook = move.to > move.from ? move.from + 3 : move.from - 4;
+    out.push({ piece: before[rook], from: rook, to: (move.from + move.to) / 2 });
+  }
+  return forward ? out : out.map((g) => ({ ...g, from: g.to, to: g.from }));
+}
+
+// Just long enough to see the piece travel, short enough to read as part of the step: about the
+// 0.1 s perceptual cycle (Card, Moran and Newell 1983; Nielsen 1993).
+const GLIDE_MS = 120;
+const still = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : { matches: true };
+
+/**
  * Day labels show only for correspondence Games: the log has no timing for any other kind. The
  * caption at the start and at the end carries the time control and the Game's Log code, labelled.
- * The Move shown is one number, [ply]: the keys and the scrubber over the board and over the Move
- * list, and a click on a Move or a Move number, all go through go(). The board is the keyboard's
+ * The Move shown is one number, [ply]: the keys and the scrubber over the board, and a click on a
+ * Move or a Move number, all go through go(). The Move list scrolls as any list does. The board is the keyboard's
  * slider (role="slider" in index.html), so a screen reader hears each step.
  */
 export function viewer({ board, status, moves, captured }) {
-  let cur = null, curCode = null, ply = 0, idle = "Pick a Game to replay it.", jump = false;
+  let cur = null, curCode = null, ply = 0, idle = "Pick a Game to replay it.", sprite = "pieces.svg";
+  // Safari revalidates an external sprite for every new <use> (pieces.svg is served max-age=0,
+  // must-revalidate) and paints the pieces empty until the answer comes: every piece blinks out
+  // while stepping fast. The sprite in the page itself is never fetched again.
+  fetch(sprite)
+    .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
+    .then((text) => {
+      const holder = document.createElement("div");
+      holder.hidden = true;
+      holder.innerHTML = text;
+      if (!holder.querySelector("symbol")) return;
+      document.body.append(holder);
+      sprite = "";
+      for (const u of [...board.querySelectorAll("use"), ...captured.querySelectorAll("use")]) u.setAttribute("href", u.getAttribute("href").replace(/^[^#]*/, ""));
+    })
+    .catch(() => {});
   const days = () => cur && cur.kind === "correspondence";
   const span = (s) => `<span>${s}</span>`;
   const draw = () => {
     const plies = cur ? cur.game.plies : [{ pos: startPosition() }];
     const p = plies[ply];
     const check = inCheck(p.pos) ? p.pos.board.indexOf(p.pos.white ? "K" : "k") : -1;
-    board.innerHTML = boardSvg({ board: p.pos.board, lastMove: ply ? p : null, check, label: ply ? `Position after ${plural(ply, "Move")}` : "The start Position" });
-    captured.innerHTML = capturedSvg(capturedPieces(plies, ply));
+    board.innerHTML = boardSvg({ board: p.pos.board, lastMove: ply ? p : null, check, label: ply ? `Position after ${plural(ply, "Move")}` : "The start Position", sprite });
+    captured.innerHTML = capturedSvg(capturedPieces(plies, ply), sprite);
     board.setAttribute("aria-valuemax", String(plies.length - 1));
     board.setAttribute("aria-valuenow", String(ply));
     board.setAttribute("aria-valuetext", !cur ? idle : ply === 0 ? "Start" : `Move ${Math.ceil(ply / 2)}, ${ply % 2 ? "White" : "Black"}: ${p.san}`);
-    for (const el of [board, moves]) el.classList.toggle("scrubs", Boolean(cur));
+    board.classList.toggle("scrubs", Boolean(cur));
     if (!cur) {
       status.innerHTML = span(esc(idle));
       moves.innerHTML = "";
@@ -344,22 +373,50 @@ export function viewer({ board, status, moves, captured }) {
         : ply === 0
           ? (cur.famous ? span(`<b class="famous-c">${esc(cur.famous)}</b>`) : cur.follows ? span(`<b class="follows-c">${esc(cur.follows.label)}</b>`) : "") + span(esc(cur.opening)) + span(plural(n, "Move")) + span(esc(cur.timeControl)) + code + stop
           : span(`Move ${Math.ceil(ply / 2)}, ${ply % 2 ? "White" : "Black"}: <b>${esc(p.san)}</b>`) + (days() ? span(`day ${cur.days[ply - 1]}`) : "") + (cur.follows?.at + 1 === ply ? span(`<span class="leaves-c">${esc(cur.follows.leaves)}</span>`) : "");
-    let on = null;
-    for (const b of moves.querySelectorAll("button[data-k]")) {
-      const active = Number(b.dataset.k) === ply;
-      b.setAttribute("aria-current", String(active));
-      if (active) on = b;
+    for (const b of moves.querySelectorAll("button[data-k]")) b.setAttribute("aria-current", String(Number(b.dataset.k) === ply));
+  };
+  /**
+   * Brings the Move shown into the list's view when the Move changes, never otherwise, so it does
+   * not fight the reader's own scrolling: by as little as it can for a step, to the middle for a
+   * new Game, at once, so the next step measures where the list really is (.moves is positioned,
+   * so offsetTop is inside it).
+   */
+  const reveal = (middle) => {
+    const on = moves.querySelector('button[aria-current="true"]');
+    const top = on ? on.offsetTop : 0, bottom = on ? top + on.offsetHeight : 0;
+    if (middle) return moves.scrollTo({ top: on ? top - (moves.clientHeight - on.offsetHeight) / 2 : 0, behavior: "instant" });
+    if (top < moves.scrollTop) moves.scrollTo({ top, behavior: "instant" });
+    else if (bottom > moves.scrollTop + moves.clientHeight) moves.scrollTo({ top: bottom - moves.clientHeight, behavior: "instant" });
+  };
+  let stepAt = -Infinity;
+  /**
+   * The pieces of a one-ply step glide from their old squares to the drawn Position. A step that
+   * comes within a glide of the last lands at once, and the redrawn board drops any glide under
+   * way, so a fast scroll or a held key never waits for one.
+   */
+  const glide = (was) => {
+    const now = performance.now(), quick = now - stepAt < GLIDE_MS;
+    stepAt = now;
+    if (quick || still.matches) return;
+    for (const g of glides(cur.game.plies, was, ply)) {
+      const use = board.querySelector(`use[data-sq="${g.to}"]`);
+      if (!use?.animate) continue;
+      // Last drawn, so it passes over the pieces on its way.
+      use.parentNode.append(use);
+      const dx = ((g.from % 8) - (g.to % 8)) * CELL, dy = (Math.floor(g.to / 8) - Math.floor(g.from / 8)) * CELL;
+      use.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: GLIDE_MS, easing: "ease-out" });
     }
-    // The Move shown stays in the middle of the list (.moves is positioned, so offsetTop is inside it).
-    moves.scrollTo({ top: on ? on.offsetTop - (moves.clientHeight - on.offsetHeight) / 2 : 0, behavior: jump ? "instant" : "auto" });
-    jump = false;
   };
   const go = (k) => {
     if (!cur) return;
+    const was = ply;
     ply = Math.max(0, Math.min(cur.game.plies.length - 1, k));
+    if (ply === was) return;
     draw();
+    glide(was);
+    reveal(false);
   };
-  for (const el of [board, moves]) scrubber(el, (dir) => go(ply + dir), () => Boolean(cur));
+  scrubber(board, (dir) => go(ply + dir), () => Boolean(cur));
   board.addEventListener("keydown", (ev) => {
     const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[ev.key];
     const jump = { Home: 0, End: 1e6 }[ev.key];
@@ -386,9 +443,9 @@ export function viewer({ board, status, moves, captured }) {
         rows += `<div class="mrow"><button type="button" class="num" data-to="${k}" aria-label="Move ${(k + 1) / 2}">${(k + 1) / 2}</button>${cell(k)}${cell(k + 1)}</div>`;
       }
       moves.innerHTML = rows;
-      jump = true;
       ply = at ?? pl.length - 1;
       draw();
+      reveal(true);
     },
     /** What the caption says with no Game shown; [none] says the log has no Game to replay. */
     idle(text, none = false) {

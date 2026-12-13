@@ -151,7 +151,7 @@ body.sample .about { top: 34px; }
 /* Captured Pieces: the board's width (the frame's padding and border), a fixed height from the viewBox. */
 .caps { max-width: 520px; padding: 4px calc(3% + 1px) 0; }
 .caps svg { display: block; width: 100%; height: auto; }
-/* While a Game is shown, a finger on the board or the Move list moves through time, not the page (parts.js scrubber). */
+/* While a Game is shown, a finger on the board moves through time, not the page (parts.js scrubber). */
 .scrubs { touch-action: none; overscroll-behavior: contain; }
 .vstatus { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--soft); margin-top: 6px; min-height: 1.5em; max-width: 520px; }
 .vstatus b { color: var(--ink); font-weight: 600; }
@@ -266,4 +266,3 @@ body.open .about { transform: none; visibility: visible; }
   .bar h1 small { display: none; }
   .about { padding: 18px 16px 36px; }
 }
-@media (prefers-reduced-motion: no-preference) { .moves { scroll-behavior: smooth; } }
