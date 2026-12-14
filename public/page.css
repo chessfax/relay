@@ -14,9 +14,12 @@
   --panel2: #1a1a1a;
   --ok: #3fb950;
   --bad: #f0605a;
-  /* Famous Games (PV61, PV63): one gold, bright for a whole replay, muted for a Game that follows one. */
+  /* Famous Games (PV61): gold for a whole replay. A Game that follows one (PV63, PV104): violet, a
+     deep shade for the bar, a lighter one for text (at least 5.86:1, on a chosen row's #1a1a1a). */
   --famous: #e3b341;
-  --follows: #a88a4e;
+  --follows: #a384ec;
+  --follows-bar: #7b3fe4;
+  --follows-tint: #170f28;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
@@ -131,10 +134,10 @@ body.sample .about { top: 34px; }
   .games .meta { padding-left: 8px; }
 }
 .games button.famous { box-shadow: inset 3px 0 0 var(--famous); background: #19150a; }
-.games button.famous .op, .famous-c { color: var(--famous); }
-.games button.follows { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--follows) 55%, transparent); }
-.games button.follows .op, .follows-c { color: var(--follows); }
-.games button.famous[aria-pressed="true"] { background: var(--panel2); }
+.games button.famous .op, .famous-c, .vstatus b.famous-c { color: var(--famous); }
+.games button.follows { box-shadow: inset 3px 0 0 var(--follows-bar); background: var(--follows-tint); }
+.games button.follows .op, .follows-c, .vstatus b.follows-c { color: var(--follows); }
+.games button.famous[aria-pressed="true"], .games button.follows[aria-pressed="true"] { background: var(--panel2); }
 .games .gone { color: var(--soft); font-style: italic; }
 .empty { color: var(--soft); font-size: 14px; padding: 14px 0; margin: 0; }
 .games .grp { display: grid; gap: 6px; }
