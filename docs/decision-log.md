@@ -758,7 +758,8 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   - When two famous Games qualify, the deeper match wins, then the older Game.
   - Shading: a famous Game's row and caption are gold (`--famous`), bright with a bar and a faint
     tint for a whole replay (PV61), muted with a fainter bar for a follow. Green and red keep their
-    meanings (verified, failed), so gold cannot be read as either.
+    meanings (verified, failed), so gold cannot be read as either. AMENDED by PV104: a follow is
+    violet, not muted gold.
   - Wording: "Follows the Opera Game to 12…Rd8", naming the last shared Move with its number
     ("8.Nh4" for White, "12…Rd8" for Black); a Game with no name is named by its players ("Follows
     Lasker–Bauer to 38.Qxd3"); an entry that played the whole score and then went on or ended
@@ -1051,3 +1052,23 @@ Protocol 2.0 is amended in place: no v2 phone has shipped and production's Publi
   Why 120 ms: about the 0.1 s perceptual processing cycle under which a change reads as instant (Card,
   Moran and Newell 1983; Card, Robertson and Mackinlay 1991; Nielsen 1993). Just over it, the travel
   shows without slowing a reader down.
+
+## A Game that follows a famous Game is violet (owner, 2026-12-13)
+- PV104 RULING (owner, 2026-12-13; AMENDS PV63's shading): "instead of games that follow being a
+  similar gold color, can we get something like a deep blue or purple or something?" Now:
+  - A famous Game's whole replay stays gold (`--famous` #e3b341, PV61).
+  - A Log Entry that follows one is violet: a 3px bar in a deep violet (`--follows-bar` #7b3fe4),
+    a faint violet tint behind the row (`--follows-tint` #170f28, as gold's #19150a), and its name
+    in a lighter violet of the same hue (`--follows` #a384ec): 7.07:1 on the black ground, 6.23:1
+    on its tint and 5.86:1 on a chosen row's #1a1a1a, above the page's 4.5:1 for small text; a
+    truly deep violet would fail it, so only the bar and tint are deep. The same lighter violet
+    names the followed Game in the replay's captions (`.follows-c`, the first caption's bold
+    label included; it had been white, as a famous Game's had, and both now take their colour).
+    The mark on the first Move off the score stays grey. A chosen row keeps the bar and the
+    name's colour and takes the chosen row's background, as a famous one does.
+  - Green and red keep their meanings (verified, failed); violet is neither, nor gold.
+  Why violet: of the three tried (deep indigo #3d4fd6 / #7d8cf2, violet, blue-violet #5a45d9 /
+  #9588f4), all three texts are about 7:1 on black, so the choice is by hue: indigo's text is
+  close to a browser's default link blue, blue-violet sits between the two, and violet is the one
+  that reads as its own colour beside gold, green and red. Either other one is a change of three
+  values in `public/page.css` if the owner prefers it.
