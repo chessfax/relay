@@ -1,0 +1,115 @@
+{
+  "result": "pass",
+  "url": "https://chessfax.com",
+  "commit": "f89f57199b932470a6b28640adfd70f5adf03e41",
+  "toolchain": {
+    "wrangler": "4.142.0",
+    "esbuild": "0.28.1",
+    "node": "22.24.0"
+  },
+  "built_modules": {
+    "index.js": "da5aebe674d9682b7ac302ff656731dced605077fe2ab1499aec62715d67a3da"
+  },
+  "verified_version": "ab98757d-25b5-4a83-b3f5-76be51c41b74",
+  "checked_at": "2026-12-23T07:46:08.660Z",
+  "run_url": "https://github.com/chessfax/relay/actions/runs/51279098486",
+  "checker_commit": "918035cf83b1ac1bf1d7aa8b3caab3a62df42433",
+  "mode": "API",
+  "items": [
+    {
+      "status": "pass",
+      "name": "The commit /health reports is on main",
+      "detail": "f89f57199b932470a6b28640adfd70f5adf03e41 is an ancestor of origin/main"
+    },
+    {
+      "status": "pass",
+      "name": "/health named the same commit for the whole run, and the build is of that commit",
+      "detail": "before f89f57199b932470a6b28640adfd70f5adf03e41, after f89f57199b932470a6b28640adfd70f5adf03e41, built f89f57199b932470a6b28640adfd70f5adf03e41"
+    },
+    {
+      "status": "pass",
+      "name": "Every file of the commit's public/ is served unchanged (21 files)",
+      "detail": "all the same"
+    },
+    {
+      "status": "pass",
+      "name": "Every served file has the headers the commit's public/_headers gives it",
+      "detail": "all 21 files"
+    },
+    {
+      "status": "pass",
+      "name": "The deployment: one version takes all traffic, and the download is that version",
+      "detail": "deployment a2332188-26c3-4d24-80c7-6ddb9e994ba6 at 2026-12-13T03:01:36.121082Z: ab98757d-25b5-4a83-b3f5-76be51c41b74 at 100%"
+    },
+    {
+      "status": "pass",
+      "name": "The running code is the build of f89f57199b932470a6b28640adfd70f5adf03e41",
+      "detail": "index.js: built da5aebe674d9682b7ac302ff656731dced605077fe2ab1499aec62715d67a3da, running da5aebe674d9682b7ac302ff656731dced605077fe2ab1499aec62715d67a3da"
+    },
+    {
+      "status": "pass",
+      "name": "The hostnames belong to this Worker, and only they do",
+      "detail": "chessfax.com, chess-relay.yarosz.com -> chessfax"
+    },
+    {
+      "status": "pass",
+      "name": "No Worker route on the hostnames' zones",
+      "detail": "none on chessfax.com, yarosz.com"
+    },
+    {
+      "status": "pass",
+      "name": "No workers.dev address",
+      "detail": "enabled: false, previews_enabled: false"
+    },
+    {
+      "status": "pass",
+      "name": "The deployed version's bindings are the ones wrangler.jsonc declares",
+      "detail": "26 bindings, the same; none points at another Worker"
+    },
+    {
+      "status": "pass",
+      "name": "Compatibility date and flags are the ones wrangler.jsonc declares",
+      "detail": "running 2026-08-01 [], declared 2026-08-01 []"
+    },
+    {
+      "status": "pass",
+      "name": "Cron schedules are the ones wrangler.jsonc declares",
+      "detail": "running [\"*/5 * * * *\",\"5 0 * * *\"], declared [\"*/5 * * * *\",\"5 0 * * *\"]"
+    },
+    {
+      "status": "pass",
+      "name": "The deployed version's _headers, run_worker_first and migration tag are the commit's",
+      "detail": "the same; migration tag v5"
+    },
+    {
+      "status": "pass",
+      "name": "Logpush for the Worker is off",
+      "detail": "logpush: false"
+    },
+    {
+      "status": "pass",
+      "name": "The Worker has no tail consumers",
+      "detail": "tail_consumers: null"
+    },
+    {
+      "status": "pass",
+      "name": "Workers Logs and traces are off",
+      "detail": "observability: null"
+    },
+    {
+      "status": "pass",
+      "name": "No live tail session is open",
+      "detail": "0 open"
+    },
+    {
+      "status": "pass",
+      "name": "Every deployment since the previous record ran verified code",
+      "detail": "0 deployment(s) since 2026-12-22T07:54:25.210Z, each of a verified version"
+    },
+    {
+      "status": "pass",
+      "name": "No Logpush job is on, on the account or the zones",
+      "detail": "no jobs"
+    }
+  ]
+}
